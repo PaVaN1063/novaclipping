@@ -199,7 +199,9 @@ export type Db = {
   connections: Record<Platform, Connection>;
   secrets: {
     youtube: YoutubeSecrets;
-    instagram: { token: string | null; userId: string | null; savedAt: number | null; expiresAt: number | null };
+    // host: 'ig' = Instagram login token (graph.instagram.com, renewed every 60 days);
+    //       'fb' = Unified login system-user token (graph.facebook.com, does not expire)
+    instagram: { token: string | null; userId: string | null; savedAt: number | null; expiresAt: number | null; host?: 'ig' | 'fb' };
     gemini: { apiKey: string | null; model: string | null; updatedAt?: string | null };
     mail: { user: string | null; appPassword: string | null; savedAt: string | null };
   };

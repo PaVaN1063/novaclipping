@@ -1,10 +1,16 @@
-// Instagram (Instagram API with Instagram Login): connect with an access token,
-// then publish Reels. Instagram downloads the video from a signed link to this site.
+// Instagram: connect with an access token, then publish Reels. Instagram
+// downloads the video from a signed link to this site.
+// Two kinds of token work:
+//  - Instagram login (graph.instagram.com, "IGAA…"), renewed before 60 days;
+//  - Unified login system-user token (graph.facebook.com, "EAA…"), which the
+//    Meta dashboard now gives new apps; it does not expire.
 import { publicBase, signedMediaUrl } from './media';
 import { finalText, type Publisher } from './publishing';
 import { readDb, updateDb, type Db } from './store';
 
 const GRAPH = 'https://graph.instagram.com';
+const FB_GRAPH = 'https://graph.facebook.com';
+const hostOf = (db: Db) => (db.secrets.instagram.host === 'fb' ? FB_GRAPH : GRAPH);
 const V = process.env.IG_API_VERSION || 'v26.0';
 const DAY = 86_400_000;
 
@@ -24,24 +30,50 @@ export function isInstagramConnected(db: Db) {
 }
 
 // Check the token, find the account, and save it.
-export async function connectWithToken(token: string) {
+export async function connectWithToken(raw: string) {
+  const token = raw.trim();
+  const now = Date.now();
+  let userId: string | undefined;
+  let username: string | undefined;
+  let accountType: string | undefined;
+  let host: 'ig' | 'fb' = 'ig';
+  let firstError = '';
+
+  // 1) Instagram login token
   const r = await fetch(`${GRAPH}/${V}/me?fields=user_id,username,account_type&access_token=${encodeURIComponent(token)}`);
-  if (!r.ok) throw new Error(await igError(r));
-  const me = (await r.json()) as { id?: string; user_id?: string; username?: string; account_type?: string };
-  const userId = me.user_id || me.id;
+  if (r.ok) {
+    const me = (await r.json()) as { id?: string; user_id?: string; username?: string; account_type?: string };
+    userId = me.user_id || me.id;
+    username = me.username;
+    accountType = me.account_type;
+  } else {
+    firstError = await igError(r);
+    // 2) Unified login (system-user) token: find the Instagram account given to it
+    const a = await fetch(`${FB_GRAPH}/${V}/me/assigned_instagram_accounts?fields=id,username&access_token=${encodeURIComponent(token)}`);
+    if (!a.ok) throw new Error(`${firstError} / ${await igError(a)}`);
+    const j = (await a.json()) as { data?: { id?: string; username?: string }[] };
+    const acct = (j.data || []).find((x) => x.id);
+    if (!acct?.id) throw new Error('This token has no Instagram account. In Meta, add your Instagram account to the app and generate the token again.');
+    userId = acct.id;
+    username = acct.username;
+    if (!username) {
+      const u = await fetch(`${FB_GRAPH}/${V}/${acct.id}?fields=username&access_token=${encodeURIComponent(token)}`);
+      if (u.ok) username = ((await u.json()) as { username?: string }).username;
+    }
+    host = 'fb';
+  }
   if (!userId) throw new Error('Instagram did not return the account ID.');
 
-  const now = Date.now();
   await updateDb((d) => {
-    d.secrets.instagram = { token, userId, savedAt: now, expiresAt: now + 60 * DAY };
-    d.connections.instagram = { connected: true, account: me.username ? `@${me.username}` : userId, updatedAt: new Date().toISOString() };
+    d.secrets.instagram = { token, userId: userId!, savedAt: now, expiresAt: host === 'fb' ? null : now + 60 * DAY, host };
+    d.connections.instagram = { connected: true, account: username ? `@${username}` : userId!, updatedAt: new Date().toISOString() };
   });
-  return { username: me.username, accountType: me.account_type };
+  return { username, accountType };
 }
 
 export async function disconnectInstagram() {
   await updateDb((d) => {
-    d.secrets.instagram = { token: null, userId: null, savedAt: null, expiresAt: null };
+    d.secrets.instagram = { token: null, userId: null, savedAt: null, expiresAt: null, host: undefined };
     d.connections.instagram = { connected: false, account: null, updatedAt: new Date().toISOString() };
   });
 }
@@ -50,6 +82,7 @@ export async function disconnectInstagram() {
 async function freshToken(db: Db) {
   const s = db.secrets.instagram;
   if (!s.token) throw new Error('Instagram is not connected.');
+  if (s.host === 'fb') return s.token; // system-user token: does not expire
   const now = Date.now();
   const age = now - (s.savedAt || now);
   const left = (s.expiresAt || now) - now;
@@ -75,8 +108,8 @@ async function freshToken(db: Db) {
   return s.token;
 }
 
-async function post(path: string, params: Record<string, string>) {
-  const r = await fetch(`${GRAPH}/${V}/${path}`, {
+async function post(base: string, path: string, params: Record<string, string>) {
+  const r = await fetch(`${base}/${V}/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(params),
@@ -92,10 +125,11 @@ export const instagramPublisher: Publisher = {
     const db = await readDb();
     const token = await freshToken(db);
     const userId = db.secrets.instagram.userId!;
+    const base = hostOf(db);
     const text = finalText(clip, batch);
 
     // 1. Create the Reel container; Instagram fetches the video from our signed link.
-    const container = await post(`${userId}/media`, {
+    const container = await post(base, `${userId}/media`, {
       media_type: 'REELS',
       video_url: signedMediaUrl(db, clip.id),
       caption: text.caption.slice(0, 2200),
@@ -108,7 +142,7 @@ export const instagramPublisher: Publisher = {
     let status = 'IN_PROGRESS';
     for (let i = 0; i < 120 && status === 'IN_PROGRESS'; i++) {
       await sleep(5000);
-      const r = await fetch(`${GRAPH}/${V}/${container.id}?fields=status_code,status&access_token=${encodeURIComponent(token)}`);
+      const r = await fetch(`${base}/${V}/${container.id}?fields=status_code,status&access_token=${encodeURIComponent(token)}`);
       if (!r.ok) throw new Error(await igError(r));
       const j = (await r.json()) as { status_code?: string; status?: string };
       status = j.status_code || 'IN_PROGRESS';
@@ -117,12 +151,12 @@ export const instagramPublisher: Publisher = {
     if (status !== 'FINISHED' && status !== 'PUBLISHED') throw new Error('Instagram took too long to process the video.');
 
     // 3. Publish it.
-    const published = await post(`${userId}/media_publish`, { creation_id: container.id, access_token: token });
+    const published = await post(base, `${userId}/media_publish`, { creation_id: container.id, access_token: token });
     if (!published.id) throw new Error('Instagram did not publish the Reel.');
 
     let url: string | undefined;
     try {
-      const r = await fetch(`${GRAPH}/${V}/${published.id}?fields=permalink&access_token=${encodeURIComponent(token)}`);
+      const r = await fetch(`${base}/${V}/${published.id}?fields=permalink&access_token=${encodeURIComponent(token)}`);
       if (r.ok) url = ((await r.json()) as { permalink?: string }).permalink;
     } catch {}
     return { externalId: published.id, url };
