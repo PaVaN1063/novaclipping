@@ -26,15 +26,15 @@ export default function ThemeToggle({ withLabel = false }: { withLabel?: boolean
 
   if (withLabel) {
     return (
-      <button type="button" className="nav-link" onClick={flip} style={{ border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', width: '100%' }}>
-        {theme === 'dark' ? <IconSun /> : <IconMoon />}
-        {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+      <button type="button" className="nav-link" onClick={flip} data-tip-side="right" aria-label={label} style={{ border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', width: '100%' }}>
+        <span className="nav-ico">{theme === 'dark' ? <IconSun /> : <IconMoon />}</span>
+        <span className="nav-label">{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
       </button>
     );
   }
 
   return (
-    <button type="button" className="icon-btn" onClick={flip} aria-label={label} title={label}>
+    <button type="button" className="icon-btn" onClick={flip} aria-label={label} data-tip={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
       {theme === 'dark' ? <IconSun /> : <IconMoon />}
     </button>
   );

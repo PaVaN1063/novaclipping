@@ -11306,3 +11306,54 @@ app.include_router(_nova_watermark.build_router(
 import nova_publish as _nova_publish
 app.include_router(_nova_publish.build_router(
     OUTPUT_DIR, jobs, _ensure_job_files, _assert_job_owner, _canonical_clip_file, _nova_watermark))
+
+
+# Nova's Library: delete what the engine still keeps for one source video —
+# the job folder (download, transcript, rendered clips) and the shared
+# download cache entry — instead of waiting for the 1–2 day auto-clean-up.
+# The website keeps its own copies of the clips; those are deleted there.
+@app.post("/api/nova/purge")
+async def nova_purge(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    job_id = str(body.get("job_id") or "")
+    url = str(body.get("url") or "")
+    freed = 0
+    if job_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{4,100}", job_id):
+            raise HTTPException(status_code=400, detail="Bad job id")
+        if _job_is_active(job_id):
+            raise HTTPException(status_code=409, detail="That video is still being clipped")
+        path = os.path.join(OUTPUT_DIR, job_id)
+        if os.path.isdir(path):
+            freed += _dir_size(path)
+            shutil.rmtree(path, ignore_errors=True)
+        jobs.pop(job_id, None)
+        try:
+            names = os.listdir(UPLOAD_DIR)
+        except OSError:
+            names = []
+        for name in names:
+            if name.startswith(job_id + "_"):
+                p = os.path.join(UPLOAD_DIR, name)
+                try:
+                    freed += os.path.getsize(p)
+                    os.remove(p)
+                except OSError:
+                    pass
+    if url:
+        import source_cache
+        vid = source_cache.video_id(url)
+        if vid and source_cache.cache_dir():
+            for p in source_cache._paths(vid):
+                if p.endswith(".lock"):
+                    continue
+                try:
+                    freed += os.path.getsize(p)
+                    os.remove(p)
+                except OSError:
+                    pass
+    print(f"🧹 Nova purge: job {job_id or '-'} url {'yes' if url else '-'} freed {freed / 1024**2:.0f} MB")
+    return {"ok": True, "freed": freed}

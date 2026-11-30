@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 type P = { size?: number };
 
 const base = (size: number) => ({
@@ -121,3 +123,13 @@ export const IconChevron = ({ size = 18, dir = 'right' }: P & { dir?: 'left' | '
     <path d={dir === 'left' ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'} />
   </svg>
 );
+
+const S = ({ size = 20, children }: { size?: number; children: ReactNode }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+export const IconRefresh = ({ size = 18 }: P) => (<S size={size}><path d="M20 11a8 8 0 0 0-14.9-3.6M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.9 3.6M20 20v-4h-4" /></S>);
+export const IconPencil = ({ size = 16 }: P) => (<S size={size}><path d="M4 20h4L19 9l-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></S>);
+export const IconMenu = ({ size = 22 }: P) => (<S size={size}><path d="M4 6h16M4 12h16M4 18h16" /></S>);
+export const IconPanel = ({ size = 18 }: P) => (<S size={size}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></S>);
+export const IconLibrary = ({ size = 20 }: P) => (<S size={size}><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m10 9.5 4.5 2.5-4.5 2.5v-5Z" /><path d="M7 2.5h10" /></S>);
+export const IconTrash = ({ size = 16 }: P) => (<S size={size}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></S>);

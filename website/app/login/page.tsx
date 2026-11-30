@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { NovaMark } from '@/components/Icons';
-import { safeNext } from '@/lib/session';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { COOKIE, readSession, safeNext } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +15,8 @@ const ERRORS: Record<string, string> = {
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
   const { next, error } = await searchParams;
+  // Already signed in: go straight to where you were heading.
+  if (!error && (await readSession((await cookies()).get(COOKIE)?.value))) redirect(safeNext(next));
   const msg = error ? ERRORS[error] || 'Could not sign in. Please try again.' : '';
   return (
     <div className="auth">

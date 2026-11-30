@@ -62,14 +62,20 @@ export default async function Dashboard() {
 
       <InsightsPanel />
 
-      <div className="stats">
-        {stats.map((s) => (
-          <div className="card stat" key={s.label}>
-            <span className="muted" style={{ fontSize: 14 }}>{s.label}</span>
-            <span className="stat-value">{s.value}</span>
-            <span className="muted" style={{ fontSize: 13 }}>{s.note}</span>
-          </div>
-        ))}
+      <div className="pill-group">
+        <span className="pill-group-k">Posting</span>
+        <div className="pillbar">
+          {stats.map((s) => (
+            <div className="npill" key={s.label} title={s.note}>
+              <span className="npill-in">
+                <span className={`npill-dot${s.value ? ' accent' : ''}`} />
+                <span className="npill-v">{s.value}</span>
+                <span className="npill-k">{s.label.toLowerCase()}</span>
+                <span className="npill-n">{s.note}</span>
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="cols">

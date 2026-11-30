@@ -479,6 +479,57 @@ export async function deleteClipFiles(ids: string[]) {
   g.__novaStorage = undefined;
 }
 
+/**
+ * Delete what the VM still keeps for these source videos: the engine's copy
+ * (download, transcript, its own renders) and, if asked, the clips made from
+ * them. Running jobs are skipped. The job stays in the list marked as removed.
+ */
+export async function purgeSources(ids: string[], withClips: boolean): Promise<{ done: number; skipped: number; freed: number; clipsDeleted: number; errors: string[] }> {
+  const db = await readDb();
+  const out = { done: 0, skipped: 0, freed: 0, clipsDeleted: 0, errors: [] as string[] };
+  for (const id of ids) {
+    const job = db.jobs.find((j) => j.id === id);
+    if (!job) continue;
+    if (job.status === 'sending' || job.status === 'clipping') { out.skipped++; continue; }
+    if (withClips) {
+      const clipIds = db.library.filter((c) => c.jobId === job.id && c.status !== 'deleted' && c.status !== 'scheduled').map((c) => c.id);
+      if (clipIds.length) { await deleteClipFiles(clipIds); out.clipsDeleted += clipIds.length; }
+    }
+    // A video still waiting in line: its uploaded file is still on the website side.
+    if (job.source.kind === 'file') {
+      const upId = job.source.uploadId;
+      const file = await updateDb((d) => {
+        const u = d.uploads.find((x) => x.id === upId);
+        const f = u?.storedAs || null;
+        d.uploads = d.uploads.filter((x) => x.id !== upId);
+        return f;
+      });
+      if (file) await fs.unlink(path.join(STORAGE_DIR, file)).catch(() => {});
+    }
+    if (job.studioJobId || job.source.kind === 'url') {
+      try {
+        const r = (await (await studioFetch('/api/nova/purge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ job_id: job.studioJobId || '', url: job.source.kind === 'url' ? job.source.url : '' }),
+        })).json()) as { freed?: number };
+        out.freed += r.freed || 0;
+      } catch (e) {
+        out.errors.push(e instanceof Error ? e.message : String(e));
+      }
+    }
+    await updateDb((d) => {
+      const j = d.jobs.find((x) => x.id === id);
+      if (!j) return;
+      if (j.status === 'waiting') { j.status = 'failed'; j.error = 'Removed before clipping'; j.finishedAt = new Date().toISOString(); }
+      j.purgedAt = new Date().toISOString();
+    });
+    out.done++;
+  }
+  g.__novaStorage = undefined;
+  return out;
+}
+
 // Turn the engine's last log lines into a message the Studio can show.
 function friendlyError(logs: string[], last: string): string {
   const text = logs.slice(-60).join('\n');
