@@ -47,6 +47,15 @@ function videoId(url: string): string | null {
 /** Who owns the source video: you, someone else, or an upload. */
 async function sourceCheck(db: Db, job: StudioJob | undefined): Promise<{ source: Safety['source']; note: string; cap: number }> {
   if (!job) return { source: 'unknown', note: 'Source unknown.', cap: 85 };
+  if (job.permit) {
+    const why: Record<string, string> = {
+      own: 'It is the channel owner\'s own recording.',
+      campaign: `It is official footage from the clipping campaign “${job.permit.label}”, which pays clippers to cut and post it. Reposting it is explicitly allowed.`,
+      approved: `It is from “${job.permit.label}”, a creator who allows clipping and reposting of their videos.`,
+      cc: `It is a Creative Commons (CC BY) video by “${job.permit.label}”, which allows reuse with credit.`,
+    };
+    return { source: 'permitted', note: why[job.permit.kind], cap: job.permit.kind === 'own' ? 100 : 95 };
+  }
   if (job.source.kind === 'file') return { source: 'upload', note: `Uploaded file “${job.source.fileName}”. Make sure it is your own recording.`, cap: 95 };
   const url = job.source.url;
   if (!/youtu\.?be/.test(url)) return { source: 'unknown', note: `Clipped from ${url}. Make sure you have the rights.`, cap: 70 };

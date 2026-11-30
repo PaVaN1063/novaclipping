@@ -56,6 +56,7 @@ export type Clip = {
   storedAs: string | null;
   filePath?: string | null; // a Studio clip: its file stays in the Studio's folder
   libraryId?: string | null;
+  paidPromo?: boolean; // turn on YouTube's "includes paid promotion"
   ai?: AiResult;
   createdAt: string;
 };
@@ -144,7 +145,71 @@ export type StudioJob = {
   sourceSeconds?: number | null; // length of the source video, when known (for time estimates)
   sourceTitle?: string | null; // the YouTube title, when known
   purgedAt?: string | null; // its copy on the VM was deleted from the Library
+  permit?: Permit | null; // you have the rights: your own recording, a campaign, an approved creator, Creative Commons
+  byNovaAi?: boolean; // started by the Nova AI agent
 };
+
+// Why Nova may post clips of a video someone else made.
+export type Permit = { kind: 'own' | 'campaign' | 'approved' | 'cc'; label: string; campaignId?: string | null };
+
+// ---------- Nova AI agent ----------
+export type Campaign = {
+  id: string;
+  name: string; // e.g. "SEGA Metaphor trailer"
+  platform: string; // where you joined it, e.g. "Content Rewards"
+  url: string; // the campaign page (to submit your post links)
+  footage: string[]; // links to the footage you may clip
+  clipped: string[]; // footage links already sent for clipping
+  brief: string; // rules worth remembering
+  hashtags: string; // required hashtags / mentions, added to every clip
+  disclosure: string; // ad disclosure put first, e.g. "#ad"
+  rate: string; // what it pays, for your own reference
+  active: boolean;
+  createdAt: string;
+};
+export type Candidate = {
+  id: string; // YouTube video id
+  url: string;
+  title: string;
+  channel: string;
+  channelId: string;
+  views: number | null;
+  publishedAt: string | null;
+  seconds: number | null;
+  kind: 'trending' | 'cc' | 'approved';
+  keyword: string | null;
+  score: number; // 0–100: how good a clipping source it looks
+  why: string;
+  status: 'new' | 'clipping' | 'skipped';
+  jobId: string | null;
+  foundAt: string;
+};
+export type NovaAiLog = { at: string; kind: 'found' | 'picked' | 'posted' | 'error' | 'info'; text: string };
+export type NovaAi = {
+  auto: {
+    enabled: boolean;
+    perDay: number; // source videos it may start per day
+    minScore: number;
+    time: string; // "HH:MM" India time: daily research + pick
+    allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean };
+  };
+  approved: { channelId: string; title: string; url: string }[];
+  campaigns: Campaign[];
+  candidates: Candidate[];
+  kwCursor: number;
+  lastRunAt: string | null;
+  lastRunDay: string | null;
+  lastError: string | null;
+  log: NovaAiLog[];
+  alerted: string[]; // campaign posts already emailed
+};
+export function defaultNovaAi(): NovaAi {
+  return {
+    auto: { enabled: false, perDay: 2, minScore: 60, time: '07:00', allow: { campaigns: true, approved: true, cc: true, trending: false } },
+    approved: [], campaigns: [], candidates: [], kwCursor: 0,
+    lastRunAt: null, lastRunDay: null, lastError: null, log: [], alerted: [],
+  };
+}
 
 // Copyright / guidelines check of one clip, made before it can be posted.
 //  score 0–100 (higher = safer): 80+ pass, 50–79 warning (needs you), under 50 fail (on hold)
@@ -155,7 +220,7 @@ export type Safety = {
   guidelines: number | null; // YouTube / Instagram community guidelines (AI)
   copyright: number | null; // copyright & reused content
   reasons: string[];
-  source: 'own' | 'other_youtube' | 'upload' | 'unknown';
+  source: 'own' | 'other_youtube' | 'upload' | 'unknown' | 'permitted';
   sourceNote: string | null;
   by: string | null; // which AI checked it
   checkedAt: string | null;
@@ -198,6 +263,8 @@ export type LibraryClip = {
   safety?: Safety; // copyright / guidelines check (required to post)
   autoPending?: boolean; // 85+: posts by itself once the safety check passes
   confirmCode?: string | null; // short code for "Confirm 7F3A" email replies
+  campaignId?: string | null; // made from a clipping campaign's footage
+  paidPromo?: boolean; // sponsored: YouTube's paid-promotion label is turned on
 };
 
 // Content ideas from the ideas agent (trending research + AI).
@@ -272,6 +339,7 @@ export type Db = {
   ideas: IdeaRun[];
   agent: AgentPrefs;
   keywords: Keyword[];
+  novaAi: NovaAi;
   mailbox: { processed: string[]; lastCheckAt: string | null; lastError: string | null };
   batches: Batch[];
   clips: Clip[];
@@ -309,6 +377,7 @@ function empty(): Db {
     library: [],
     ideas: [],
     keywords: defaultKeywords(),
+    novaAi: defaultNovaAi(),
     agent: { niche: 'Gaming Shorts: funny, clutch and story moments from popular games (e.g. Spider-Man 2)', region: 'IN', morning: true, evening: true, times: ['08:00', '18:00'] },
     mailbox: { processed: [], lastCheckAt: null, lastError: null },
     studio: { autoPost: true, platforms: ['youtube'], gapHours: 3, maxParallel: 2, storageLimitGb: 140, lastReminderAt: null, lastStorageMailAt: null, storageFull: false },
@@ -348,6 +417,7 @@ async function load(): Promise<Db> {
       mailbox: { ...base.mailbox, ...(db.mailbox || {}) },
       ideas: db.ideas || [],
       keywords: Array.isArray(db.keywords) ? db.keywords : defaultKeywords(),
+      novaAi: { ...defaultNovaAi(), ...(db.novaAi || {}), auto: { ...defaultNovaAi().auto, ...(db.novaAi?.auto || {}), allow: { ...defaultNovaAi().auto.allow, ...(db.novaAi?.auto?.allow || {}) } } },
       secrets: {
         youtube: { ...base.secrets.youtube, ...(db.secrets?.youtube || {}) },
         instagram: { ...base.secrets.instagram, ...(db.secrets?.instagram || {}) },

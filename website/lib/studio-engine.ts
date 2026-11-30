@@ -176,6 +176,26 @@ async function importClips(job: StudioJob, st: StudioStatus): Promise<Omit<Libra
       watermarked: await isWatermarked(file),
     });
   }
+  // Campaign footage: ad disclosure first, the campaign's hashtags, paid-promotion label.
+  // Creative Commons: credit the creator (CC BY requires it).
+  if (job.permit?.kind === 'campaign') {
+    const camp = (await readDb()).novaAi.campaigns.find((x) => x.id === job.permit!.campaignId);
+    if (camp) {
+      const disc = camp.disclosure.trim();
+      const tags = tagsIn(camp.hashtags);
+      for (const c of out) {
+        if (disc && !c.title.toLowerCase().startsWith(disc.toLowerCase())) c.title = `${disc} ${c.title}`.slice(0, 100);
+        c.description = [disc ? `${disc} · Paid partnership: ${camp.name}` : `Paid partnership: ${camp.name}`, stripTags(camp.hashtags), c.description].filter(Boolean).join('\n');
+        c.hashtags = Array.from(new Set([...tags, ...c.hashtags])).slice(0, 15);
+        c.campaignId = camp.id;
+        c.paidPromo = true;
+      }
+    }
+  } else if (job.permit?.kind === 'cc' && job.source.kind === 'url') {
+    for (const c of out) c.description = [c.description, `Source: “${job.sourceTitle || 'video'}” by ${job.permit.label} — ${job.source.url} (CC BY)`].filter(Boolean).join('\n');
+  } else if (job.permit?.kind === 'approved' && job.source.kind === 'url') {
+    for (const c of out) c.description = [c.description, `Credit: ${job.permit.label} — ${job.source.url}`].filter(Boolean).join('\n');
+  }
   return out;
 }
 
@@ -219,6 +239,7 @@ export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at
     storedAs: null,
     filePath: lib.file,
     libraryId: lib.id,
+    paidPromo: !!lib.paidPromo,
     ai: { ...emptyAi('done'), title: lib.title, description: lib.description || null, hashtags: lib.hashtags, viralScore: lib.viralScore, updatedAt: now },
     createdAt: now,
   };
@@ -420,6 +441,8 @@ export async function runStudio() {
   // 8) Content ideas: 8 AM and 6 PM (India time)
   // In the background: research + AI can take a minute and must not hold up posting.
   void import('./ideas').then(({ runIdeasIfDue }) => runIdeasIfDue()).catch((e) => console.error('[nova-ideas]', e));
+  // Nova AI: daily research + Auto-pilot picks, and "submit now" emails for campaign posts.
+  void import('./nova-ai').then(async ({ runNovaAiIfDue, campaignAlerts }) => { await campaignAlerts(); await runNovaAiIfDue(); }).catch((e) => console.error('[nova-ai]', e));
 
   // 9) Previews (one per tick, so clipping keeps the CPU)
   await makeOnePreview().catch((e) => console.error('[nova-preview]', e));

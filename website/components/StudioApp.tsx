@@ -26,6 +26,7 @@ type State = {
   connected: Record<string, boolean>; gemini: boolean; mail: boolean;
   storage: { usedBytes: number; limitBytes: number } | null;
   reminder: string[];
+  campaigns?: { id: string; name: string }[];
 };
 type Est = {
   seconds: number | null; title: string | null; busy: number;
@@ -89,7 +90,8 @@ export default function StudioApp() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [when, setWhen] = useState<Record<string, string>>({});
   const [openJobs, setOpenJobs] = useState<Record<string, boolean>>({});
-  const [clips, setClips] = useState<string>(''); // '' = not loaded yet, 'auto' or a number
+  const [clips, setClips] = useState<string>('');
+  const [rights, setRights] = useState<string>(''); // '' | 'own' | 'campaign:<id>' // '' = not loaded yet, 'auto' or a number
   const [fileSecs, setFileSecs] = useState<number | null>(null);
   const [est, setEst] = useState<Est | null>(null);
   const [showTable, setShowTable] = useState(false);
@@ -186,7 +188,7 @@ export default function StudioApp() {
     if (project === 'all') return toast('Pick or create a project first.', 'warn');
     setBusy(true);
     try {
-      let body: Record<string, unknown> = { projectId: project, targetClips: clips === 'auto' ? null : Number(clips), sourceSeconds: mode === 'file' ? fileSecs : null };
+      let body: Record<string, unknown> = { projectId: project, targetClips: clips === 'auto' ? null : Number(clips), sourceSeconds: mode === 'file' ? fileSecs : null, rights: rights || null };
       if (mode === 'link') {
         if (!link.trim()) throw new Error('Paste a video link first.');
         body.url = link.trim();
@@ -317,6 +319,14 @@ export default function StudioApp() {
           ) : (
             <input className="input" style={{ flex: '1 1 300px', paddingTop: 10 }} type="file" accept="video/*" onChange={(e) => setFile(e.target.files?.[0] || null)} />
           )}
+          <label className="st-clips" title="Who owns this footage? Your own recordings and campaign footage can auto-post.">
+            <span>Rights</span>
+            <select className="select" value={rights} onChange={(e) => setRights(e.target.value)}>
+              <option value="">Not sure</option>
+              <option value="own">My own recording</option>
+              {(s?.campaigns || []).map((c) => <option key={c.id} value={`campaign:${c.id}`}>Campaign: {c.name}</option>)}
+            </select>
+          </label>
           <label className="st-clips" title="How many clips to make from this video">
             <span>Clips</span>
             <select className="select" value={clips || 'auto'} onChange={(e) => setClips(e.target.value)}>

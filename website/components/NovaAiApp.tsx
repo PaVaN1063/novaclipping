@@ -1,0 +1,338 @@
+'use client';
+
+import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+type Kind = 'trending' | 'cc' | 'approved';
+type Cand = {
+  id: string; url: string; title: string; channel: string; channelId: string; views: number | null; publishedAt: string | null;
+  seconds: number | null; kind: Kind; keyword: string | null; score: number; why: string;
+  status: 'new' | 'clipping' | 'skipped'; jobId: string | null; foundAt: string;
+  job: { status: string; progress: number; clipCount: number } | null;
+};
+type Camp = {
+  id: string; name: string; platform: string; url: string; footage: string[]; clipped: string[]; brief: string;
+  hashtags: string; disclosure: string; rate: string; active: boolean; createdAt: string; clips: number; posted: number;
+};
+type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
+type State = {
+  busy: boolean; youtube: boolean; keywords: string[]; auto: Auto;
+  approved: { channelId: string; title: string; url: string }[];
+  campaigns: Camp[]; candidates: Cand[]; lastRunAt: string | null; lastError: string | null;
+  log: { at: string; kind: 'found' | 'picked' | 'posted' | 'error' | 'info'; text: string }[];
+};
+
+const TABS = [
+  { key: 'discover', label: 'Discover' },
+  { key: 'campaigns', label: 'Campaigns' },
+  { key: 'auto', label: 'Auto-pilot' },
+  { key: 'log', label: 'Activity' },
+] as const;
+type Tab = (typeof TABS)[number]['key'];
+
+const KIND: Record<Kind, { label: string; tone: string; tip: string }> = {
+  cc: { label: 'Creative Commons', tone: 'chip-ok', tip: 'Reuse allowed with credit — its clips can auto-post' },
+  approved: { label: 'Approved creator', tone: 'chip-ok', tip: 'A creator you approved — its clips can auto-post' },
+  trending: { label: 'Trending · needs approval', tone: 'chip-warn', tip: 'Someone else’s video: Nova clips it, but you approve each clip before it posts' },
+};
+const views = (n: number | null) => (n == null ? '–' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
+const len = (s: number | null) => (!s ? '' : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : `${Math.round(s / 60)} min`);
+const ago = (iso: string | null) => {
+  if (!iso) return '';
+  const h = (Date.now() - Date.parse(iso)) / 3_600_000;
+  return h < 24 ? `${Math.max(1, Math.round(h))}h ago` : `${Math.round(h / 24)}d ago`;
+};
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'never');
+
+const emptyCamp = { id: '', name: '', platform: 'Content Rewards', url: '', footage: '', brief: '', hashtags: '', disclosure: '#ad', rate: '' };
+
+export default function NovaAiApp() {
+  const [s, setS] = useState<State | null>(null);
+  const [tab, setTab] = useState<Tab>('discover');
+  const [filter, setFilter] = useState<'all' | 'ok' | 'trending' | 'clipping' | 'skipped'>('all');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [form, setForm] = useState<typeof emptyCamp | null>(null);
+  const [creator, setCreator] = useState('');
+  const [auto, setAuto] = useState<Auto | null>(null);
+
+  const load = useCallback(async () => {
+    const r = await fetch('/api/nova-ai', { cache: 'no-store' });
+    const j = (await r.json().catch(() => null)) as (State & { ok?: boolean; error?: string }) | null;
+    if (j?.ok) { setS(j); setAuto((a) => a ?? j.auto); } else setMsg({ ok: false, text: j?.error || 'Could not load Nova AI.' });
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const live = !!s?.busy || !!s?.candidates.some((c) => c.job && (c.job.status === 'sending' || c.job.status === 'clipping' || c.job.status === 'waiting'));
+  useEffect(() => {
+    if (!live) return;
+    const t = setInterval(load, 6000);
+    return () => clearInterval(t);
+  }, [live, load]);
+
+  async function act(body: Record<string, unknown>, done?: string) {
+    setMsg(null);
+    const r = await fetch('/api/nova-ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!j.ok) { setMsg({ ok: false, text: j.error || 'Something went wrong.' }); return false; }
+    if (done) setMsg({ ok: true, text: done });
+    await load();
+    return true;
+  }
+
+  async function clip(c: Cand) {
+    if (c.kind === 'trending' && !confirm(`“${c.title}” is someone else’s video. Nova will clip it, but every clip waits for your approval before posting (copyright). Continue?`)) return;
+    setBusyId(c.id);
+    await act({ action: 'clip', id: c.id }, 'Sent to the Studio — it starts as soon as the engine is free.');
+    setBusyId(null);
+  }
+
+  const shown = useMemo(() => (s?.candidates || []).filter((c) => {
+    if (filter === 'all') return c.status !== 'skipped';
+    if (filter === 'ok') return c.status === 'new' && c.kind !== 'trending';
+    if (filter === 'trending') return c.status === 'new' && c.kind === 'trending';
+    if (filter === 'clipping') return c.status === 'clipping';
+    return c.status === 'skipped';
+  }).sort((a, b) => (a.status === 'new' ? 0 : 1) - (b.status === 'new' ? 0 : 1) || b.score - a.score), [s, filter]);
+
+  async function saveCamp() {
+    if (!form) return;
+    if (await act({ action: 'campaign-save', ...form, id: form.id || undefined }, form.id ? 'Campaign saved.' : 'Campaign added.')) setForm(null);
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <h1 className="display"><span className="grad-ai">Nova AI</span></h1>
+          <p className="muted">Finds videos worth clipping — trending walkthroughs and full gameplay for your Keywords, Creative Commons videos, creators you approve and campaigns you joined. Turn on Auto-pilot and it picks and clips by itself every day.</p>
+        </div>
+        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {s ? <span className={`chip ${s.auto.enabled ? 'chip-ok' : ''}`}>{s.auto.enabled ? `Auto-pilot on · ${s.auto.time}` : 'Auto-pilot off'}</span> : null}
+          <button type="button" className="btn btn-primary" disabled={!s || s.busy || !s.youtube} onClick={() => act({ action: 'discover' }, 'Researching YouTube… about a minute.')}>
+            {s?.busy ? 'Researching…' : 'Research now'}
+          </button>
+        </span>
+      </div>
+
+      {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
+      {s && !s.youtube ? <p className="error">Connect YouTube in Settings — Nova AI uses YouTube’s search.</p> : null}
+      {s?.lastError ? <p className="error">Last research failed: {s.lastError}</p> : null}
+
+      <div className="segx" role="tablist" aria-label="Nova AI">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>
+            {tab === t.key ? <motion.span layoutId="ai-seg" className="seg-bg" transition={{ type: 'spring', stiffness: 420, damping: 34 }} /> : null}
+            <span className="seg-t">{t.label}{t.key === 'campaigns' && s?.campaigns.length ? <span className="n">{s.campaigns.length}</span> : null}{t.key === 'discover' && s ? <span className="n">{s.candidates.filter((c) => c.status === 'new').length}</span> : null}</span>
+          </button>
+        ))}
+      </div>
+
+      {!s ? <p className="muted">Loading…</p> : null}
+
+      <AnimatePresence mode="wait">
+        {s && tab === 'discover' ? (
+          <motion.div key="discover" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
+            <div className="lib-tools">
+              <div className="lib-filters">
+                {([['all', 'All'], ['ok', 'Can auto-post'], ['trending', 'Trending'], ['clipping', 'Sent to clip'], ['skipped', 'Skipped']] as const).map(([k, l]) => (
+                  <button key={k} type="button" className="st-proj" aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}</button>
+                ))}
+              </div>
+              <span className="hint">Last research {when(s.lastRunAt)} · Keywords: {s.keywords.join(', ') || 'none switched on'}</span>
+            </div>
+            {shown.length === 0 ? (
+              <div className="empty"><p>{s.candidates.length ? 'Nothing in this filter.' : 'No videos yet. Press “Research now”, or wait for the daily run.'}</p></div>
+            ) : (
+              <motion.div className="ai-grid" initial="hidden" animate="show" variants={{ hidden: {}, show: { transition: { staggerChildren: 0.03 } } }}>
+                {shown.map((c) => (
+                  <motion.article key={c.id} layout className={`ai-card${c.status === 'skipped' ? ' gone' : ''}`} variants={{ hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }}>
+                    <a href={c.url} target="_blank" rel="noreferrer" className="ai-thumb">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={`https://i.ytimg.com/vi/${c.id}/mqdefault.jpg`} alt="" loading="lazy" />
+                      <span className="ai-len">{len(c.seconds)}</span>
+                      <span className={`ai-score ${c.score >= 75 ? 'hi' : c.score >= 55 ? 'mid' : 'lo'}`} title="How good a clipping source it looks">{c.score}</span>
+                    </a>
+                    <div className="ai-body">
+                      <a href={c.url} target="_blank" rel="noreferrer" className="ai-title">{c.title}</a>
+                      <span className="hint">{c.channel} · {views(c.views)} views · {ago(c.publishedAt)}</span>
+                      <div className="ai-chips">
+                        <span className={`chip ${KIND[c.kind].tone}`} title={KIND[c.kind].tip}>{KIND[c.kind].label}</span>
+                        {c.keyword ? <span className="kw-tag">{c.keyword}</span> : null}
+                      </div>
+                      <span className="hint">{c.why}</span>
+                    </div>
+                    <div className="ai-acts">
+                      {c.status === 'clipping' ? (
+                        <span className="chip chip-accent">{c.job ? (c.job.status === 'done' ? `Clipped · ${c.job.clipCount} clips` : c.job.status === 'failed' ? 'Clipping failed — see Studio' : `In Studio · ${c.job.status === 'waiting' ? 'in line' : `${c.job.progress}%`}`) : 'Sent to Studio'}</span>
+                      ) : c.status === 'skipped' ? (
+                        <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'unskip', id: c.id })}>Undo skip</button>
+                      ) : (
+                        <>
+                          <button type="button" className="btn btn-primary" disabled={busyId === c.id} onClick={() => clip(c)}>{busyId === c.id ? 'Sending…' : 'Clip this'}</button>
+                          <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'skip', id: c.id })}>Skip</button>
+                        </>
+                      )}
+                    </div>
+                  </motion.article>
+                ))}
+              </motion.div>
+            )}
+          </motion.div>
+        ) : null}
+
+        {s && tab === 'campaigns' ? (
+          <motion.div key="campaigns" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
+            <section className="ai-help">
+              <div>
+                <h2 style={{ fontSize: 17 }}>How campaigns work</h2>
+                <ol className="ai-steps">
+                  <li>Find a gaming campaign on a clipping marketplace (Content Rewards is the biggest; Vyro and others too) and press <b>Join</b> with your own account.</li>
+                  <li>Connect the same YouTube / Instagram accounts there that Nova posts to, so your views count.</li>
+                  <li>Add it here: the campaign link, the footage links it gives you, and the hashtags the brief asks for.</li>
+                  <li>Nova clips the footage, puts the ad disclosure first, adds the hashtags, turns on YouTube’s paid-promotion label and posts by your rules.</li>
+                  <li>When a clip goes live, Nova emails you the links — submit them on the campaign page within 30 minutes.</li>
+                </ol>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                <a className="btn btn-ghost" href="https://contentrewards.com/discover" target="_blank" rel="noreferrer">Browse Content Rewards</a>
+                <button type="button" className="btn btn-primary" onClick={() => setForm({ ...emptyCamp })}>Add a campaign</button>
+              </div>
+            </section>
+
+            <AnimatePresence>
+              {form ? (
+                <motion.section className="card ai-form" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
+                  <h2 style={{ fontSize: 17 }}>{form.id ? 'Edit campaign' : 'New campaign'}</h2>
+                  <div className="ai-form-grid">
+                    <label className="field"><span>Name</span><input className="input" value={form.name} placeholder="SEGA Metaphor trailer" onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+                    <label className="field"><span>Where you joined</span><input className="input" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} /></label>
+                    <label className="field"><span>Campaign page (where you submit links)</span><input className="input" value={form.url} placeholder="https://…" onChange={(e) => setForm({ ...form, url: e.target.value })} /></label>
+                    <label className="field"><span>Pays (for your reference)</span><input className="input" value={form.rate} placeholder="$2 per 1,000 views" onChange={(e) => setForm({ ...form, rate: e.target.value })} /></label>
+                    <label className="field"><span>Ad disclosure (goes first)</span><input className="input" value={form.disclosure} onChange={(e) => setForm({ ...form, disclosure: e.target.value })} /></label>
+                    <label className="field"><span>Required hashtags / mentions</span><input className="input" value={form.hashtags} placeholder="#MetaphorReFantazio @SEGA" onChange={(e) => setForm({ ...form, hashtags: e.target.value })} /></label>
+                  </div>
+                  <label className="field"><span>Footage links (one per line — YouTube, Google Drive or Dropbox file links)</span>
+                    <textarea className="input" rows={3} value={form.footage} onChange={(e) => setForm({ ...form, footage: e.target.value })} />
+                  </label>
+                  <label className="field"><span>Brief / rules to remember</span>
+                    <textarea className="input" rows={3} value={form.brief} placeholder="e.g. no music, strong first second, YouTube + Instagram only" onChange={(e) => setForm({ ...form, brief: e.target.value })} />
+                  </label>
+                  <span className="hint">If the footage is a folder or won’t download, download it and upload the file in Studio with “Rights: Campaign …” selected.</span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn btn-primary" onClick={saveCamp}>Save</button>
+                    <button type="button" className="btn btn-ghost" onClick={() => setForm(null)}>Cancel</button>
+                  </div>
+                </motion.section>
+              ) : null}
+            </AnimatePresence>
+
+            {s.campaigns.length === 0 && !form ? <div className="empty"><p>No campaigns yet.</p></div> : null}
+            <div className="ai-camps">
+              {s.campaigns.map((c) => (
+                <motion.section key={c.id} layout className={`ai-camp${c.active ? '' : ' gone'}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+                  <div className="ai-camp-head">
+                    <div style={{ minWidth: 0 }}>
+                      <h3 className="truncate">{c.name}</h3>
+                      <span className="hint">{c.platform}{c.rate ? ` · ${c.rate}` : ''} · {c.clips} clips · {c.posted} posted</span>
+                    </div>
+                    <span style={{ display: 'flex', gap: 6 }}>
+                      {c.url ? <a className="btn btn-ghost" href={c.url} target="_blank" rel="noreferrer">Open</a> : null}
+                      <button type="button" className="btn btn-ghost" onClick={() => setForm({ id: c.id, name: c.name, platform: c.platform, url: c.url, footage: c.footage.join('\n'), brief: c.brief, hashtags: c.hashtags, disclosure: c.disclosure, rate: c.rate })}>Edit</button>
+                      <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'campaign-save', id: c.id, name: c.name, platform: c.platform, url: c.url, footage: c.footage.join('\n'), brief: c.brief, hashtags: c.hashtags, disclosure: c.disclosure, rate: c.rate, active: !c.active })}>{c.active ? 'Pause' : 'Resume'}</button>
+                      <button type="button" className="btn btn-ghost" onClick={() => confirm(`Delete “${c.name}”? Its clips stay.`) && act({ action: 'campaign-delete', id: c.id })}>Delete</button>
+                    </span>
+                  </div>
+                  <div className="ai-camp-tags">
+                    {c.disclosure ? <span className="chip chip-accent">{c.disclosure}</span> : null}
+                    {c.hashtags ? <span className="chip">{c.hashtags}</span> : null}
+                  </div>
+                  {c.brief ? <p className="hint" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{c.brief}</p> : null}
+                  <div className="ai-foot">
+                    {c.footage.length === 0 ? <span className="hint">No footage links yet — Edit to add them.</span> : c.footage.map((f) => (
+                      <div key={f} className="ai-foot-row">
+                        <a href={f} target="_blank" rel="noreferrer" className="truncate">{f}</a>
+                        {c.clipped.includes(f) ? <span className="chip chip-ok">Sent to clip</span> : (
+                          <button type="button" className="btn btn-primary" style={{ minHeight: 32 }} onClick={() => act({ action: 'campaign-clip', id: c.id, link: f }, 'Sent to the Studio.')}>Clip</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </motion.section>
+              ))}
+            </div>
+          </motion.div>
+        ) : null}
+
+        {s && auto && tab === 'auto' ? (
+          <motion.div key="auto" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
+            <section className="card" style={{ gap: 16 }}>
+              <label className="ai-switch">
+                <input type="checkbox" checked={auto.enabled} onChange={(e) => setAuto({ ...auto, enabled: e.target.checked })} />
+                <span className="ai-switch-ui" aria-hidden="true" />
+                <span><b>Auto-pilot</b> — every day Nova AI researches, picks the best videos and starts clipping them by itself.</span>
+              </label>
+              <div className="ai-form-grid">
+                <label className="field"><span>Run every day at (India time)</span><input className="input" type="time" value={auto.time} onChange={(e) => setAuto({ ...auto, time: e.target.value })} /></label>
+                <label className="field"><span>Videos to start per day</span>
+                  <select className="select" value={auto.perDay} onChange={(e) => setAuto({ ...auto, perDay: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+                </label>
+                <label className="field"><span>Only videos scoring at least {auto.minScore}</span>
+                  <input type="range" min={0} max={100} step={5} value={auto.minScore} onChange={(e) => setAuto({ ...auto, minScore: Number(e.target.value) })} />
+                </label>
+              </div>
+              <div className="field">
+                <span>It may pick from</span>
+                <div className="ai-allow">
+                  {([
+                    ['campaigns', 'Campaign footage', 'Campaigns you joined — clips auto-post'],
+                    ['approved', 'Approved creators', 'Creators who allow clipping — clips auto-post'],
+                    ['cc', 'Creative Commons', 'Reuse allowed with credit — clips auto-post'],
+                    ['trending', 'Trending videos', 'Other people’s videos — clipped, but every clip waits for your approval'],
+                  ] as const).map(([k, l, d]) => (
+                    <label key={k} className={`ai-allow-item${auto.allow[k] ? ' on' : ''}`}>
+                      <input type="checkbox" checked={auto.allow[k]} onChange={(e) => setAuto({ ...auto, allow: { ...auto.allow, [k]: e.target.checked } })} />
+                      <span><b>{l}</b><span className="hint">{d}</span></span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-primary" onClick={() => act({ action: 'auto', auto }, 'Auto-pilot settings saved.')}>Save</button>
+                <span className="hint">After clipping, your posting rules apply: 85+ posts by itself (every 5 min), 70–84 waits for “Confirm”, 50–69 for approval. About 6 YouTube uploads a day fit the free quota.</span>
+              </div>
+            </section>
+
+            <section className="card" style={{ gap: 12 }}>
+              <h2 style={{ fontSize: 17 }}>Approved creators</h2>
+              <p className="hint" style={{ margin: 0 }}>Only add creators who allow clipping (many streamers say so in their channel or run clipping programs). Nova checks their new uploads every day.</p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className="input" style={{ flex: '1 1 260px' }} value={creator} placeholder="Channel link, @handle or one of their videos" onChange={(e) => setCreator(e.target.value)} />
+                <button type="button" className="btn btn-primary" disabled={!creator.trim()} onClick={async () => { if (await act({ action: 'approved-add', input: creator }, 'Creator approved.')) setCreator(''); }}>Approve</button>
+              </div>
+              <div className="pillbar">
+                {s.approved.length === 0 ? <span className="hint">None yet.</span> : s.approved.map((a) => (
+                  <span key={a.channelId} className="npill"><span className="npill-in"><a href={a.url} target="_blank" rel="noreferrer">{a.title}</a>
+                    <button type="button" className="linkish" aria-label={`Remove ${a.title}`} onClick={() => act({ action: 'approved-remove', channelId: a.channelId })}>✕</button></span></span>
+                ))}
+              </div>
+            </section>
+          </motion.div>
+        ) : null}
+
+        {s && tab === 'log' ? (
+          <motion.div key="log" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
+            <section className="card" style={{ gap: 0, padding: 0, overflow: 'hidden' }}>
+              {s.log.length === 0 ? <p className="muted" style={{ padding: 16 }}>Nothing yet.</p> : s.log.map((l, i) => (
+                <div key={i} className="ai-log">
+                  <span className={`ai-log-dot ${l.kind}`} />
+                  <span style={{ flex: 1, minWidth: 0 }}>{l.text}</span>
+                  <span className="hint" style={{ whiteSpace: 'nowrap' }}>{when(l.at)}</span>
+                </div>
+              ))}
+            </section>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </>
+  );
+}
