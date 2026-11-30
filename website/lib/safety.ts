@@ -30,6 +30,8 @@ export function verdictFor(score: number): 'pass' | 'warn' | 'fail' {
 /** Can this clip be posted now? (watermark + safety) */
 export function postable(c: LibraryClip): { ok: true } | { ok: false; reason: string; canOverride: boolean } {
   if (c.watermarked === false) return { ok: false, reason: 'This clip has no watermark.', canOverride: false };
+  if (c.overlay === 'pending') return { ok: false, reason: 'The campaign overlay is still being added.', canOverride: false };
+  if (c.overlay === 'failed') return { ok: false, reason: 'The campaign overlay could not be added — the campaign would reject this clip.', canOverride: false };
   const s = c.safety;
   if (!s || s.status === 'pending' || s.status === 'checking') return { ok: false, reason: 'The safety check is still running.', canOverride: false };
   if (s.override && (s.status === 'done' || s.status === 'failed')) return { ok: true };

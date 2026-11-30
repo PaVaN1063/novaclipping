@@ -164,6 +164,9 @@ export type Campaign = {
   hashtags: string; // required hashtags / mentions, added to every clip
   disclosure: string; // ad disclosure put first, e.g. "#ad"
   rate: string; // what it pays, for your own reference
+  overlayAt?: string | null; // a required overlay image is uploaded (data/overlays/<id>.png)
+  overlayPos?: string; // full | top | bottom | center | top-left | top-right | bottom-left | bottom-right
+  overlaySize?: number; // width in % of the video (not for "full")
   active: boolean;
   createdAt: string;
 };
@@ -265,6 +268,7 @@ export type LibraryClip = {
   confirmCode?: string | null; // short code for "Confirm 7F3A" email replies
   campaignId?: string | null; // made from a clipping campaign's footage
   paidPromo?: boolean; // sponsored: YouTube's paid-promotion label is turned on
+  overlay?: 'pending' | 'done' | 'failed'; // the campaign's required overlay image (none needed: unset)
 };
 
 // Content ideas from the ideas agent (trending research + AI).

@@ -31,7 +31,7 @@ async function yt(path: string, token: string) {
 
 type Item = {
   id: string;
-  snippet?: { title?: string; channelTitle?: string; channelId?: string; publishedAt?: string };
+  snippet?: { title?: string; channelTitle?: string; channelId?: string; publishedAt?: string; liveBroadcastContent?: string };
   statistics?: { viewCount?: string };
   contentDetails?: { duration?: string };
   status?: { license?: string };
@@ -78,10 +78,12 @@ function toCandidate(v: Item, kind: Candidate['kind'], keyword: string | null): 
   };
 }
 
+const liveIds = new Set<string>(); // live streams seen in this process
 async function details(ids: string[], token: string): Promise<Item[]> {
   const out: Item[] = [];
   for (let i = 0; i < ids.length; i += 50) {
     const j = (await yt(`videos?part=snippet,statistics,contentDetails,status&id=${ids.slice(i, i + 50).join(',')}`, token)) as { items?: Item[] };
+    for (const v of j.items || []) { if (v.snippet?.liveBroadcastContent && v.snippet.liveBroadcastContent !== 'none') liveIds.add(v.id); else liveIds.delete(v.id); }
     out.push(...(j.items || []));
   }
   return out;
@@ -111,6 +113,14 @@ export async function discover(): Promise<{ found: number }> {
     const ids = await search(token, `${k.name} ${k.story ? 'walkthrough full game' : 'full gameplay'}`, '&videoDuration=long').catch(() => [] as string[]);
     found.push(...(await details(ids, token)).map((v) => toCandidate(v, 'trending', k.name)));
   }
+  // Every trending gaming video right now (India + US), whatever the game: 1 unit each.
+  for (const region of ['IN', 'US']) {
+    try {
+      const j = (await yt(`videos?part=snippet,statistics,contentDetails,status&chart=mostPopular&videoCategoryId=20&regionCode=${region}&maxResults=25`, token)) as { items?: Item[] };
+      for (const v of j.items || []) if (v.snippet?.liveBroadcastContent && v.snippet.liveBroadcastContent !== 'none') liveIds.add(v.id);
+      found.push(...(j.items || []).map((v) => toCandidate(v, 'trending', `Trending ${region === 'IN' ? 'India' : 'US'}`)));
+    } catch {}
+  }
   if (pick.length) {
     const ids = await search(token, `${pick[0].name} gameplay`, '&videoLicense=creativeCommon').catch(() => [] as string[]);
     found.push(...(await details(ids, token)).map((v) => toCandidate(v, 'cc', pick[0].name)));
@@ -127,11 +137,14 @@ export async function discover(): Promise<{ found: number }> {
     } catch {}
   }
 
+  const live = new Set(found.filter((c) => liveIds.has(c.id)).map((c) => c.id));
   let added = 0;
   await updateDb((d) => {
+    d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || !live.has(c.id));
     const byId = new Map(d.novaAi.candidates.map((c) => [c.id, c]));
     for (const c of found) {
       if ((c.seconds || 0) < 300) continue; // under 5 minutes: not worth clipping
+      if (live.has(c.id)) continue; // still live / upcoming: wait for the recording
       const old = byId.get(c.id);
       if (old) { old.views = c.views; old.score = c.score; old.why = c.why; if (c.kind !== 'trending') old.kind = c.kind; continue; }
       byId.set(c.id, c);
@@ -143,7 +156,7 @@ export async function discover(): Promise<{ found: number }> {
     d.novaAi.kwCursor = active.length ? (start + n) % active.length : 0;
     d.novaAi.lastRunAt = new Date().toISOString();
     d.novaAi.lastError = null;
-    log(d, 'found', `Found ${added} new video${added === 1 ? '' : 's'}${pick.length ? ` for ${pick.map((k) => k.name).join(', ')}` : ''}${d.novaAi.approved.length ? ` and ${d.novaAi.approved.length} approved creator${d.novaAi.approved.length === 1 ? '' : 's'}` : ''}.`);
+    log(d, 'found', `Found ${added} new video${added === 1 ? '' : 's'}${pick.length ? ` for ${pick.map((k) => k.name).join(', ')} + trending gaming (India, US)` : ' in trending gaming (India, US)'}${d.novaAi.approved.length ? ` and ${d.novaAi.approved.length} approved creator${d.novaAi.approved.length === 1 ? '' : 's'}` : ''}.`);
   });
   return { found: added };
 }
