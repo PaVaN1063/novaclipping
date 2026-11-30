@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 type Ref = { title: string; url: string; channel: string; views: number | null; publishedAt: string | null };
-type Idea = { title: string; hook: string; why: string; format: string; findFootage: string; score: number; refs: Ref[] };
+type Idea = { title: string; hook: string; why: string; format: string; findFootage: string; score: number; refs: Ref[]; keyword?: string | null };
 type Run = { id: string; createdAt: string; slot: 'morning' | 'afternoon' | 'evening' | 'night' | 'manual'; at?: string | null; ideas: Idea[]; trending: Ref[]; by: string | null; mailed: boolean };
 type Agent = { niche: string; region: string; times: string[] };
 type State = { runs: Run[]; agent: Agent; youtube: boolean; running: boolean; error: string | null };
@@ -61,6 +61,7 @@ export default function IdeasApp() {
           <label className="field"><span>Your channel’s niche</span>
             <input className="input" value={agent.niche} onChange={(e) => setAgent({ ...agent, niche: e.target.value })} />
           </label>
+          <span className="hint">Which games, movies and topics it researches (2 per run, taking turns): <a href="/keywords">Keywords</a>.</span>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <label className="field" style={{ minWidth: 140 }}><span>Trending in</span>
               <select className="select" value={agent.region} onChange={(e) => setAgent({ ...agent, region: e.target.value })}>
@@ -100,7 +101,7 @@ export default function IdeasApp() {
                 {run.ideas.map((x, i) => (
                   <article key={i} className="card" style={{ gap: 8, background: 'var(--surface-2)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                      <strong>{x.title}</strong>
+                      <strong>{x.keyword ? <span className="kw-tag" style={{ marginRight: 6 }}>{x.keyword}</span> : null}{x.title}</strong>
                       <span className={`chip ${tone(x.score)}`} title="Chance it does well">{x.score}%</span>
                     </div>
                     <span style={{ fontSize: 14 }}><b>Hook:</b> {x.hook}</span>

@@ -140,6 +140,8 @@ export type StudioJob = {
   finishedAt: string | null;
   mailToken?: string | null; // links replies to this job's "clips ready" email
   mailSent?: boolean;
+  targetClips?: number | null; // clips asked for (null = the engine decides, usually 3–6)
+  sourceSeconds?: number | null; // length of the source video, when known (for time estimates)
 };
 
 // Copyright / guidelines check of one clip, made before it can be posted.
@@ -206,6 +208,7 @@ export type Idea = {
   findFootage: string; // what to search / record to make it
   score: number; // how likely it is to do well, 1–100
   refs: IdeaRef[];
+  keyword?: string | null; // which keyword (game / movie / topic) it is for
 };
 export type IdeaRun = { id: string; createdAt: string; slot: 'morning' | 'afternoon' | 'evening' | 'night' | 'manual'; at?: string | null; ideas: Idea[]; trending: IdeaRef[]; by: string | null; mailed: boolean };
 export type AgentPrefs = {
@@ -214,7 +217,37 @@ export type AgentPrefs = {
   morning: boolean; // (old setting, replaced by times)
   evening: boolean;
   times: string[]; // "HH:MM" India time: when ideas are emailed (empty = off)
+  kwCursor?: number; // rotates which keywords each run researches
 };
+
+// Keywords the ideas agent researches: games, movies, anything else.
+export type KeywordCategory = 'games' | 'movies' | 'other';
+export type Keyword = {
+  id: string;
+  category: KeywordCategory;
+  name: string; // e.g. "GTA 6"
+  terms: string; // extra words to search / focus on, e.g. "trailer, Lucia, Vice City"
+  story: boolean; // story-mode / narrative content (cutscenes, missions, endings)
+  active: boolean; // researched by the ideas agent
+  createdAt: string;
+};
+
+export function defaultKeywords(): Keyword[] {
+  const at = new Date().toISOString();
+  // Fixed ids, so they stay the same until the list is first saved.
+  const g = (name: string, terms: string, story: boolean): Keyword => ({ id: 'kw-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), category: 'games', name, terms, story, active: true, createdAt: at });
+  return [
+    g('GTA 6', 'trailer, Vice City, Lucia, leaks, release', true),
+    g('Red Dead Redemption 2', 'Arthur Morgan, story moments, hidden details', true),
+    g('Forza Horizon', 'drifts, crashes, supercars, races', false),
+    g("Marvel's Spider-Man 2", 'web swinging, boss fights, Venom, story', true),
+    g('God of War Ragnarök', 'Kratos, Atreus, boss fights, story', true),
+    g('The Last of Us Part II', 'story, emotional scenes, stealth', true),
+    g('Cyberpunk 2077', 'Phantom Liberty, Night City, story choices', true),
+    g('Ghost of Yōtei', 'katana duels, open world, story', true),
+    g('Minecraft', 'builds, funny moments, hardcore', false),
+  ];
+}
 
 export type StudioPrefs = {
   autoPost: boolean; // 85+ goes out by itself (once the safety check passes)
@@ -225,6 +258,7 @@ export type StudioPrefs = {
   lastReminderAt: string | null; // the "delete old posted clips?" dialog
   lastStorageMailAt: string | null;
   storageFull: boolean;
+  clipsPerVideo?: number | null; // default clips per video (null = auto)
 };
 
 export type Db = {
@@ -235,6 +269,7 @@ export type Db = {
   studio: StudioPrefs;
   ideas: IdeaRun[];
   agent: AgentPrefs;
+  keywords: Keyword[];
   mailbox: { processed: string[]; lastCheckAt: string | null; lastError: string | null };
   batches: Batch[];
   clips: Clip[];
@@ -271,6 +306,7 @@ function empty(): Db {
     jobs: [],
     library: [],
     ideas: [],
+    keywords: defaultKeywords(),
     agent: { niche: 'Gaming Shorts: funny, clutch and story moments from popular games (e.g. Spider-Man 2)', region: 'IN', morning: true, evening: true, times: ['08:00', '18:00'] },
     mailbox: { processed: [], lastCheckAt: null, lastError: null },
     studio: { autoPost: true, platforms: ['youtube'], gapHours: 3, maxParallel: 2, storageLimitGb: 140, lastReminderAt: null, lastStorageMailAt: null, storageFull: false },
@@ -309,6 +345,7 @@ async function load(): Promise<Db> {
       agent: { ...base.agent, ...(db.agent || {}) },
       mailbox: { ...base.mailbox, ...(db.mailbox || {}) },
       ideas: db.ideas || [],
+      keywords: Array.isArray(db.keywords) ? db.keywords : defaultKeywords(),
       secrets: {
         youtube: { ...base.secrets.youtube, ...(db.secrets?.youtube || {}) },
         instagram: { ...base.secrets.instagram, ...(db.secrets?.instagram || {}) },

@@ -12,12 +12,19 @@ const IconBulb = () => (
   </svg>
 );
 
+const IconTag = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Z" /><circle cx="7.5" cy="7.5" r="1.5" />
+  </svg>
+);
+
 const links: { href: string; label: string; icon: ReactNode; badge?: string }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: <IconGrid /> },
   { href: '/upload', label: 'Upload', icon: <IconUpload /> },
   { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
   { href: '/studio', label: 'Studio', icon: <IconScissors /> },
   { href: '/ideas', label: 'Ideas', icon: <IconBulb /> },
+  { href: '/keywords', label: 'Keywords', icon: <IconTag /> },
   { href: '/settings', label: 'Settings', icon: <IconSettings /> },
 ];
 

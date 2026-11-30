@@ -98,6 +98,7 @@ async function startJob(db: Db, job: StudioJob): Promise<string> {
   const gemini = db.secrets.gemini.apiKey;
   if (!gemini) throw new Error('Add your Gemini key in Settings first.');
   const payload: Record<string, unknown> = { acknowledged: true };
+  if (job.targetClips) payload.target_clips = job.targetClips; // else the engine decides (3–6)
   if (job.source.kind === 'url') {
     payload.url = job.source.url;
   } else {
@@ -366,7 +367,7 @@ export async function runStudio() {
       continue;
     }
     if (st.status !== 'completed') {
-      const p = progressFromLogs(st.logs || [], st.status, 6, job.source.kind === 'file');
+      const p = progressFromLogs(st.logs || [], st.status, job.targetClips || 6, job.source.kind === 'file');
       if (p.progress !== job.progress || p.stage !== job.stage) {
         await updateDb((d) => { const j = d.jobs.find((x) => x.id === job.id); if (j) { j.progress = Math.max(j.progress, p.progress); j.stage = p.stage; } });
       }
