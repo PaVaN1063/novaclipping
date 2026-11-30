@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useAsk } from './Ask';
 
 type ClipStatus = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
 type Clip = {
@@ -85,6 +86,7 @@ const Chip = ({ tone, children }: { tone: Tone; children: ReactNode }) => (
 
 // Every source video and every clip on the VM, with what state each is in.
 export default function LibraryApp() {
+  const ask = useAsk();
   const [s, setS] = useState<State | null>(null);
   const [err, setErr] = useState('');
   const [view, setView] = useState<'sources' | 'clips'>('sources');
@@ -160,12 +162,12 @@ export default function LibraryApp() {
       if (view === 'sources') {
         const alreadyGone = picked.every((id) => jobs.get(id)?.purgedAt);
         if (alreadyGone) {
-          if (!confirm(`Remove ${picked.length} deleted video${picked.length > 1 ? 's' : ''} from this list?`)) return;
+          if (!(await ask({ title: `Remove ${picked.length} deleted video${picked.length > 1 ? 's' : ''} from this list?`, ok: 'Remove' }))) return;
           await post('/api/library/sources', { action: 'forget', ids: picked });
           setMsg({ ok: true, text: 'Removed from the list.' });
         } else {
           const clipsToo = withClips ? ` and ${picked.reduce((n, id) => n + (liveByJob.get(id)?.filter((c) => c.status !== 'scheduled').length || 0), 0)} clips made from them` : '';
-          if (!confirm(`Delete ${picked.length} source video${picked.length > 1 ? 's' : ''}${clipsToo} from the VM? This can't be undone.`)) return;
+          if (!(await ask({ title: `Delete ${picked.length} source video${picked.length > 1 ? 's' : ''}${clipsToo} from the VM?`, text: 'This can’t be undone.', ok: 'Delete', danger: true }))) return;
           const r = (await post('/api/library/sources', { action: 'delete', ids: picked, withClips })) as { done?: number; skipped?: number; freed?: number; clipsDeleted?: number; errors?: string[] };
           setMsg({
             ok: !r.errors?.length,
@@ -177,7 +179,7 @@ export default function LibraryApp() {
         const live = picked.filter((id) => !gone.includes(id));
         const sched = live.filter((id) => s?.library.find((c) => c.id === id)?.status === 'scheduled').length;
         if (live.length) {
-          if (!confirm(`Delete ${live.length} clip${live.length > 1 ? 's' : ''} from the VM?${sched ? ` (${sched} scheduled ${sched > 1 ? 'ones stay' : 'one stays'} until posted)` : ''} This can't be undone.`)) return;
+          if (!(await ask({ title: `Delete ${live.length} clip${live.length > 1 ? 's' : ''} from the VM?`, text: `${sched ? `${sched} scheduled ${sched > 1 ? 'ones stay' : 'one stays'} until posted. ` : ''}This can’t be undone.`, ok: 'Delete', danger: true }))) return;
           await post('/api/library/bulk', { action: 'delete', ids: live });
         }
         if (gone.length) await post('/api/library/bulk', { action: 'remove', ids: gone });

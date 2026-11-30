@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import ThemeToggle from './ThemeToggle';
+import { AskProvider } from './Ask';
 import { IconCalendar, IconGrid, IconLibrary, IconLogout, IconMenu, IconPanel, IconScissors, IconSettings, IconUpload, IconX, NovaMark } from './Icons';
 
 const IconBulb = () => (
@@ -69,6 +70,7 @@ export default function AppShell({ user, children }: { user: string; children: R
 
   return (
     <MotionConfig reducedMotion="user">
+    <AskProvider>
     <div className={`shell${collapsed ? ' nav-collapsed' : ''}${open ? ' nav-open' : ''}`}>
       <header className="mobile-bar">
         <button type="button" className="icon-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}><IconMenu /></button>
@@ -115,6 +117,7 @@ export default function AppShell({ user, children }: { user: string; children: R
 
       <main className="main">{children}</main>
     </div>
+    </AskProvider>
     </MotionConfig>
   );
 }

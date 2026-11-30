@@ -202,7 +202,7 @@ export async function clipCampaign(campaignId: string, link: string, auto = fals
 }
 
 /** Auto-pilot: pick today's videos and start them. */
-async function autoPick(): Promise<string[]> {
+export async function autoPick(): Promise<string[]> {
   const db = await readDb();
   const a = db.novaAi.auto;
   const today = istDay();

@@ -1,21 +1,24 @@
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAsk } from './Ask';
 
 type Kind = 'trending' | 'cc' | 'approved';
 type Cand = {
   id: string; url: string; title: string; channel: string; channelId: string; views: number | null; publishedAt: string | null;
   seconds: number | null; kind: Kind; keyword: string | null; score: number; why: string;
   status: 'new' | 'clipping' | 'skipped'; jobId: string | null; foundAt: string;
-  job: { status: string; progress: number; clipCount: number } | null;
+  job: { status: string; progress: number; clipCount: number; position: number | null; stage: string | null } | null;
 };
 type Camp = {
   id: string; name: string; platform: string; url: string; footage: string[]; clipped: string[]; brief: string;
   hashtags: string; disclosure: string; rate: string; active: boolean; createdAt: string; clips: number; posted: number;
 };
 type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
+type QItem = { id: string; title: string; state: 'clipping' | 'waiting'; progress: number; stage: string | null; position: number; byNovaAi: boolean };
 type State = {
+  queue: QItem[]; maxParallel: number; ranToday: boolean;
   busy: boolean; youtube: boolean; keywords: string[]; auto: Auto;
   approved: { channelId: string; title: string; url: string }[];
   campaigns: Camp[]; candidates: Cand[]; lastRunAt: string | null; lastError: string | null;
@@ -55,6 +58,15 @@ export default function NovaAiApp() {
   const [form, setForm] = useState<typeof emptyCamp | null>(null);
   const [creator, setCreator] = useState('');
   const [auto, setAuto] = useState<Auto | null>(null);
+  const [pending, setPending] = useState<Set<string>>(new Set()); // clicked, waiting for the server
+  const [toasts, setToasts] = useState<{ id: number; text: string; tone: 'ok' | 'warn' }[]>([]);
+  const tid = useRef(0);
+  const ask = useAsk();
+  const toast = useCallback((text: string, tone: 'ok' | 'warn' = 'ok') => {
+    const id = ++tid.current;
+    setToasts((t) => [...t, { id, text, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
+  }, []);
 
   const load = useCallback(async () => {
     const r = await fetch('/api/nova-ai', { cache: 'no-store' });
@@ -62,28 +74,58 @@ export default function NovaAiApp() {
     if (j?.ok) { setS(j); setAuto((a) => a ?? j.auto); } else setMsg({ ok: false, text: j?.error || 'Could not load Nova AI.' });
   }, []);
   useEffect(() => { load(); }, [load]);
-  const live = !!s?.busy || !!s?.candidates.some((c) => c.job && (c.job.status === 'sending' || c.job.status === 'clipping' || c.job.status === 'waiting'));
+  const live = !!s?.busy || !!s?.queue.length || pending.size > 0;
   useEffect(() => {
     if (!live) return;
-    const t = setInterval(load, 6000);
+    const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [live, load]);
 
-  async function act(body: Record<string, unknown>, done?: string) {
+  async function act(body: Record<string, unknown>, done?: string): Promise<(Record<string, unknown> & { ok?: boolean }) | false> {
     setMsg(null);
-    const r = await fetch('/api/nova-ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!j.ok) { setMsg({ ok: false, text: j.error || 'Something went wrong.' }); return false; }
-    if (done) setMsg({ ok: true, text: done });
-    await load();
-    return true;
+    try {
+      const r = await fetch('/api/nova-ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = (await r.json().catch(() => ({}))) as Record<string, unknown> & { ok?: boolean; error?: string };
+      if (!j.ok) { toast(j.error || 'Something went wrong.', 'warn'); return false; }
+      if (done) toast(done);
+      await load();
+      return j;
+    } catch {
+      toast('Could not reach Nova. Check your connection and try again.', 'warn');
+      return false;
+    }
   }
 
   async function clip(c: Cand) {
-    if (c.kind === 'trending' && !confirm(`“${c.title}” is someone else’s video. Nova will clip it, but every clip waits for your approval before posting (copyright). Continue?`)) return;
+    if (c.kind === 'trending' && !(await ask({
+      title: 'Clip someone else’s video?',
+      text: `“${c.title}” is from ${c.channel || 'another channel'}. Nova will clip it, but every clip waits for your approval before posting (copyright).`,
+      ok: 'Add to queue',
+    }))) return;
     setBusyId(c.id);
-    await act({ action: 'clip', id: c.id }, 'Sent to the Studio — it starts as soon as the engine is free.');
+    setPending((p) => new Set(p).add(c.id));
+    const r = await act({ action: 'clip', id: c.id });
+    setPending((p) => { const n = new Set(p); n.delete(c.id); return n; });
     setBusyId(null);
+    if (r) {
+      const busy = (s?.queue.filter((q) => q.state === 'clipping').length || 0) >= (s?.maxParallel || 2);
+      toast(busy ? `Added to the queue: “${c.title.slice(0, 50)}”. It starts when a slot frees up.` : `Added to the queue: “${c.title.slice(0, 50)}”. Clipping starts within a minute.`);
+    }
+  }
+
+  async function setAutoOn(on: boolean) {
+    if (!s || !auto) return;
+    setAuto({ ...auto, enabled: on });
+    const r = await act({ action: 'auto', auto: { enabled: on } });
+    if (!r) { setAuto({ ...auto, enabled: !on }); return; }
+    toast(on ? `Auto-pilot on — it picks videos every day at ${auto.time}${s.ranToday ? ' (today’s run already happened; use “Run Auto-pilot now” for today)' : ''}.` : 'Auto-pilot off — nothing starts by itself.');
+  }
+
+  async function runAutoNow() {
+    const r = await act({ action: 'autopick' });
+    if (!r) return;
+    const picked = (r.picked as string[]) || [];
+    toast(picked.length ? `Auto-pilot added ${picked.length} video${picked.length === 1 ? '' : 's'} to the queue.` : 'Nothing matched your Auto-pilot rules right now.', picked.length ? 'ok' : 'warn');
   }
 
   const shown = useMemo(() => (s?.candidates || []).filter((c) => {
@@ -107,7 +149,14 @@ export default function NovaAiApp() {
           <p className="muted">Finds videos worth clipping — trending walkthroughs and full gameplay for your Keywords, Creative Commons videos, creators you approve and campaigns you joined. Turn on Auto-pilot and it picks and clips by itself every day.</p>
         </div>
         <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          {s ? <span className={`chip ${s.auto.enabled ? 'chip-ok' : ''}`}>{s.auto.enabled ? `Auto-pilot on · ${s.auto.time}` : 'Auto-pilot off'}</span> : null}
+          {s && auto ? (
+            <label className="ai-switch ai-switch-sm" data-tip={auto.enabled ? `Picks videos daily at ${auto.time}` : 'Turn on to pick and clip by itself'}>
+              <input type="checkbox" checked={auto.enabled} onChange={(e) => setAutoOn(e.target.checked)} />
+              <span className="ai-switch-ui" aria-hidden="true" />
+              <span>Auto-pilot <b>{auto.enabled ? 'on' : 'off'}</b></span>
+            </label>
+          ) : null}
+          {s ? <button type="button" className="linkish" onClick={() => setTab('auto')}>settings</button> : null}
           <button type="button" className="btn btn-primary" disabled={!s || s.busy || !s.youtube} onClick={() => act({ action: 'discover' }, 'Researching YouTube… about a minute.')}>
             {s?.busy ? 'Researching…' : 'Research now'}
           </button>
@@ -117,6 +166,31 @@ export default function NovaAiApp() {
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
       {s && !s.youtube ? <p className="error">Connect YouTube in Settings — Nova AI uses YouTube’s search.</p> : null}
       {s?.lastError ? <p className="error">Last research failed: {s.lastError}</p> : null}
+
+      <AnimatePresence>
+        {s && s.queue.length ? (
+          <motion.section className="ai-queue" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
+            <div className="ai-queue-head">
+              <h2>Clipping queue</h2>
+              <span className="hint">{s.queue.filter((q) => q.state === 'clipping').length} of {s.maxParallel} clipping · {s.queue.filter((q) => q.state === 'waiting').length} waiting · one after another</span>
+            </div>
+            <AnimatePresence initial={false}>
+              {s.queue.map((q) => (
+                <motion.div key={q.id} layout className="ai-q" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }}>
+                  <span className={`ai-q-badge ${q.state}`}>{q.state === 'clipping' ? `${q.progress}%` : `#${q.position}`}</span>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span className="truncate" style={{ fontWeight: 500 }}>{q.title}</span>
+                    {q.state === 'clipping' ? (
+                      <span className="bar"><motion.span initial={false} animate={{ width: `${Math.max(3, q.progress)}%` }} /></span>
+                    ) : null}
+                    <span className="hint">{q.state === 'clipping' ? q.stage || 'Clipping' : q.position === 1 ? 'Next — starts when a slot frees up' : `Waiting · ${q.position - 1} ahead`}{q.byNovaAi ? ' · picked by Auto-pilot' : ''}</span>
+                  </div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </motion.section>
+        ) : null}
+      </AnimatePresence>
 
       <div className="segx" role="tablist" aria-label="Nova AI">
         {TABS.map((t) => (
@@ -162,13 +236,19 @@ export default function NovaAiApp() {
                       <span className="hint">{c.why}</span>
                     </div>
                     <div className="ai-acts">
-                      {c.status === 'clipping' ? (
-                        <span className="chip chip-accent">{c.job ? (c.job.status === 'done' ? `Clipped · ${c.job.clipCount} clips` : c.job.status === 'failed' ? 'Clipping failed — see Studio' : `In Studio · ${c.job.status === 'waiting' ? 'in line' : `${c.job.progress}%`}`) : 'Sent to Studio'}</span>
+                      {pending.has(c.id) ? (
+                        <span className="chip chip-accent ai-pulse">Adding to queue…</span>
+                      ) : c.status === 'clipping' ? (
+                        c.job?.status === 'done' ? <a className="chip chip-ok" href="/studio">✓ Clipped · {c.job.clipCount} clips — open Studio</a>
+                          : c.job?.status === 'failed' ? <a className="chip chip-danger" href="/studio">Clipping failed — see Studio</a>
+                          : c.job?.status === 'waiting' ? <span className="chip chip-accent">⏳ Queued · #{c.job.position ?? '?'} in line</span>
+                          : c.job ? <span className="chip chip-accent ai-pulse">✂ Clipping · {c.job.progress}%</span>
+                          : <span className="chip">Sent to Studio</span>
                       ) : c.status === 'skipped' ? (
                         <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'unskip', id: c.id })}>Undo skip</button>
                       ) : (
                         <>
-                          <button type="button" className="btn btn-primary" disabled={busyId === c.id} onClick={() => clip(c)}>{busyId === c.id ? 'Sending…' : 'Clip this'}</button>
+                          <button type="button" className="btn btn-primary" disabled={busyId === c.id} onClick={() => clip(c)}>{busyId === c.id ? 'Adding…' : 'Clip this'}</button>
                           <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'skip', id: c.id })}>Skip</button>
                         </>
                       )}
@@ -239,7 +319,7 @@ export default function NovaAiApp() {
                       {c.url ? <a className="btn btn-ghost" href={c.url} target="_blank" rel="noreferrer">Open</a> : null}
                       <button type="button" className="btn btn-ghost" onClick={() => setForm({ id: c.id, name: c.name, platform: c.platform, url: c.url, footage: c.footage.join('\n'), brief: c.brief, hashtags: c.hashtags, disclosure: c.disclosure, rate: c.rate })}>Edit</button>
                       <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'campaign-save', id: c.id, name: c.name, platform: c.platform, url: c.url, footage: c.footage.join('\n'), brief: c.brief, hashtags: c.hashtags, disclosure: c.disclosure, rate: c.rate, active: !c.active })}>{c.active ? 'Pause' : 'Resume'}</button>
-                      <button type="button" className="btn btn-ghost" onClick={() => confirm(`Delete “${c.name}”? Its clips stay.`) && act({ action: 'campaign-delete', id: c.id })}>Delete</button>
+                      <button type="button" className="btn btn-ghost" onClick={async () => (await ask({ title: `Delete “${c.name}”?`, text: 'Its clips stay in your Library.', ok: 'Delete', danger: true })) && act({ action: 'campaign-delete', id: c.id }, 'Campaign deleted.')}>Delete</button>
                     </span>
                   </div>
                   <div className="ai-camp-tags">
@@ -252,7 +332,7 @@ export default function NovaAiApp() {
                       <div key={f} className="ai-foot-row">
                         <a href={f} target="_blank" rel="noreferrer" className="truncate">{f}</a>
                         {c.clipped.includes(f) ? <span className="chip chip-ok">Sent to clip</span> : (
-                          <button type="button" className="btn btn-primary" style={{ minHeight: 32 }} onClick={() => act({ action: 'campaign-clip', id: c.id, link: f }, 'Sent to the Studio.')}>Clip</button>
+                          <button type="button" className="btn btn-primary" style={{ minHeight: 32 }} onClick={() => act({ action: 'campaign-clip', id: c.id, link: f }, `Added “${c.name}” footage to the clipping queue.`)}>Clip</button>
                         )}
                       </div>
                     ))}
@@ -269,7 +349,7 @@ export default function NovaAiApp() {
               <label className="ai-switch">
                 <input type="checkbox" checked={auto.enabled} onChange={(e) => setAuto({ ...auto, enabled: e.target.checked })} />
                 <span className="ai-switch-ui" aria-hidden="true" />
-                <span><b>Auto-pilot</b> — every day Nova AI researches, picks the best videos and starts clipping them by itself.</span>
+                <span><b>Auto-pilot</b> — every day Nova AI researches, picks the best videos and starts clipping them by itself.<br /><span className="hint">{auto.enabled ? `Next run: ${s.ranToday ? 'tomorrow' : 'today'} at ${auto.time} (India time).` : 'Off — nothing starts by itself. Switch on, then Save.'}</span></span>
               </label>
               <div className="ai-form-grid">
                 <label className="field"><span>Run every day at (India time)</span><input className="input" type="time" value={auto.time} onChange={(e) => setAuto({ ...auto, time: e.target.value })} /></label>
@@ -298,6 +378,7 @@ export default function NovaAiApp() {
               </div>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-primary" onClick={() => act({ action: 'auto', auto }, 'Auto-pilot settings saved.')}>Save</button>
+                <button type="button" className="btn btn-ghost" onClick={runAutoNow} data-tip="Pick and queue videos now using these rules">Run Auto-pilot now</button>
                 <span className="hint">After clipping, your posting rules apply: 85+ posts by itself (every 5 min), 70–84 waits for “Confirm”, 50–69 for approval. About 6 YouTube uploads a day fit the free quota.</span>
               </div>
             </section>
@@ -333,6 +414,16 @@ export default function NovaAiApp() {
           </motion.div>
         ) : null}
       </AnimatePresence>
+
+      <div className="toast-wrap" aria-live="polite">
+        <AnimatePresence>
+          {toasts.map((t) => (
+            <motion.div key={t.id} className={`toast ${t.tone}`} initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, x: 40 }}>
+              {t.tone === 'ok' ? '✓' : '!'} <span>{t.text}</span>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
     </>
   );
 }

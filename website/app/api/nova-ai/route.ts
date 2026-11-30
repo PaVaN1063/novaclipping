@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
-import { clipCampaign, clipCandidate, novaAiBusy, startManualDiscover } from '@/lib/nova-ai';
+import { autoPick, clipCampaign, clipCandidate, novaAiBusy, startManualDiscover } from '@/lib/nova-ai';
 import { newId, readDb, updateDb, type Campaign } from '@/lib/store';
 import { accessToken } from '@/lib/youtube';
 
@@ -16,7 +16,19 @@ export async function GET() {
   if (!user || user.user === 'studio') return unauthorized();
   const db = await readDb();
   const jobs = new Map(db.jobs.map((j) => [j.id, j]));
+  // The clipping queue: running first, then waiting in the order they'll start.
+  const running = db.jobs.filter((j) => j.status === 'sending' || j.status === 'clipping');
+  const waiting = db.jobs.filter((j) => j.status === 'waiting').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const name = (j: (typeof db.jobs)[number]) => j.sourceTitle || (j.source.kind === 'file' ? j.source.fileName : j.source.url);
+  const queue = [
+    ...running.map((j) => ({ id: j.id, title: name(j), state: 'clipping' as const, progress: j.progress, stage: j.stage, position: 0, byNovaAi: !!j.byNovaAi })),
+    ...waiting.map((j, i) => ({ id: j.id, title: name(j), state: 'waiting' as const, progress: 0, stage: null, position: i + 1, byNovaAi: !!j.byNovaAi })),
+  ];
+  const pos = new Map(queue.map((q) => [q.id, q.position]));
   return NextResponse.json({
+    queue,
+    maxParallel: db.studio.maxParallel,
+    ranToday: db.novaAi.lastRunDay === new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
     ok: true,
     busy: novaAiBusy(),
     youtube: !!db.secrets.youtube.refreshToken,
@@ -24,7 +36,7 @@ export async function GET() {
     ...db.novaAi,
     candidates: db.novaAi.candidates.map((c) => {
       const j = c.jobId ? jobs.get(c.jobId) : null;
-      return { ...c, job: j ? { status: j.status, progress: j.progress, clipCount: j.clipCount } : null };
+      return { ...c, job: j ? { status: j.status, progress: j.progress, clipCount: j.clipCount, position: pos.get(j.id) ?? null, stage: j.stage } : null };
     }),
     campaigns: db.novaAi.campaigns.map((c) => ({
       ...c,
@@ -69,6 +81,10 @@ export async function POST(req: Request) {
       case 'discover':
         return startManualDiscover() ? ok() : badRequest('Already researching — give it a minute.');
 
+      case 'autopick': {
+        const picked = await autoPick();
+        return ok({ picked });
+      }
       case 'clip': {
         const job = await clipCandidate(String(b.id));
         return ok({ jobId: job.id });
