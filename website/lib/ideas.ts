@@ -96,7 +96,7 @@ function views(n: number | null) {
 }
 
 /** Research + AI ideas. Saves the run and returns it. */
-export async function makeIdeas(slot: IdeaRun['slot']): Promise<IdeaRun> {
+export async function makeIdeas(slot: IdeaRun['slot'], at: string | null = null): Promise<IdeaRun> {
   const db = await readDb();
   const trending = await research(db.agent.region || 'IN', db.agent.niche);
   const mine = db.library.slice(-15).map((c) => `- ${c.title} (viral ${c.viralScore})`).join('\n');
@@ -133,6 +133,7 @@ Mix safe bets and 1–2 bold/unique ideas.`;
     id: newId(),
     createdAt: new Date().toISOString(),
     slot,
+    at,
     ideas,
     trending: trending.slice(0, 15).map(({ title, url, channel, views: v, publishedAt }) => ({ title, url, channel, views: v, publishedAt })),
     by,
@@ -145,7 +146,7 @@ Mix safe bets and 1–2 bold/unique ideas.`;
 const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] as string);
 
 export async function mailIdeas(run: IdeaRun) {
-  const label = run.slot === 'morning' ? 'Morning' : run.slot === 'evening' ? 'Evening' : 'Fresh';
+  const label = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening', night: 'Night', manual: 'Fresh' }[run.slot] || 'Fresh';
   const link = `${APP_URL || ''}/ideas`;
   const text = [
     `${label} content ideas from Nova Clipping`,
@@ -175,25 +176,30 @@ ${cards}
   await updateDb((d) => { const r = d.ideas.find((x) => x.id === run.id); if (r) r.mailed = true; });
 }
 
-/** 8 AM and 6 PM India time (once each a day). */
+export function slotFor(time: string): IdeaRun['slot'] {
+  const h = Number(time.slice(0, 2));
+  return h < 12 ? 'morning' : h < 17 ? 'afternoon' : h < 21 ? 'evening' : 'night';
+}
+
+/** At the times you picked (India time), once each a day. */
 export async function runIdeasIfDue() {
   if (g.__novaIdeasBusy) return;
   const db = await readDb();
   if (!db.connections.youtube.connected) return;
   const ist = new Date(Date.now() + 5.5 * 3600_000);
   const today = ist.toISOString().slice(0, 10);
-  const hour = ist.getUTCHours();
-  const ranToday = (slot: IdeaRun['slot']) => db.ideas.some((r) => r.slot === slot && new Date(Date.parse(r.createdAt) + 5.5 * 3600_000).toISOString().slice(0, 10) === today);
-  let slot: IdeaRun['slot'] | null = null;
-  if (db.agent.evening && hour >= 18 && !ranToday('evening')) slot = 'evening';
-  else if (db.agent.morning && hour >= 8 && hour < 18 && !ranToday('morning')) slot = 'morning';
-  if (!slot) return;
+  const nowHm = ist.toISOString().slice(11, 16);
+  const istDay = (iso: string) => new Date(Date.parse(iso) + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const times = (db.agent.times || []).filter((t) => /^\d\d:\d\d$/.test(t)).sort();
+  // The latest time that has passed today and hasn't run yet (no catching up on older ones).
+  const due = times.filter((t) => t <= nowHm).pop();
+  if (!due || db.ideas.some((r) => (r.at === due || (!r.at && r.slot === slotFor(due))) && istDay(r.createdAt) === today)) return;
   // If it fails (AI or YouTube busy), try again 30 minutes later.
   if (g.__novaIdeasTriedAt && Date.now() - g.__novaIdeasTriedAt < 30 * 60_000) return;
   g.__novaIdeasTriedAt = Date.now();
   g.__novaIdeasBusy = true;
   try {
-    const run = await makeIdeas(slot);
+    const run = await makeIdeas(slotFor(due), due);
     await mailIdeas(run).catch((e) => console.error('[nova-ideas] mail', e));
   } finally {
     g.__novaIdeasBusy = false;

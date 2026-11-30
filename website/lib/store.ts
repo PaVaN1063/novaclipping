@@ -207,12 +207,13 @@ export type Idea = {
   score: number; // how likely it is to do well, 1–100
   refs: IdeaRef[];
 };
-export type IdeaRun = { id: string; createdAt: string; slot: 'morning' | 'evening' | 'manual'; ideas: Idea[]; trending: IdeaRef[]; by: string | null; mailed: boolean };
+export type IdeaRun = { id: string; createdAt: string; slot: 'morning' | 'afternoon' | 'evening' | 'night' | 'manual'; at?: string | null; ideas: Idea[]; trending: IdeaRef[]; by: string | null; mailed: boolean };
 export type AgentPrefs = {
   niche: string; // what the channel is about, used for ideas
   region: string; // trending region, e.g. IN
-  morning: boolean;
+  morning: boolean; // (old setting, replaced by times)
   evening: boolean;
+  times: string[]; // "HH:MM" India time: when ideas are emailed (empty = off)
 };
 
 export type StudioPrefs = {
@@ -270,7 +271,7 @@ function empty(): Db {
     jobs: [],
     library: [],
     ideas: [],
-    agent: { niche: 'Gaming Shorts: funny, clutch and story moments from popular games (e.g. Spider-Man 2)', region: 'IN', morning: true, evening: true },
+    agent: { niche: 'Gaming Shorts: funny, clutch and story moments from popular games (e.g. Spider-Man 2)', region: 'IN', morning: true, evening: true, times: ['08:00', '18:00'] },
     mailbox: { processed: [], lastCheckAt: null, lastError: null },
     studio: { autoPost: true, platforms: ['youtube'], gapHours: 3, maxParallel: 2, storageLimitGb: 140, lastReminderAt: null, lastStorageMailAt: null, storageFull: false },
     autopilot: { enabled: false, platforms: ['youtube'], mode: 'schedule', gapHours: 3, caption: '' },

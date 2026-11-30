@@ -11,7 +11,7 @@ type Clip = {
   createdAt: string; scheduledFor: string | null; postedAt: string | null; postedTo: string[]; autoPosted: boolean;
   preview: string | null; download: string | null; original: string | null; watermarked: boolean | null;
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
-  autoPending: boolean; confirmCode: string | null;
+  autoPending: boolean; confirmCode: string | null; size: number;
 };
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
@@ -29,6 +29,7 @@ type State = {
 type Toast = { id: number; text: string; tone?: 'ok' | 'warn' };
 
 const TABS: { key: string; label: string; statuses: Status[] }[] = [
+  { key: 'all', label: 'All on VM', statuses: ['confirm', 'approval', 'ready', 'scheduled', 'posted', 'on_hold'] },
   { key: 'needs', label: 'Needs you', statuses: ['confirm', 'approval'] },
   { key: 'ready', label: 'Ready to post', statuses: ['ready'] },
   { key: 'scheduled', label: 'Scheduled', statuses: ['scheduled'] },
@@ -79,6 +80,7 @@ export default function StudioApp() {
   const [busy, setBusy] = useState(false);
   const [remind, setRemind] = useState<string[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sel, setSel] = useState<Set<string>>(new Set());
   const [when, setWhen] = useState<Record<string, string>>({});
   const [openJobs, setOpenJobs] = useState<Record<string, boolean>>({});
   const tabTouched = useRef(false);
@@ -124,7 +126,9 @@ export default function StudioApp() {
   }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = lib.filter((c) => TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
-    .sort((a, b) => b.currentScore - a.currentScore);
+    .sort((a, b) => (tab === 'all' ? b.createdAt.localeCompare(a.createdAt) : b.currentScore - a.currentScore));
+  const shownBytes = shown.reduce((n, c) => n + (c.size || 0), 0);
+  const deletable = (c: Clip) => ['posted', 'on_hold', 'ready', 'approval', 'confirm'].includes(c.status);
   const pname = (id: string) => projects.find((p) => p.id === id)?.name || 'Project';
 
   async function addProject() {
@@ -169,6 +173,29 @@ export default function StudioApp() {
       setBusy(false);
       setUpPct(null);
     }
+  }
+
+  async function renameProject(id: string) {
+    const cur = projects.find((p) => p.id === id)?.name || '';
+    const name = prompt('New name for this project', cur)?.trim();
+    if (!name || name === cur) return;
+    try {
+      const r = await fetch(`/api/studio/projects/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!j.ok) throw new Error(j.error || 'Could not rename.');
+      toast(`Renamed to “${name}”.`, 'ok');
+      await load();
+    } catch (e) { toast((e as Error).message, 'warn'); }
+  }
+
+  async function bulkDelete(ids: string[]) {
+    if (!ids.length || !confirm(`Delete the video files of ${ids.length} clip${ids.length > 1 ? 's' : ''} from the VM? A record of each stays under “Deleted”.`)) return;
+    try {
+      await api('/api/library/bulk', { action: 'delete', ids });
+      setPicked(new Set());
+      toast('Deleted from the VM.', 'ok');
+      await load();
+    } catch (e) { toast((e as Error).message, 'warn'); }
   }
 
   async function act(id: string, action: string, extra: Record<string, unknown> = {}) {
@@ -227,6 +254,9 @@ export default function StudioApp() {
               {p.name} <span className="n">{s?.library.filter((c) => c.projectId === p.id).length ?? 0}</span>
             </button>
           ))}
+          {project !== 'all' && projects.some((p) => p.id === project) ? (
+            <button type="button" className="st-proj" title="Rename this project" onClick={() => renameProject(project)}>✎ Rename</button>
+          ) : null}
           {adding ? (
             <span style={{ display: 'inline-flex', gap: 6 }}>
               <input className="input" style={{ minHeight: 38, width: 180 }} autoFocus placeholder="Project name" value={newName}
@@ -301,6 +331,15 @@ export default function StudioApp() {
           ))}
         </div>
 
+        {tab === 'all' && shown.length ? (
+          <div className="st-allbar">
+            <span className="hint">{shown.length} clips on the VM · {(shownBytes / GB).toFixed(2)} GB · newest first. Watch, download or delete any of them.</span>
+            <span style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} onClick={() => setSel(sel.size ? new Set() : new Set(shown.filter(deletable).map((c) => c.id)))}>{sel.size ? 'Clear selection' : 'Select all'}</button>
+              <button type="button" className="btn btn-primary" style={{ minHeight: 34 }} disabled={!sel.size} onClick={() => bulkDelete(Array.from(sel))}>Delete {sel.size || ''} selected</button>
+            </span>
+          </div>
+        ) : null}
         {shown.length === 0 ? (
           <div className="empty"><p>{s ? 'Nothing here yet.' : 'Loading…'}</p></div>
         ) : (
@@ -317,6 +356,12 @@ export default function StudioApp() {
                   </div>
                 ) : null}
                 <div className="st-body">
+                  {tab === 'all' && deletable(c) ? (
+                    <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input type="checkbox" checked={sel.has(c.id)} onChange={(e) => setSel((p) => { const n = new Set(p); if (e.target.checked) n.add(c.id); else n.delete(c.id); return n; })} />
+                      Select · {c.status === 'posted' ? 'posted' : c.status.replace('_', ' ')} · {((c.size || 0) / 1024 ** 2).toFixed(1)} MB
+                    </label>
+                  ) : null}
                   <span className="st-title">{c.title}</span>
                   <span className="hint">
                     {project === 'all' ? `${pname(c.projectId)} · ` : ''}

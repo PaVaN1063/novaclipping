@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import DeleteBatchButton from '@/components/DeleteBatchButton';
+import InsightsPanel from '@/components/InsightsPanel';
 import { IconInstagram, IconPlay, IconPlus, IconYouTube } from '@/components/Icons';
 import { fmtDate, fmtWhen } from '@/lib/format';
 import { chipClass } from '@/lib/platforms';
@@ -54,10 +55,12 @@ export default async function Dashboard() {
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">{greeting()}, Pavan</h1>
-          <p className="muted">Here’s what’s queued across your channels.</p>
+          <p className="muted">How your clips are doing, and what’s queued across your channels.</p>
         </div>
         <Link href="/upload" className="btn btn-primary"><IconPlus /> Upload clips</Link>
       </div>
+
+      <InsightsPanel />
 
       <div className="stats">
         {stats.map((s) => (

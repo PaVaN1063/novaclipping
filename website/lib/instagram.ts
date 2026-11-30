@@ -10,8 +10,9 @@ import { readDb, updateDb, type Db } from './store';
 
 const GRAPH = 'https://graph.instagram.com';
 const FB_GRAPH = 'https://graph.facebook.com';
-const hostOf = (db: Db) => (db.secrets.instagram.host === 'fb' ? FB_GRAPH : GRAPH);
-const V = process.env.IG_API_VERSION || 'v26.0';
+export const hostOf = (db: Db) => (db.secrets.instagram.host === 'fb' ? FB_GRAPH : GRAPH);
+export const IG_V = process.env.IG_API_VERSION || 'v26.0';
+const V = IG_V;
 const DAY = 86_400_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -79,7 +80,7 @@ export async function disconnectInstagram() {
 }
 
 // Long-lived tokens last about 60 days; refresh well before that (Instagram only allows it once a token is a day old).
-async function freshToken(db: Db) {
+export async function freshToken(db: Db) {
   const s = db.secrets.instagram;
   if (!s.token) throw new Error('Instagram is not connected.');
   if (s.host === 'fb') return s.token; // system-user token: does not expire
