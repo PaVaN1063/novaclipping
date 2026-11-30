@@ -597,7 +597,7 @@ a.npill-in:hover { border-color: var(--accent); color: var(--text); transform: t
 .ai-title { font-weight: 600; color: var(--heading); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ai-title:hover { color: var(--accent-text); }
 .ai-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.ai-acts { display: flex; gap: 8px; padding: 10px 14px 14px; }
+.ai-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px 14px; }
 .ai-acts .btn { min-height: 36px; font-size: 14px; }
 .ai-help { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 20px; padding: 20px; border-radius: 18px; border: 1px solid var(--border-2);
   background: radial-gradient(100% 140% at 100% 0%, var(--accent-soft), transparent 60%), var(--surface); }

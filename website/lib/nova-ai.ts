@@ -137,16 +137,30 @@ export async function discover(): Promise<{ found: number }> {
     } catch {}
   }
 
+  // Channel sizes (1 unit per 50 channels): trending videos only from big channels.
+  const subs = new Map<string, number | null>();
+  const chIds = Array.from(new Set(found.map((c) => c.channelId).filter(Boolean)));
+  for (let i = 0; i < chIds.length; i += 50) {
+    try {
+      const j = (await yt(`channels?part=statistics&id=${chIds.slice(i, i + 50).join(',')}`, token)) as { items?: { id: string; statistics?: { subscriberCount?: string; hiddenSubscriberCount?: boolean } }[] };
+      for (const c of j.items || []) subs.set(c.id, c.statistics?.hiddenSubscriberCount ? null : Number(c.statistics?.subscriberCount || 0));
+    } catch {}
+  }
+  for (const c of found) c.subs = subs.get(c.channelId) ?? null;
+  const minSubs = db.novaAi.auto.minSubs || 0;
+  const blocked = new Set(db.novaAi.blocked.map((b) => b.channelId));
+  const tooSmall = (c: Candidate) => c.kind === 'trending' && minSubs > 0 && (c.subs ?? 0) < minSubs;
   const live = new Set(found.filter((c) => liveIds.has(c.id)).map((c) => c.id));
   let added = 0;
   await updateDb((d) => {
-    d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || !live.has(c.id));
+    d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || (!live.has(c.id) && !blocked.has(c.channelId) && !(c.kind === 'trending' && minSubs > 0 && (c.subs ?? subs.get(c.channelId) ?? 0) < minSubs)));
     const byId = new Map(d.novaAi.candidates.map((c) => [c.id, c]));
     for (const c of found) {
       if ((c.seconds || 0) < 300) continue; // under 5 minutes: not worth clipping
       if (live.has(c.id)) continue; // still live / upcoming: wait for the recording
+      if (blocked.has(c.channelId) || tooSmall(c)) continue;
       const old = byId.get(c.id);
-      if (old) { old.views = c.views; old.score = c.score; old.why = c.why; if (c.kind !== 'trending') old.kind = c.kind; continue; }
+      if (old) { old.views = c.views; old.score = c.score; old.why = c.why; old.subs = c.subs; if (c.kind !== 'trending') old.kind = c.kind; continue; }
       byId.set(c.id, c);
       added++;
     }
@@ -239,7 +253,8 @@ export async function autoPick(): Promise<string[]> {
   }
   // 2) The best allowed candidates.
   const allowed = (c: Candidate) =>
-    c.status === 'new' && c.score >= a.minScore &&
+    c.status === 'new' && c.score >= a.minScore && !db.novaAi.blocked.some((b) => b.channelId === c.channelId) &&
+    !(c.kind === 'trending' && a.minSubs > 0 && (c.subs ?? 0) < a.minSubs) &&
     ((c.kind === 'cc' && a.allow.cc) || (c.kind === 'approved' && a.allow.approved) || (c.kind === 'trending' && a.allow.trending));
   for (const c of [...db.novaAi.candidates].filter(allowed).sort((x, y) => y.score - x.score)) {
     if (!budget) break;

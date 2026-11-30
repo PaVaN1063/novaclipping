@@ -7,7 +7,7 @@ import { useAsk } from './Ask';
 type Kind = 'trending' | 'cc' | 'approved';
 type Cand = {
   id: string; url: string; title: string; channel: string; channelId: string; views: number | null; publishedAt: string | null;
-  seconds: number | null; kind: Kind; keyword: string | null; score: number; why: string;
+  seconds: number | null; kind: Kind; keyword: string | null; score: number; why: string; subs?: number | null;
   status: 'new' | 'clipping' | 'skipped'; jobId: string | null; foundAt: string;
   job: { status: string; progress: number; clipCount: number; position: number | null; stage: string | null } | null;
 };
@@ -89,12 +89,13 @@ function OverlayBox({ c, onDone, toast }: { c: Camp; onDone: () => void; toast: 
     </div>
   );
 }
-type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
+type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; minSubs: number; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
 type QItem = { id: string; title: string; state: 'clipping' | 'waiting'; progress: number; stage: string | null; position: number; byNovaAi: boolean };
 type State = {
   queue: QItem[]; maxParallel: number; ranToday: boolean;
   busy: boolean; youtube: boolean; keywords: string[]; auto: Auto;
   approved: { channelId: string; title: string; url: string }[];
+  blocked: { channelId: string; title: string }[];
   campaigns: Camp[]; candidates: Cand[]; lastRunAt: string | null; lastError: string | null;
   log: { at: string; kind: 'found' | 'picked' | 'posted' | 'error' | 'info'; text: string }[];
 };
@@ -302,7 +303,7 @@ export default function NovaAiApp() {
                     </a>
                     <div className="ai-body">
                       <a href={c.url} target="_blank" rel="noreferrer" className="ai-title">{c.title}</a>
-                      <span className="hint">{c.channel} · {views(c.views)} views · {ago(c.publishedAt)}</span>
+                      <span className="hint">{c.channel}{c.subs ? <> · <b>{views(c.subs)}</b> subs</> : null} · {views(c.views)} views · {ago(c.publishedAt)}</span>
                       <div className="ai-chips">
                         <span className={`chip ${KIND[c.kind].tone}`} title={KIND[c.kind].tip}>{KIND[c.kind].label}</span>
                         {c.keyword ? <span className="kw-tag">{c.keyword}</span> : null}
@@ -324,6 +325,9 @@ export default function NovaAiApp() {
                         <>
                           <button type="button" className="btn btn-primary" disabled={busyId === c.id} onClick={() => clip(c)}>{busyId === c.id ? 'Adding…' : 'Clip this'}</button>
                           <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'skip', id: c.id })}>Skip</button>
+                          <button type="button" className="btn btn-ghost" data-tip="Never show or clip this channel" onClick={async () => {
+                            if (await ask({ title: `Block ${c.channel || 'this channel'}?`, text: 'Nova will never show or clip their videos again — use it for creators who file copyright claims. You can unblock them in Auto-pilot.', ok: 'Block', danger: true })) act({ action: 'block', channelId: c.channelId, title: c.channel }, `Blocked ${c.channel}.`);
+                          }}>Block</button>
                         </>
                       )}
                     </div>
@@ -432,6 +436,11 @@ export default function NovaAiApp() {
                 <label className="field"><span>Videos to start per day</span>
                   <select className="select" value={auto.perDay} onChange={(e) => setAuto({ ...auto, perDay: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select>
                 </label>
+                <label className="field"><span>Trending videos only from channels with</span>
+                  <select className="select" value={auto.minSubs} onChange={(e) => setAuto({ ...auto, minSubs: Number(e.target.value) })}>
+                    {[[0, 'Any size'], [500000, '500K+ subscribers'], [1000000, '1M+ subscribers'], [2000000, '2M+ subscribers (recommended)'], [5000000, '5M+ subscribers'], [10000000, '10M+ subscribers']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </label>
                 <label className="field"><span>Only videos scoring at least {auto.minScore}</span>
                   <input type="range" min={0} max={100} step={5} value={auto.minScore} onChange={(e) => setAuto({ ...auto, minScore: Number(e.target.value) })} />
                 </label>
@@ -456,6 +465,17 @@ export default function NovaAiApp() {
                 <button type="button" className="btn btn-primary" onClick={() => act({ action: 'auto', auto }, 'Auto-pilot settings saved.')}>Save</button>
                 <button type="button" className="btn btn-ghost" onClick={runAutoNow} data-tip="Pick and queue videos now using these rules">Run Auto-pilot now</button>
                 <span className="hint">After clipping, your posting rules apply: 85+ posts by itself (every 5 min), 70–84 waits for “Confirm”, 50–69 for approval. About 6 YouTube uploads a day fit the free quota.</span>
+              </div>
+            </section>
+
+            <section className="card" style={{ gap: 12 }}>
+              <h2 style={{ fontSize: 17 }}>Blocked channels</h2>
+              <p className="hint" style={{ margin: 0 }}>Never shown or clipped — for creators who file copyright claims. Block from any video card in Discover.</p>
+              <div className="pillbar">
+                {s.blocked.length === 0 ? <span className="hint">None yet.</span> : s.blocked.map((b) => (
+                  <span key={b.channelId} className="npill"><span className="npill-in">{b.title}
+                    <button type="button" className="linkish" aria-label={`Unblock ${b.title}`} onClick={() => act({ action: 'unblock', channelId: b.channelId }, `Unblocked ${b.title}.`)}>Unblock</button></span></span>
+                ))}
               </div>
             </section>
 
