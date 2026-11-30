@@ -1,7 +1,7 @@
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAsk } from './Ask';
 
 type Kind = 'trending' | 'cc' | 'approved';
@@ -14,7 +14,81 @@ type Cand = {
 type Camp = {
   id: string; name: string; platform: string; url: string; footage: string[]; clipped: string[]; brief: string;
   hashtags: string; disclosure: string; rate: string; active: boolean; createdAt: string; clips: number; posted: number;
+  overlayAt?: string | null; overlayPos?: string; overlaySize?: number;
 };
+
+const POS: [string, string][] = [['full', 'Full frame'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center'], ['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']];
+
+// The campaign's required overlay: upload it once, pick where it sits; Nova burns it into every clip.
+function OverlayBox({ c, onDone, toast }: { c: Camp; onDone: () => void; toast: (t: string, tone?: 'ok' | 'warn') => void }) {
+  const [busy, setBusy] = useState(false);
+  const [pos, setPos] = useState(c.overlayPos || 'full');
+  const [size, setSize] = useState(c.overlaySize || 100);
+  const ask = useAsk();
+  const src = c.overlayAt ? `/api/nova-ai/overlay?id=${c.id}&v=${encodeURIComponent(c.overlayAt)}` : null;
+
+  async function send(body: Blob | null, p = pos, sz = size) {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/nova-ai/overlay?id=${c.id}&pos=${p}&size=${sz}`, { method: 'POST', headers: body ? { 'Content-Type': body.type || 'application/octet-stream' } : {}, body: body || undefined });
+      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!j.ok) throw new Error(j.error || 'Upload failed.');
+      toast(body ? 'Overlay saved — it goes on every new clip of this campaign.' : 'Overlay position saved.');
+      onDone();
+    } catch (e) { toast((e as Error).message, 'warn'); } finally { setBusy(false); }
+  }
+
+  async function remove() {
+    if (!(await ask({ title: 'Remove this overlay?', text: 'New clips of this campaign will be posted without it.', ok: 'Remove', danger: true }))) return;
+    await fetch(`/api/nova-ai/overlay?id=${c.id}`, { method: 'DELETE' });
+    toast('Overlay removed.');
+    onDone();
+  }
+
+  const place: Record<string, CSSProperties> = {
+    full: { inset: 0, width: '100%', height: '100%', objectFit: 'fill' },
+    top: { top: '3%', left: '50%', transform: 'translateX(-50%)' },
+    bottom: { bottom: '3%', left: '50%', transform: 'translateX(-50%)' },
+    center: { top: '50%', left: '50%', transform: 'translate(-50%,-50%)' },
+    'top-left': { top: '3%', left: '3%' }, 'top-right': { top: '3%', right: '3%' },
+    'bottom-left': { bottom: '3%', left: '3%' }, 'bottom-right': { bottom: '3%', right: '3%' },
+  };
+
+  return (
+    <div className="ai-ov">
+      <div className="ai-ov-phone" aria-label="Where the overlay sits on a clip">
+        {src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt="Campaign overlay" style={{ position: 'absolute', ...(pos === 'full' ? {} : { width: `${size}%` }), ...place[pos] }} />
+        ) : <span className="hint" style={{ padding: 8, textAlign: 'center' }}>No overlay</span>}
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 200 }}>
+        <b style={{ fontSize: 14 }}>Required overlay {c.overlayAt ? <span className="chip chip-ok">On every clip</span> : <span className="chip">None</span>}</b>
+        <span className="hint">If the brief asks for an overlay (a Twitch banner, a logo), download it from the brief and upload it here. Nova burns it into every clip of this campaign for the whole video, after your watermark.</span>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <label className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13, cursor: busy ? 'wait' : 'pointer' }}>
+            {busy ? 'Uploading…' : c.overlayAt ? 'Replace image' : 'Upload overlay (PNG)'}
+            <input type="file" accept="image/png,image/webp,image/jpeg" hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) send(f); }} />
+          </label>
+          {c.overlayAt ? <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={remove}>Remove</button> : null}
+        </div>
+        {c.overlayAt ? (
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select className="select" style={{ width: 'auto' }} value={pos} onChange={(e) => { setPos(e.target.value); send(null, e.target.value, size); }}>
+              {POS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            {pos !== 'full' ? (
+              <label className="hint" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                Width {size}%
+                <input type="range" min={10} max={100} step={5} value={size} onChange={(e) => setSize(Number(e.target.value))} onMouseUp={() => send(null)} onTouchEnd={() => send(null)} onKeyUp={() => send(null)} />
+              </label>
+            ) : <span className="hint">Use “Full frame” for a 1080×1920 transparent overlay.</span>}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
 type QItem = { id: string; title: string; state: 'clipping' | 'waiting'; progress: number; stage: string | null; position: number; byNovaAi: boolean };
 type State = {
@@ -324,9 +398,11 @@ export default function NovaAiApp() {
                   </div>
                   <div className="ai-camp-tags">
                     {c.disclosure ? <span className="chip chip-accent">{c.disclosure}</span> : null}
+                    {c.overlayAt ? <span className="chip chip-ok">Overlay ✓</span> : null}
                     {c.hashtags ? <span className="chip">{c.hashtags}</span> : null}
                   </div>
                   {c.brief ? <p className="hint" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{c.brief}</p> : null}
+                  <OverlayBox c={c} onDone={load} toast={toast} />
                   <div className="ai-foot">
                     {c.footage.length === 0 ? <span className="hint">No footage links yet — Edit to add them.</span> : c.footage.map((f) => (
                       <div key={f} className="ai-foot-row">

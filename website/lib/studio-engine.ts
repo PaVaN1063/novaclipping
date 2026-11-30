@@ -189,6 +189,7 @@ async function importClips(job: StudioJob, st: StudioStatus): Promise<Omit<Libra
         c.hashtags = Array.from(new Set([...tags, ...c.hashtags])).slice(0, 15);
         c.campaignId = camp.id;
         c.paidPromo = true;
+        if (camp.overlayAt) c.overlay = 'pending'; // burned in by step 4b
       }
     }
   } else if (job.permit?.kind === 'cc' && job.source.kind === 'url') {
@@ -278,7 +279,7 @@ function ffmpeg(args: string[]): Promise<void> {
 
 async function makeOnePreview() {
   const db = await readDb();
-  const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted');
+  const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted' && x.overlay !== 'pending');
   if (!c) return;
   await fs.mkdir(PREVIEW_DIR, { recursive: true });
   const out = path.join(PREVIEW_DIR, `${c.id}.mp4`);
@@ -428,6 +429,9 @@ export async function runStudio() {
 
   // 4) Watermark clips made before watermarking was automatic (one per tick)
   await watermarkOneOld().catch((e) => console.error('[nova-watermark]', e));
+
+  // 4b) Campaign overlays (a required banner / logo), one clip per tick, before the safety check
+  await overlayOne().catch((e) => console.error('[nova-overlay]', e));
 
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
@@ -579,6 +583,42 @@ async function markCookiesInvalid() {
   } catch {}
 }
 
+// ---------- campaign overlay ---------------------------------------------------------
+
+async function overlayOne() {
+  const db = await readDb();
+  const camps = new Map(db.novaAi.campaigns.filter((c) => c.overlayAt).map((c) => [c.id, c]));
+  if (!camps.size) return;
+  const needs = (x: LibraryClip) =>
+    !!x.campaignId && camps.has(x.campaignId) && !!x.file && x.watermarked === true &&
+    !['posted', 'deleted', 'scheduled'].includes(x.status) && (x.overlay === 'pending' || x.overlay === undefined);
+  // Mark them first, so nothing checks or posts them without the overlay.
+  if (db.library.some((x) => needs(x) && x.overlay === undefined)) {
+    await updateDb((d) => { for (const x of d.library) if (needs(x) && x.overlay === undefined) x.overlay = 'pending'; });
+  }
+  const c = db.library.find(needs);
+  if (!c?.file || !c.campaignId) return;
+  const { burnOverlay } = await import('./overlay');
+  const r = await burnOverlay(c.file, camps.get(c.campaignId)!);
+  if (r === 'failed') return; // tries again next tick
+  const st = r === 'done' ? await fs.stat(c.file).catch(() => null) : null;
+  const oldPreview = c.preview && c.preview !== c.file ? c.preview : null;
+  await updateDb((d) => {
+    const x = d.library.find((y) => y.id === c.id);
+    if (!x) return;
+    if (r === 'done') {
+      x.overlay = 'done';
+      x.size = st?.size || x.size;
+      x.preview = null; // made again, with the overlay
+    } else {
+      x.overlay = 'failed';
+      x.autoPending = false;
+      if (x.status !== 'on_hold') { x.status = 'approval'; x.statusAt = new Date().toISOString(); }
+    }
+  });
+  if (r === 'done' && oldPreview) await fs.unlink(oldPreview).catch(() => {});
+}
+
 // ---------- watermark ----------------------------------------------------------------
 
 /** The rendered clip files of a finished engine job (not the clean copies). */
@@ -648,6 +688,7 @@ async function safetyOne() {
   const now = Date.now();
   const c = db.library.find((x) => {
     if (!x.file || x.watermarked !== true || ['posted', 'deleted'].includes(x.status)) return false;
+    if (x.overlay === 'pending') return false; // checked once the campaign overlay is on
     const st = x.safety;
     if (!st || st.status === 'pending') return true;
     if (st.status === 'checking') return now - Date.parse(x.statusAt) > 30 * 60_000; // stuck after a restart
