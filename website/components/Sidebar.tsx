@@ -1,36 +1,58 @@
 'use client';
 
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import ThemeToggle from './ThemeToggle';
-import { IconCalendar, IconGrid, IconLogout, IconScissors, IconSettings, IconUpload, NovaMark } from './Icons';
+import { IconCalendar, IconGrid, IconLibrary, IconLogout, IconMenu, IconPanel, IconScissors, IconSettings, IconUpload, IconX, NovaMark } from './Icons';
 
 const IconBulb = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z" />
   </svg>
 );
-
 const IconTag = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Z" /><circle cx="7.5" cy="7.5" r="1.5" />
   </svg>
 );
 
-const links: { href: string; label: string; icon: ReactNode; badge?: string }[] = [
+const links: { href: string; label: string; icon: ReactNode }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: <IconGrid /> },
+  { href: '/studio', label: 'Studio', icon: <IconScissors /> },
+  { href: '/library', label: 'Library', icon: <IconLibrary /> },
   { href: '/upload', label: 'Upload', icon: <IconUpload /> },
   { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
-  { href: '/studio', label: 'Studio', icon: <IconScissors /> },
   { href: '/ideas', label: 'Ideas', icon: <IconBulb /> },
   { href: '/keywords', label: 'Keywords', icon: <IconTag /> },
   { href: '/settings', label: 'Settings', icon: <IconSettings /> },
 ];
 
-export default function Sidebar({ user }: { user: string }) {
+const KEY = 'nova-nav-collapsed';
+
+// App frame: side menu (collapsible on desktop, a drawer on phones) + page.
+export default function AppShell({ user, children }: { user: string; children: ReactNode }) {
   const path = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState(false); // phone drawer
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => { try { setCollapsed(localStorage.getItem(KEY) === '1'); } catch {} }, []);
+  useEffect(() => { setOpen(false); }, [path]); // close the drawer after navigating
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  function flip() {
+    setCollapsed((c) => {
+      try { localStorage.setItem(KEY, c ? '0' : '1'); } catch {}
+      return !c;
+    });
+  }
 
   async function logout() {
     setBusy(true);
@@ -39,34 +61,53 @@ export default function Sidebar({ user }: { user: string }) {
   }
 
   return (
-    <nav className="sidebar" aria-label="App">
-      <Link href="/" className="brand">
-        <NovaMark />
-        <span>Nova Clipping</span>
-      </Link>
+    <MotionConfig reducedMotion="user">
+    <div className={`shell${collapsed ? ' nav-collapsed' : ''}${open ? ' nav-open' : ''}`}>
+      <header className="mobile-bar">
+        <button type="button" className="icon-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}><IconMenu /></button>
+        <Link href="/" className="brand"><NovaMark size={22} /><span>Nova Clipping</span></Link>
+        <ThemeToggle />
+      </header>
 
-      {links.map((l) => {
-        const active = path === l.href || path.startsWith(l.href + '/');
-        return (
-          <Link key={l.href} href={l.href} className={`nav-link${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined}>
-            {l.icon}
-            {l.label}
-            {l.badge && !active ? <span className="chip chip-warn">{l.badge}</span> : null}
-          </Link>
-        );
-      })}
+      <AnimatePresence>
+        {open ? (
+          <motion.div className="nav-scrim" onClick={() => setOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
+        ) : null}
+      </AnimatePresence>
 
-      <div className="sidebar-foot">
-        <ThemeToggle withLabel />
-        <button type="button" className="nav-link" onClick={logout} disabled={busy} style={{ border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', width: '100%' }}>
-          <IconLogout />
-          {busy ? 'Signing out…' : 'Sign out'}
-        </button>
-        <div className="account">
-          <span className="muted" style={{ fontSize: 12 }}>Signed in as</span>
-          <span style={{ fontWeight: 500, color: 'var(--heading)' }}>{user}</span>
+      <nav className="sidebar" aria-label="App">
+        <div className="side-top">
+          <Link href="/" className="brand"><NovaMark /><span className="nav-label">Nova Clipping</span></Link>
+          <button type="button" className="icon-btn side-collapse" onClick={flip} aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} data-tip={collapsed ? 'Expand' : 'Collapse'}><IconPanel /></button>
+          <button type="button" className="icon-btn side-close" onClick={() => setOpen(false)} aria-label="Close menu"><IconX /></button>
         </div>
-      </div>
-    </nav>
+
+        {links.map((l) => {
+          const active = path === l.href || path.startsWith(l.href + '/');
+          return (
+            <Link key={l.href} href={l.href} className={`nav-link${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined} data-tip={collapsed ? l.label : undefined}>
+              {active ? <motion.span layoutId="nav-active" className="nav-active" transition={{ type: 'spring', stiffness: 500, damping: 38 }} /> : null}
+              <span className="nav-ico">{l.icon}</span>
+              <span className="nav-label">{l.label}</span>
+            </Link>
+          );
+        })}
+
+        <div className="sidebar-foot">
+          <ThemeToggle withLabel />
+          <button type="button" className="nav-link" onClick={logout} disabled={busy} data-tip={collapsed ? 'Sign out' : undefined} style={{ border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', width: '100%' }}>
+            <span className="nav-ico"><IconLogout /></span>
+            <span className="nav-label">{busy ? 'Signing out…' : 'Sign out'}</span>
+          </button>
+          <div className="account nav-label">
+            <span className="muted" style={{ fontSize: 12 }}>Signed in as</span>
+            <span style={{ fontWeight: 500, color: 'var(--heading)' }}>{user}</span>
+          </div>
+        </div>
+      </nav>
+
+      <main className="main">{children}</main>
+    </div>
+    </MotionConfig>
   );
 }

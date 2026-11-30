@@ -27,12 +27,16 @@ export async function POST(req: Request) {
   const n = Number(body?.targetClips);
   const targetClips = Number.isInteger(n) && n >= 1 && n <= MAX_CLIPS ? n : null;
   let sourceSeconds = Number(body?.sourceSeconds) > 0 ? Math.round(Number(body?.sourceSeconds)) : null;
-  if (!sourceSeconds && source.kind === 'url') sourceSeconds = (await youtubeLength(source.url))?.seconds ?? null;
+  let sourceTitle: string | null = null;
+  if (source.kind === 'url') {
+    const yt = await youtubeLength(source.url);
+    if (yt) { sourceSeconds = sourceSeconds || yt.seconds; sourceTitle = yt.title || null; }
+  }
 
   const job: StudioJob = {
     id: newId(), projectId: project.id, source, studioJobId: null, status: 'waiting', progress: 0,
     stage: 'Waiting to start', error: null, clipCount: 0, createdAt: new Date().toISOString(), startedAt: null, finishedAt: null,
-    targetClips, sourceSeconds,
+    targetClips, sourceSeconds, sourceTitle,
   };
   await updateDb((d) => { d.jobs.push(job); d.studio.clipsPerVideo = targetClips; });
 

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JobDetails, { DetailsToggle } from './JobDetails';
+import { IconPencil } from './Icons';
 
 type Status = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
 type Clip = {
@@ -293,7 +294,7 @@ export default function StudioApp() {
             </button>
           ))}
           {project !== 'all' && projects.some((p) => p.id === project) ? (
-            <button type="button" className="st-proj" title="Rename this project" onClick={() => renameProject(project)}>✎ Rename</button>
+            <button type="button" className="icon-btn" aria-label="Rename this project" data-tip="Rename" onClick={() => renameProject(project)}><IconPencil /></button>
           ) : null}
           {adding ? (
             <span style={{ display: 'inline-flex', gap: 6 }}>
@@ -397,7 +398,7 @@ export default function StudioApp() {
 
         {tab === 'all' && shown.length ? (
           <div className="st-allbar">
-            <span className="hint">{shown.length} clips on the VM · {(shownBytes / GB).toFixed(2)} GB · newest first. Watch, download or delete any of them.</span>
+            <span className="hint">{shown.length} clips on the VM · {(shownBytes / GB).toFixed(2)} GB · newest first. Watch, download or delete any of them. Source videos and every status: <Link href="/library">Library</Link>.</span>
             <span style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} onClick={() => setSel(sel.size ? new Set() : new Set(shown.filter(deletable).map((c) => c.id)))}>{sel.size ? 'Clear selection' : 'Select all'}</button>
               <button type="button" className="btn btn-primary" style={{ minHeight: 34 }} disabled={!sel.size} onClick={() => bulkDelete(Array.from(sel))}>Delete {sel.size || ''} selected</button>

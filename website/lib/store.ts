@@ -142,6 +142,8 @@ export type StudioJob = {
   mailSent?: boolean;
   targetClips?: number | null; // clips asked for (null = the engine decides, usually 3–6)
   sourceSeconds?: number | null; // length of the source video, when known (for time estimates)
+  sourceTitle?: string | null; // the YouTube title, when known
+  purgedAt?: string | null; // its copy on the VM was deleted from the Library
 };
 
 // Copyright / guidelines check of one clip, made before it can be posted.
