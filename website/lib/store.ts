@@ -105,6 +105,7 @@ export type Post = {
   externalUrl?: string | null; // link to the post on the platform
   attempts: number;
   updatedAt: string;
+  notBefore?: string | null; // e.g. YouTube's daily upload allowance is used up: try again after this
 };
 
 export type Connection = { connected: boolean; account: string | null; updatedAt: string | null };
@@ -137,10 +138,29 @@ export type StudioJob = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  mailToken?: string | null; // links replies to this job's "clips ready" email
+  mailSent?: boolean;
+};
+
+// Copyright / guidelines check of one clip, made before it can be posted.
+//  score 0–100 (higher = safer): 80+ pass, 50–79 warning (needs you), under 50 fail (on hold)
+export type Safety = {
+  status: 'pending' | 'checking' | 'done' | 'failed';
+  score: number | null;
+  verdict: 'pass' | 'warn' | 'fail' | null;
+  guidelines: number | null; // YouTube / Instagram community guidelines (AI)
+  copyright: number | null; // copyright & reused content
+  reasons: string[];
+  source: 'own' | 'other_youtube' | 'upload' | 'unknown';
+  sourceNote: string | null;
+  by: string | null; // which AI checked it
+  checkedAt: string | null;
+  tries: number;
+  override?: boolean; // you chose "Post anyway" on a warning
 };
 
 // Where a finished clip stands.
-//  confirm   viral 70–89: asks "post this?" (one tap)
+//  confirm   viral 70–84: asks "post this?" (one tap, or reply Confirm to the email)
 //  approval  viral 50–69: waits for you to approve it
 //  ready     approved, or automation off: post or schedule it yourself
 //  scheduled waiting for its YouTube / Instagram time
@@ -171,10 +191,32 @@ export type LibraryClip = {
   postClipId: string | null; // the clip in the posting queue (batches)
   autoPosted: boolean;
   watermarked?: boolean; // the channel watermark is burned in (required to post)
+  safety?: Safety; // copyright / guidelines check (required to post)
+  autoPending?: boolean; // 85+: posts by itself once the safety check passes
+  confirmCode?: string | null; // short code for "Confirm 7F3A" email replies
+};
+
+// Content ideas from the ideas agent (trending research + AI).
+export type IdeaRef = { title: string; url: string; channel: string; views: number | null; publishedAt: string | null };
+export type Idea = {
+  title: string;
+  hook: string;
+  why: string;
+  format: string; // e.g. "30–45 s Short, start on the fail moment"
+  findFootage: string; // what to search / record to make it
+  score: number; // how likely it is to do well, 1–100
+  refs: IdeaRef[];
+};
+export type IdeaRun = { id: string; createdAt: string; slot: 'morning' | 'evening' | 'manual'; ideas: Idea[]; trending: IdeaRef[]; by: string | null; mailed: boolean };
+export type AgentPrefs = {
+  niche: string; // what the channel is about, used for ideas
+  region: string; // trending region, e.g. IN
+  morning: boolean;
+  evening: boolean;
 };
 
 export type StudioPrefs = {
-  autoPost: boolean; // 90+ goes out by itself
+  autoPost: boolean; // 85+ goes out by itself (once the safety check passes)
   platforms: Platform[]; // where approved / auto clips go
   gapHours: number; // space between posts
   maxParallel: number; // clipping projects at the same time
@@ -190,6 +232,9 @@ export type Db = {
   jobs: StudioJob[];
   library: LibraryClip[];
   studio: StudioPrefs;
+  ideas: IdeaRun[];
+  agent: AgentPrefs;
+  mailbox: { processed: string[]; lastCheckAt: string | null; lastError: string | null };
   batches: Batch[];
   clips: Clip[];
   posts: Post[];
@@ -199,7 +244,9 @@ export type Db = {
   connections: Record<Platform, Connection>;
   secrets: {
     youtube: YoutubeSecrets;
-    instagram: { token: string | null; userId: string | null; savedAt: number | null; expiresAt: number | null };
+    // host: 'ig' = Instagram login token (graph.instagram.com, renewed every 60 days);
+    //       'fb' = Unified login system-user token (graph.facebook.com, does not expire)
+    instagram: { token: string | null; userId: string | null; savedAt: number | null; expiresAt: number | null; host?: 'ig' | 'fb' };
     gemini: { apiKey: string | null; model: string | null; updatedAt?: string | null };
     mail: { user: string | null; appPassword: string | null; savedAt: string | null };
   };
@@ -222,6 +269,9 @@ function empty(): Db {
     projects: [],
     jobs: [],
     library: [],
+    ideas: [],
+    agent: { niche: 'Gaming Shorts: funny, clutch and story moments from popular games (e.g. Spider-Man 2)', region: 'IN', morning: true, evening: true },
+    mailbox: { processed: [], lastCheckAt: null, lastError: null },
     studio: { autoPost: true, platforms: ['youtube'], gapHours: 3, maxParallel: 2, storageLimitGb: 140, lastReminderAt: null, lastStorageMailAt: null, storageFull: false },
     autopilot: { enabled: false, platforms: ['youtube'], mode: 'schedule', gapHours: 3, caption: '' },
     prefs: { deleteAfterPost: false, publicUrl: null },
@@ -255,6 +305,9 @@ async function load(): Promise<Db> {
       autopilot: { ...base.autopilot, ...(db.autopilot || {}) },
       prefs: { ...base.prefs, ...(db.prefs || {}) },
       studio: { ...base.studio, ...(db.studio || {}) },
+      agent: { ...base.agent, ...(db.agent || {}) },
+      mailbox: { ...base.mailbox, ...(db.mailbox || {}) },
+      ideas: db.ideas || [],
       secrets: {
         youtube: { ...base.secrets.youtube, ...(db.secrets?.youtube || {}) },
         instagram: { ...base.secrets.instagram, ...(db.secrets?.instagram || {}) },

@@ -2,12 +2,13 @@ import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { isPlatform, type Platform } from '@/lib/platforms';
 import { updateDb } from '@/lib/store';
-import { deleteClipFiles, scheduleClip } from '@/lib/studio-engine';
+import { deleteClipFiles, postNow } from '@/lib/studio-engine';
 
 type Body = {
   action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit';
   platforms?: string[];
-  at?: string | null; // ISO time; empty = next free slot
+  at?: string | null; // ISO time; empty = as soon as possible (5-minute queue)
+  force?: boolean; // "Post anyway" after a safety warning
   title?: string;
   description?: string;
 };
@@ -48,15 +49,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         if (body?.description !== undefined) c.description = String(body.description).slice(0, 2000);
         return null;
       case 'post': {
-        if (!['confirm', 'approval', 'ready', 'on_hold'].includes(c.status)) return 'This clip is already scheduled or posted.';
-        if (!c.file) return 'The clip file is gone.';
         const platforms = (body?.platforms?.length ? body.platforms : d.studio.platforms).filter(isPlatform) as Platform[];
         let at: number | null = null;
         if (body?.at) {
           at = Date.parse(body.at);
           if (isNaN(at) || at < Date.now() - 60_000) return 'Pick a time in the future.';
         }
-        return scheduleClip(d, c, platforms, at) ? null : 'Connect YouTube or Instagram in Settings first.';
+        return postNow(d, c, { force: !!body?.force, at, platforms });
       }
       default:
         return 'Unknown action.';

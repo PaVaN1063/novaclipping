@@ -3,7 +3,7 @@ import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { isPlatform, type Platform } from '@/lib/platforms';
 import { updateDb } from '@/lib/store';
 
-// Studio automation: auto-post 90+, where clips go, spacing, parallel projects, storage limit.
+// Studio automation: auto-post 85+, where clips go, spacing, parallel projects, storage limit.
 export async function POST(req: Request) {
   if (!(await currentUser())) return unauthorized();
   const b = (await req.json().catch(() => null)) as {

@@ -52,11 +52,14 @@ export async function mailReady() {
   return !!(m.user && m.appPassword);
 }
 
-/** Send to both your addresses (or `to`). Returns false when mail isn't set up. */
+/** Send To the Gmail it's sent from, Cc your other address (or only `to`). Returns false when mail isn't set up. */
 export async function sendMail({ subject, text, html, to }: Mail): Promise<boolean> {
   const m = (await readDb()).secrets.mail;
   if (!m.user || !m.appPassword) return false;
-  const rcpt = (to && to.length ? to : ALLOWED_EMAILS).filter(Boolean);
+  // Default: To the sending Gmail (cocopupstv), Cc your other allowed address(es).
+  const primary = to && to.length ? to : [m.user];
+  const cc = to && to.length ? [] : ALLOWED_EMAILS.filter((e) => e && e.toLowerCase() !== m.user!.toLowerCase());
+  const rcpt = Array.from(new Set([...primary, ...cc].filter(Boolean)));
   const boundary = `nova${Date.now().toString(36)}`;
   const body = html
     ? [
@@ -69,7 +72,8 @@ export async function sendMail({ subject, text, html, to }: Mail): Promise<boole
     : Buffer.from(text).toString('base64');
   const raw = [
     `From: ${enc('Nova Clipping')} <${m.user}>`,
-    `To: ${rcpt.join(', ')}`,
+    `To: ${primary.join(', ')}`,
+    ...(cc.length ? [`Cc: ${cc.join(', ')}`] : []),
     `Subject: ${enc(subject)}`,
     'MIME-Version: 1.0',
     html ? `Content-Type: multipart/alternative; boundary="${boundary}"` : 'Content-Type: text/plain; charset=UTF-8',
