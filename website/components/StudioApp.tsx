@@ -21,10 +21,15 @@ type Job = {
 type Project = { id: string; name: string; createdAt: string };
 type State = {
   projects: Project[]; jobs: Job[]; library: Clip[];
-  settings: { autoPost: boolean; platforms: string[]; gapHours: number; maxParallel: number; storageLimitGb: number; storageFull: boolean };
+  settings: { autoPost: boolean; platforms: string[]; gapHours: number; maxParallel: number; storageLimitGb: number; storageFull: boolean; clipsPerVideo?: number | null };
   connected: Record<string, boolean>; gemini: boolean; mail: boolean;
   storage: { usedBytes: number; limitBytes: number } | null;
   reminder: string[];
+};
+type Est = {
+  seconds: number | null; title: string | null; busy: number;
+  now: { clips: number; label: string; basis: string };
+  table: { clips: number; label: string }[];
 };
 type Toast = { id: number; text: string; tone?: 'ok' | 'warn' };
 
@@ -83,6 +88,39 @@ export default function StudioApp() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [when, setWhen] = useState<Record<string, string>>({});
   const [openJobs, setOpenJobs] = useState<Record<string, boolean>>({});
+  const [clips, setClips] = useState<string>(''); // '' = not loaded yet, 'auto' or a number
+  const [fileSecs, setFileSecs] = useState<number | null>(null);
+  const [est, setEst] = useState<Est | null>(null);
+  const [showTable, setShowTable] = useState(false);
+
+  // The saved default clip count, once the state has loaded.
+  useEffect(() => {
+    if (s && clips === '') setClips(s.settings.clipsPerVideo ? String(s.settings.clipsPerVideo) : 'auto');
+  }, [s, clips]);
+
+  // An uploaded file's length, read in the browser (nothing is uploaded for this).
+  useEffect(() => {
+    setFileSecs(null);
+    if (!file) return;
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => { if (Number.isFinite(v.duration)) setFileSecs(Math.round(v.duration)); URL.revokeObjectURL(url); };
+    v.onerror = () => URL.revokeObjectURL(url);
+    v.src = url;
+  }, [file]);
+
+  // Time estimate for this video + clip count.
+  useEffect(() => {
+    if (clips === '') return;
+    const q = new URLSearchParams({ clips: clips === 'auto' ? '' : clips });
+    if (mode === 'link' && /^https?:\/\//.test(link.trim())) q.set('url', link.trim());
+    if (mode === 'file' && fileSecs) q.set('seconds', String(fileSecs));
+    const t = setTimeout(() => {
+      fetch(`/api/studio/estimate?${q}`, { cache: 'no-store' }).then((r) => r.json()).then((j: Est & { ok?: boolean }) => { if (j.ok) setEst(j); }).catch(() => {});
+    }, 500);
+    return () => clearTimeout(t);
+  }, [clips, link, mode, fileSecs]);
   const tabTouched = useRef(false);
 
   const toast = useCallback((text: string, t?: Toast['tone']) => {
@@ -147,7 +185,7 @@ export default function StudioApp() {
     if (project === 'all') return toast('Pick or create a project first.', 'warn');
     setBusy(true);
     try {
-      let body: Record<string, unknown> = { projectId: project };
+      let body: Record<string, unknown> = { projectId: project, targetClips: clips === 'auto' ? null : Number(clips), sourceSeconds: mode === 'file' ? fileSecs : null };
       if (mode === 'link') {
         if (!link.trim()) throw new Error('Paste a video link first.');
         body.url = link.trim();
@@ -278,6 +316,13 @@ export default function StudioApp() {
           ) : (
             <input className="input" style={{ flex: '1 1 300px', paddingTop: 10 }} type="file" accept="video/*" onChange={(e) => setFile(e.target.files?.[0] || null)} />
           )}
+          <label className="st-clips" title="How many clips to make from this video">
+            <span>Clips</span>
+            <select className="select" value={clips || 'auto'} onChange={(e) => setClips(e.target.value)}>
+              <option value="auto">Auto (3–6)</option>
+              {[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
           <button type="button" className="btn btn-primary" disabled={busy || project === 'all'} onClick={start}>
             {upPct !== null ? `Uploading ${upPct}%` : busy ? 'Starting…' : 'Start clipping'}
           </button>
@@ -286,6 +331,25 @@ export default function StudioApp() {
           {project === 'all' ? 'Pick a project (or create one) to start clipping into it. ' : `Clips go into “${pname(project)}”. `}
           Up to {s?.settings.maxParallel ?? 2} projects clip at the same time; others wait in line.
         </span>
+        {est ? (
+          <div className="st-est">
+            <div>
+              ⏱ <b>{est.now.label}</b> for {clips === 'auto' ? 'Auto (usually ~5 clips)' : `${est.now.clips} clip${est.now.clips > 1 ? 's' : ''}`}
+              {est.seconds ? <> from a {Math.round(est.seconds / 60)}-min video{est.title ? <> · <span className="muted">{est.title.slice(0, 60)}</span></> : null}</> : <> (assuming a ~30-min video — paste a YouTube link or pick a file for a better guess)</>}
+              {est.busy ? <span className="muted"> · {est.busy} other project{est.busy > 1 ? 's are' : ' is'} clipping now, so it can take longer</span> : null}
+              <button type="button" className="linkish" onClick={() => setShowTable((v) => !v)}>{showTable ? 'hide' : 'compare counts'}</button>
+            </div>
+            {showTable ? (
+              <div className="st-est-table">
+                {est.table.map((r) => <span key={r.clips}><b>{r.clips}</b> clips · {r.label}</span>)}
+              </div>
+            ) : null}
+            <span className="hint">
+              {est.now.basis}. Nova makes up to this many — if the video doesn’t have enough good moments it makes fewer rather than weak clips.
+              {Number(clips) > 6 ? ' YouTube allows about 6 uploads a day on the free quota, so extra clips wait in the queue for the next days (Instagram allows more).' : ''}
+            </span>
+          </div>
+        ) : null}
       </section>
 
       {jobs.filter((j) => j.status !== 'done').length ? (

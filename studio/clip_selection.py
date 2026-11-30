@@ -79,7 +79,18 @@ def shortlist_target(video_duration):
         seconds = float(video_duration or 0)
     except (TypeError, ValueError):
         seconds = 0.0
-    return max(3, min(10, int(seconds // 90) + 2))
+    base = max(3, min(10, int(seconds // 90) + 2))
+    # A job that asks for many clips (Nova's clip count, via CLIP_TARGET_MAX)
+    # needs more candidate windows than the default 10, or the detail pass
+    # cannot reach the count. Still bounded by the source: ~1 window per 90 s.
+    import os
+    try:
+        want = int(os.environ.get("CLIP_TARGET_MAX") or 0)
+    except ValueError:
+        want = 0
+    if want > 6:
+        base = max(base, min(30, want, max(3, int(seconds // 60))))
+    return base
 
 
 def score_batches(windows, batch_size):
