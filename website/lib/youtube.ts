@@ -190,6 +190,17 @@ export async function uploadVideo(args: { filePath: string; title: string; descr
   return video.id;
 }
 
+// Sponsored clips (clipping campaigns): turn on "includes paid promotion".
+async function markPaidPromotion(id: string) {
+  const token = await accessToken();
+  const r = await fetch('https://www.googleapis.com/youtube/v3/videos?part=paidProductPlacementDetails', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, paidProductPlacementDetails: { hasPaidProductPlacement: true } }),
+  });
+  if (!r.ok) throw new Error(await apiError(r));
+}
+
 export const youtubePublisher: Publisher = {
   isConnected: isYoutubeConnected,
   async publish({ post, clip, batch, filePath }) {
@@ -201,6 +212,7 @@ export const youtubePublisher: Publisher = {
       tags: t.tags,
       publishAt: post.mode === 'schedule' ? post.publishAt : null,
     });
+    if (clip.paidPromo) await markPaidPromotion(id).catch((e) => console.error('[nova-youtube] paid promotion label', e));
     return { externalId: id, url: `https://studio.youtube.com/video/${id}/edit` };
   },
 };

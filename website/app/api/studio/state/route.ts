@@ -61,5 +61,6 @@ export async function GET() {
     mail: !!(db.secrets.mail.user && db.secrets.mail.appPassword),
     storage: s ? { usedBytes: s.usedBytes, limitBytes: db.studio.storageLimitGb * 1024 ** 3, diskFree: s.diskFree, diskTotal: s.diskTotal } : null,
     reminder: reminderDue ? posted.map((c) => c.id) : [],
+    campaigns: db.novaAi.campaigns.filter((c) => c.active).map((c) => ({ id: c.id, name: c.name })),
   });
 }
