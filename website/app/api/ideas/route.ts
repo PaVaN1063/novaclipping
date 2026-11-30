@@ -14,7 +14,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   if (!(await currentUser())) return unauthorized();
-  const b = (await req.json().catch(() => null)) as { action?: string; id?: string; niche?: string; region?: string; morning?: boolean; evening?: boolean } | null;
+  const b = (await req.json().catch(() => null)) as { action?: string; id?: string; niche?: string; region?: string; times?: string[] } | null;
   if (!b) return badRequest('Bad request.');
   if (b.action === 'run') {
     const db = await readDb();
@@ -31,8 +31,7 @@ export async function POST(req: Request) {
     await updateDb((d) => {
       if (typeof b.niche === 'string' && b.niche.trim()) d.agent.niche = b.niche.trim().slice(0, 300);
       if (typeof b.region === 'string' && /^[A-Z]{2}$/.test(b.region)) d.agent.region = b.region;
-      if (typeof b.morning === 'boolean') d.agent.morning = b.morning;
-      if (typeof b.evening === 'boolean') d.agent.evening = b.evening;
+      if (Array.isArray(b.times)) d.agent.times = Array.from(new Set(b.times.filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))).sort().slice(0, 6);
     });
     return NextResponse.json({ ok: true });
   }

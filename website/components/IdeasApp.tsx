@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 type Ref = { title: string; url: string; channel: string; views: number | null; publishedAt: string | null };
 type Idea = { title: string; hook: string; why: string; format: string; findFootage: string; score: number; refs: Ref[] };
-type Run = { id: string; createdAt: string; slot: 'morning' | 'evening' | 'manual'; ideas: Idea[]; trending: Ref[]; by: string | null; mailed: boolean };
-type Agent = { niche: string; region: string; morning: boolean; evening: boolean };
+type Run = { id: string; createdAt: string; slot: 'morning' | 'afternoon' | 'evening' | 'night' | 'manual'; at?: string | null; ideas: Idea[]; trending: Ref[]; by: string | null; mailed: boolean };
+type Agent = { niche: string; region: string; times: string[] };
 type State = { runs: Run[]; agent: Agent; youtube: boolean; running: boolean; error: string | null };
 
 const views = (n: number | null) => (n === null ? '' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M views` : n >= 1e3 ? `${Math.round(n / 1e3)}K views` : `${n} views`);
@@ -44,7 +44,7 @@ export default function IdeasApp() {
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">Ideas</h1>
-          <p className="muted">What to make next, from what’s trending on YouTube right now — with reference videos. Sent to your email at 8 AM and 6 PM. Suggestions only; nothing is posted.</p>
+          <p className="muted">What to make next, from what’s trending on YouTube right now — with reference videos. Emailed at the times you pick below. Suggestions only; nothing is posted.</p>
         </div>
         <button type="button" className="btn btn-primary" disabled={!s || s.running} onClick={() => post({ action: 'run' }, 'Finding ideas… this takes about a minute.')}>
           {s?.running ? 'Finding ideas…' : 'Get ideas now'}
@@ -67,19 +67,31 @@ export default function IdeasApp() {
                 {[['IN', 'India'], ['US', 'United States'], ['GB', 'United Kingdom'], ['CA', 'Canada'], ['AU', 'Australia']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </label>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={agent.morning} onChange={(e) => setAgent({ ...agent, morning: e.target.checked })} /> 8 AM email</label>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" checked={agent.evening} onChange={(e) => setAgent({ ...agent, evening: e.target.checked })} /> 6 PM email</label>
-            <button type="button" className="btn btn-ghost" onClick={() => post({ action: 'settings', ...agent }, 'Saved.')}>Save</button>
+            <div className="field">
+              <span>Email me ideas at (India time)</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {agent.times.map((t, i) => (
+                  <span key={i} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                    <input className="input" type="time" style={{ minHeight: 36, width: 120 }} value={t}
+                      onChange={(e) => setAgent({ ...agent, times: agent.times.map((x, j) => (j === i ? e.target.value : x)) })} />
+                    <button type="button" className="btn btn-ghost" style={{ minHeight: 36, padding: '0 10px' }} aria-label={`Remove ${t}`} onClick={() => setAgent({ ...agent, times: agent.times.filter((_, j) => j !== i) })}>×</button>
+                  </span>
+                ))}
+                {agent.times.length < 6 ? <button type="button" className="btn btn-ghost" style={{ minHeight: 36 }} onClick={() => setAgent({ ...agent, times: [...agent.times, '12:00'] })}>+ Add a time</button> : null}
+                {!agent.times.length ? <span className="hint">No times — idea emails are off.</span> : null}
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary" onClick={() => post({ action: 'settings', niche: agent.niche, region: agent.region, times: agent.times }, 'Saved.')}>Save</button>
           </div>
         </section>
       ) : null}
 
       {!s ? <p className="muted">Loading…</p> : !s.runs.length ? (
-        <section className="card"><p className="muted">No ideas yet. Press “Get ideas now”, or wait for the 8 AM / 6 PM run.</p></section>
+        <section className="card"><p className="muted">No ideas yet. Press “Get ideas now”, or wait for your next email time.</p></section>
       ) : s.runs.map((run) => (
         <section key={run.id} className="card" style={{ gap: 12 }}>
           <button type="button" onClick={() => setOpen(open === run.id ? null : run.id)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-            <span><strong>{run.slot === 'morning' ? 'Morning' : run.slot === 'evening' ? 'Evening' : 'On demand'}</strong> · <span className="muted">{when(run.createdAt)} · {run.ideas.length} ideas{run.by ? ` · ${run.by}` : ''}</span></span>
+            <span><strong>{run.slot === 'manual' ? 'On demand' : `${run.slot[0].toUpperCase()}${run.slot.slice(1)}${run.at ? ` · ${run.at}` : ''}`}</strong> · <span className="muted">{when(run.createdAt)} · {run.ideas.length} ideas{run.by ? ` · ${run.by}` : ''}</span></span>
             <span className="muted">{open === run.id ? '▲' : '▼'}</span>
           </button>
           {open === run.id ? (
