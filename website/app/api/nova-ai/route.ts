@@ -140,6 +140,20 @@ export async function POST(req: Request) {
         await updateDb((d) => { d.novaAi.approved = [...d.novaAi.approved, ch].slice(0, 30); });
         return ok({ channel: ch });
       }
+      case 'block': {
+        const channelId = String(b.channelId || '');
+        if (!channelId) return badRequest('No channel.');
+        const title = clean(b.title, 100) || channelId;
+        await updateDb((d) => {
+          if (!d.novaAi.blocked.some((x) => x.channelId === channelId)) d.novaAi.blocked = [...d.novaAi.blocked, { channelId, title }].slice(-200);
+          d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.channelId !== channelId || c.status === 'clipping');
+          d.novaAi.approved = d.novaAi.approved.filter((x) => x.channelId !== channelId);
+        });
+        return ok();
+      }
+      case 'unblock':
+        await updateDb((d) => { d.novaAi.blocked = d.novaAi.blocked.filter((x) => x.channelId !== b.channelId); });
+        return ok();
       case 'approved-remove':
         await updateDb((d) => { d.novaAi.approved = d.novaAi.approved.filter((a) => a.channelId !== b.channelId); });
         return ok();
@@ -153,6 +167,11 @@ export async function POST(req: Request) {
           if (typeof a.enabled === 'boolean') x.enabled = a.enabled;
           if (Number.isInteger(a.perDay) && (a.perDay as number) >= 1 && (a.perDay as number) <= 6) x.perDay = a.perDay as number;
           if (Number.isInteger(a.minScore) && (a.minScore as number) >= 0 && (a.minScore as number) <= 100) x.minScore = a.minScore as number;
+          if (Number.isInteger(a.minSubs) && (a.minSubs as number) >= 0 && (a.minSubs as number) <= 100_000_000) {
+            x.minSubs = a.minSubs as number;
+            // Drop not-yet-used trending finds from channels below the new size.
+            d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || c.kind !== 'trending' || !x.minSubs || (c.subs ?? 0) >= x.minSubs);
+          }
           if (time) { if (time !== x.time) d.novaAi.lastRunDay = null; x.time = time; }
           for (const k of ['campaigns', 'approved', 'cc', 'trending'] as const) if (typeof allow[k] === 'boolean') x.allow[k] = allow[k] as boolean;
         });

@@ -181,6 +181,7 @@ export type Candidate = {
   seconds: number | null;
   kind: 'trending' | 'cc' | 'approved';
   keyword: string | null;
+  subs?: number | null; // the channel's subscribers
   score: number; // 0–100: how good a clipping source it looks
   why: string;
   status: 'new' | 'clipping' | 'skipped';
@@ -194,9 +195,11 @@ export type NovaAi = {
     perDay: number; // source videos it may start per day
     minScore: number;
     time: string; // "HH:MM" India time: daily research + pick
+    minSubs: number; // trending videos only from channels this big (copyright-safer, more viral)
     allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean };
   };
   approved: { channelId: string; title: string; url: string }[];
+  blocked: { channelId: string; title: string }[]; // never shown or clipped (e.g. they file copyright claims)
   campaigns: Campaign[];
   candidates: Candidate[];
   kwCursor: number;
@@ -208,8 +211,8 @@ export type NovaAi = {
 };
 export function defaultNovaAi(): NovaAi {
   return {
-    auto: { enabled: false, perDay: 2, minScore: 60, time: '07:00', allow: { campaigns: true, approved: true, cc: true, trending: false } },
-    approved: [], campaigns: [], candidates: [], kwCursor: 0,
+    auto: { enabled: false, perDay: 2, minScore: 60, time: '07:00', minSubs: 2_000_000, allow: { campaigns: true, approved: true, cc: true, trending: false } },
+    approved: [], blocked: [], campaigns: [], candidates: [], kwCursor: 0,
     lastRunAt: null, lastRunDay: null, lastError: null, log: [], alerted: [],
   };
 }
