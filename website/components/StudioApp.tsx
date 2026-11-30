@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JobDetails, { DetailsToggle } from './JobDetails';
 import { IconPencil } from './Icons';
+import { useAsk } from './Ask';
 
 type Status = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
 type Clip = {
@@ -73,6 +74,7 @@ function putFile(url: string, file: File, onPct: (n: number) => void) {
 }
 
 export default function StudioApp() {
+  const ask = useAsk();
   const [s, setS] = useState<State | null>(null);
   const [err, setErr] = useState('');
   const [project, setProject] = useState<string>('all');
@@ -218,7 +220,7 @@ export default function StudioApp() {
 
   async function renameProject(id: string) {
     const cur = projects.find((p) => p.id === id)?.name || '';
-    const name = prompt('New name for this project', cur)?.trim();
+    const name = (await ask({ title: 'Rename project', input: { value: cur, placeholder: 'Project name' }, ok: 'Rename' })) as string | null;
     if (!name || name === cur) return;
     try {
       const r = await fetch(`/api/studio/projects/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
@@ -230,7 +232,7 @@ export default function StudioApp() {
   }
 
   async function bulkDelete(ids: string[]) {
-    if (!ids.length || !confirm(`Delete the video files of ${ids.length} clip${ids.length > 1 ? 's' : ''} from the VM? A record of each stays under “Deleted”.`)) return;
+    if (!ids.length || !(await ask({ title: `Delete ${ids.length} clip${ids.length > 1 ? 's' : ''} from the VM?`, text: 'Their video files are deleted. A record of each stays under “Deleted”.', ok: 'Delete', danger: true }))) return;
     try {
       await api('/api/library/bulk', { action: 'delete', ids });
       setPicked(new Set());
@@ -248,7 +250,7 @@ export default function StudioApp() {
       const msg = (e as Error).message;
       // A safety warning can be overridden on purpose.
       if (action === 'post' && !extra.force && /Safety warning|Safety check failed|could not run yet/.test(msg)) {
-        if (confirm(`${msg}\n\nPost it anyway? You take the copyright / guidelines risk.`)) return act(id, action, { ...extra, force: true });
+        if (await ask({ title: 'Post it anyway?', text: `${msg}\n\nYou take the copyright / guidelines risk.`, ok: 'Post anyway', danger: true })) return act(id, action, { ...extra, force: true });
         return;
       }
       toast(msg, 'warn');
@@ -490,7 +492,7 @@ export default function StudioApp() {
                     ) : null}
                     {c.download ? <a className="btn btn-ghost" href={c.download}>Download</a> : null}
                     {['posted', 'on_hold', 'ready', 'approval', 'confirm'].includes(c.status) ? (
-                      <button type="button" className="btn btn-ghost" onClick={() => confirm('Delete this clip’s video files? A record stays.') && act(c.id, 'delete')}>Delete</button>
+                      <button type="button" className="btn btn-ghost" onClick={async () => (await ask({ title: 'Delete this clip?', text: 'Its video files are deleted from the VM. A record stays.', ok: 'Delete', danger: true })) && act(c.id, 'delete')}>Delete</button>
                     ) : null}
                     {c.status === 'deleted' ? <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'remove')}>Remove record</button> : null}
                   </div>

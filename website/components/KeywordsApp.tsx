@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAsk } from './Ask';
 
 type Cat = 'games' | 'movies' | 'other';
 type Keyword = { id: string; category: Cat; name: string; terms: string; story: boolean; active: boolean; createdAt: string };
@@ -19,6 +20,7 @@ async function call(body: Record<string, unknown>) {
 
 // Games, movies and other topics the ideas agent researches.
 export default function KeywordsApp() {
+  const ask = useAsk();
   const [list, setList] = useState<Keyword[] | null>(null);
   const [cat, setCat] = useState<Cat>('games');
   const [name, setName] = useState('');
@@ -111,7 +113,7 @@ export default function KeywordsApp() {
                 <div className="kw-acts">
                   <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => setEdit({ ...k })}>Edit</button>
                   <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }}
-                    onClick={() => confirm(`Remove “${k.name}”?`) && run({ action: 'delete', id: k.id }, `Removed “${k.name}”.`)}>Delete</button>
+                    onClick={async () => (await ask({ title: `Remove “${k.name}”?`, ok: 'Remove', danger: true })) && run({ action: 'delete', id: k.id }, `Removed “${k.name}”.`)}>Delete</button>
                 </div>
               </div>
             ))}
