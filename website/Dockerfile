@@ -7,7 +7,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
 RUN npm install --no-audit --no-fund
 COPY . .
-RUN npm run build
+# Google Fonts sometimes answers badly from the VM: try the build up to 3 times.
+RUN npm run build || (sleep 15 && npm run build) || (sleep 30 && npm run build)
 ENV NODE_ENV=production PORT=3000
 EXPOSE 3000
 # data/ (settings, connections), storage/ (videos) and inbox/ are mounted from the VM.

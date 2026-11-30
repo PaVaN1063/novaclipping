@@ -21,12 +21,13 @@ import { publishers } from './publishers';
 import { aiReady, analyzeClip, type AiOutput } from './ai';
 import { fmtWhen } from './format';
 import { platformMeta, startStatus } from './platforms';
+import { postable } from './safety';
 
 const TICK_MS = 20_000;
 const MAX_ATTEMPTS = 3;
 const VIDEO = /\.(mp4|mov|webm|mkv|m4v)$/i;
 // Bump when the worker changes, so a running dev server switches to the new code.
-const WORKER_VERSION = 6;
+const WORKER_VERSION = 7;
 
 // First free time slot: after the last scheduled post (plus the gap), and at least ~30 min from now, on the hour.
 export function nextSlot(db: Db, gapHours: number) {
@@ -172,6 +173,7 @@ export function workerStatus() {
 
 function isDue(p: Post, now: number) {
   if (p.status !== 'queued' && p.status !== 'needs_connection') return false;
+  if (p.notBefore && Date.parse(p.notBefore) > now) return false;
   // Platforms that keep a publish time themselves (YouTube) get the upload right away.
   if (platformMeta[p.platform].nativeSchedule) return true;
   // Others (Instagram…): Nova posts when the slot arrives.
@@ -234,6 +236,21 @@ async function runPosts() {
       continue;
     }
 
+    // Studio clips: only post if the watermark and the safety check are OK.
+    const lib = clip?.libraryId ? fresh.library.find((l) => l.id === clip.libraryId) : null;
+    if (lib) {
+      const ok = postable(lib);
+      if (!ok.ok) {
+        if (/still running|could not run yet/.test(ok.reason)) continue; // wait for the check
+        await updateDb((db) => {
+          for (const q of db.posts) if (q.clipId === current.clipId && (q.status === 'queued' || q.status === 'needs_connection')) { q.status = 'held'; q.error = ok.reason; q.updatedAt = new Date().toISOString(); }
+          const l = db.library.find((x) => x.id === lib.id);
+          if (l && l.status === 'scheduled') { l.status = 'approval'; l.statusAt = new Date().toISOString(); l.scheduledFor = null; l.postClipId = null; }
+        });
+        continue;
+      }
+    }
+
     const batch = fresh.batches.find((b) => b.id === current.batchId);
     const file = clip?.filePath || (clip?.storedAs ? path.join(STORAGE_DIR, clip.storedAs) : null);
     if (!clip || !batch || !file) {
@@ -252,6 +269,16 @@ async function runPosts() {
       await setPost(current.id, { status: 'done', externalId: result.externalId, externalUrl: result.url ?? null, error: null });
       await cleanup(clip.id);
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // YouTube's daily upload allowance is used up: try again after it resets
+      // (midnight Pacific time = 1:30 PM India), without counting an attempt.
+      if (current.platform === 'youtube' && /quota/i.test(msg)) {
+        const reset = new Date();
+        reset.setUTCHours(8, 5, 0, 0);
+        if (reset.getTime() <= Date.now()) reset.setUTCDate(reset.getUTCDate() + 1);
+        await setPost(current.id, { status: 'queued', notBefore: reset.toISOString(), error: 'YouTube’s daily upload limit is used up — goes out after it resets (1:35 PM India time).' });
+        continue;
+      }
       const attempts = current.attempts + 1;
       await setPost(current.id, {
         status: attempts >= MAX_ATTEMPTS ? 'failed' : 'queued',

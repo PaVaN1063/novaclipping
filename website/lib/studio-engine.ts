@@ -4,11 +4,12 @@
 // Called from the worker every 20 seconds. Engine only.
 import { readLogs } from './job-insight';
 import { burnWatermark, cleanCopy, gaveUp, isWatermarked } from './watermark';
+import { checkClip, emptySafety, postable } from './safety';
+import { randomBytes } from 'crypto';
 import { spawn } from 'child_process';
 import { createReadStream, promises as fs } from 'fs';
 import path from 'path';
 import { Readable } from 'stream';
-import { nextSlot } from './worker';
 import { publishers } from './publishers';
 import { startStatus, type Platform } from './platforms';
 import { sendMail } from './mail';
@@ -42,9 +43,13 @@ export function currentScore(c: Pick<LibraryClip, 'viralScore' | 'createdAt' | '
   return Math.max(0, Math.round(c.viralScore * Math.pow(0.96, days)));
 }
 
+export const AUTO_AT = 85;
+export const CONFIRM_AT = 70;
+export const POST_GAP_MIN = 5; // auto-posted and confirmed clips go out this many minutes apart
+
 export function statusForScore(score: number, autoPost: boolean): LibStatus | 'auto' {
-  if (score >= 90) return autoPost ? 'auto' : 'confirm';
-  if (score >= 70) return 'confirm';
+  if (score >= AUTO_AT) return autoPost ? 'auto' : 'confirm';
+  if (score >= CONFIRM_AT) return 'confirm';
   if (score >= 50) return 'approval';
   return 'on_hold';
 }
@@ -173,11 +178,22 @@ async function importClips(job: StudioJob, st: StudioStatus): Promise<Omit<Libra
   return out;
 }
 
+/** Next posting time for Studio clips: as soon as possible, 5 minutes after the previous one. */
+export function quickSlot(db: Db): number {
+  const now = Date.now();
+  const soon = db.posts
+    .filter((p) => p.mode === 'schedule' && p.publishAt && p.status !== 'failed' && p.status !== 'done')
+    .map((p) => Date.parse(p.publishAt!))
+    .filter((t) => t > now - 10 * 60_000 && t < now + 6 * 3600_000);
+  const last = soon.length ? Math.max(...soon) : 0;
+  return Math.max(now + 60_000, last ? last + POST_GAP_MIN * 60_000 : 0);
+}
+
 /** Put a library clip into the posting queue (YouTube / Instagram). Returns the time. */
 export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at?: number | null): string | null {
   const usable = platforms.filter((p) => publishers[p].isConnected(db));
-  if (!usable.length || !lib.file || lib.watermarked === false) return null;
-  const when = at ?? nextSlot(db, db.studio.gapHours);
+  if (!usable.length || !lib.file || !postable(lib).ok) return null;
+  const when = at ?? quickSlot(db);
   const now = new Date().toISOString();
   const project = db.projects.find((p) => p.id === lib.projectId);
   const batch: Batch = {
@@ -368,33 +384,46 @@ export async function runStudio() {
       continue;
     }
     const clips = await importClips(job, st);
-    const auto: LibraryClip[] = [];
     await updateDb((d) => {
       const now = new Date().toISOString();
       for (const c of clips) {
         const rule = statusForScore(c.viralScore, d.studio.autoPost);
-        const lib: LibraryClip = { ...c, status: rule === 'auto' ? 'ready' : rule, statusAt: now };
+        const lib: LibraryClip = { ...c, status: rule === 'auto' ? 'ready' : rule, statusAt: now, safety: emptySafety() };
         // No watermark (it could not be added): never posted until you check it.
         if (!lib.watermarked) lib.status = lib.status === 'on_hold' ? 'on_hold' : 'approval';
+        // 85+ posts by itself once the safety check passes (step 5).
+        lib.autoPending = rule === 'auto' && !!lib.watermarked;
+        if (lib.status === 'confirm' || lib.autoPending) lib.confirmCode = randomBytes(2).toString('hex').toUpperCase();
         d.library.push(lib);
-        if (rule === 'auto' && lib.watermarked) {
-          if (scheduleClip(d, lib, d.studio.platforms)) { lib.autoPosted = true; auto.push(lib); }
-          else lib.status = 'confirm';
-        }
       }
       const j = d.jobs.find((x) => x.id === job.id);
-      if (j) { j.status = 'done'; j.progress = 100; j.stage = null; j.clipCount = clips.length; j.finishedAt = now; }
+      if (j) {
+        j.status = 'done'; j.progress = 100; j.stage = null; j.clipCount = clips.length; j.finishedAt = now;
+        j.mailToken = randomBytes(4).toString('hex'); j.mailSent = false;
+      }
     });
-    await mailClipsReady(job.id).catch((e) => console.error('[nova-mail]', e));
   }
 
   // 4) Watermark clips made before watermarking was automatic (one per tick)
   await watermarkOneOld().catch((e) => console.error('[nova-watermark]', e));
 
-  // 5) Previews (one per tick, so clipping keeps the CPU)
+  // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
+  await safetyOne().catch((e) => console.error('[nova-safety]', e));
+
+  // 6) "Clips ready" email once every clip of a job has been checked
+  await mailFinishedJobs().catch((e) => console.error('[nova-mail]', e));
+
+  // 7) Replies to Nova's emails ("Confirm")
+  try { const { checkReplies } = await import('./inbox'); await checkReplies(); } catch (e) { console.error('[nova-inbox]', e); }
+
+  // 8) Content ideas: 8 AM and 6 PM (India time)
+  // In the background: research + AI can take a minute and must not hold up posting.
+  void import('./ideas').then(({ runIdeasIfDue }) => runIdeasIfDue()).catch((e) => console.error('[nova-ideas]', e));
+
+  // 9) Previews (one per tick, so clipping keeps the CPU)
   await makeOnePreview().catch((e) => console.error('[nova-preview]', e));
 
-  // 6) Time rules
+  // 10) Time rules
   const removeFiles: string[] = [];
   await updateDb((d) => {
     const now = Date.now();
@@ -511,12 +540,87 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN'
 const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] as string);
 
 function nextStep(c: LibraryClip): string {
-  if (c.status === 'scheduled' || c.autoPosted) return `Auto-posting · ${when(c.scheduledFor)}`;
-  if (c.status === 'confirm') return 'Tap to confirm';
-  if (c.status === 'approval') return c.watermarked === false ? 'Check it — no watermark' : 'Needs your approval';
-  if (c.status === 'on_hold') return 'On hold (low score)';
+  if (c.status === 'scheduled') return `${c.autoPosted ? 'Auto-posting' : 'Posting'} · ${when(c.scheduledFor)}`;
+  if (c.status === 'posted') return 'Posted';
+  if (c.status === 'confirm') return `Reply “Confirm ${c.confirmCode || ''}” to post`;
+  if (c.status === 'approval') return c.watermarked === false ? 'Check it — no watermark' : c.safety?.verdict === 'warn' ? 'Safety warning — check it' : 'Needs your approval';
+  if (c.status === 'on_hold') return c.safety?.verdict === 'fail' ? 'On hold — failed the safety check' : 'On hold (low score)';
   if (c.status === 'ready') return 'Ready to post';
   return c.status;
+}
+
+const safetyText = (c: LibraryClip) => {
+  const s = c.safety;
+  if (!s || s.status !== 'done' || s.score === null) return 'not checked';
+  return `${s.verdict === 'pass' ? '✓ Safe' : s.verdict === 'warn' ? '⚠ Warning' : '✕ Fail'} ${s.score}/100`;
+};
+
+/** Post a library clip as soon as possible (5-minute queue), after every check. Returns null or why not. */
+export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: number | null; platforms?: Platform[] } = {}): string | null {
+  if (!['confirm', 'approval', 'ready', 'on_hold'].includes(c.status)) return 'This clip is already scheduled or posted.';
+  if (!c.file) return 'The clip file is gone.';
+  const ok = postable(c);
+  if (!ok.ok) {
+    if (!(opts.force && ok.canOverride)) return ok.reason;
+    if (c.safety) c.safety.override = true;
+  }
+  return scheduleClip(d, c, opts.platforms?.length ? opts.platforms : d.studio.platforms, opts.at ?? null) ? null : 'Connect YouTube or Instagram in Settings first.';
+}
+
+/** Copyright / guidelines check for one clip, then apply the rules. */
+async function safetyOne() {
+  const db = await readDb();
+  const now = Date.now();
+  const c = db.library.find((x) => {
+    if (!x.file || x.watermarked !== true || ['posted', 'deleted'].includes(x.status)) return false;
+    const st = x.safety;
+    if (!st || st.status === 'pending') return true;
+    if (st.status === 'checking') return now - Date.parse(x.statusAt) > 30 * 60_000; // stuck after a restart
+    if (st.status === 'failed') return st.tries < 3 && (!st.checkedAt || now - Date.parse(st.checkedAt) > 10 * 60_000);
+    return false;
+  });
+  if (!c) return;
+  await updateDb((d) => { const x = d.library.find((y) => y.id === c.id); if (x) x.safety = { ...(x.safety || emptySafety()), status: 'checking' }; });
+  let result: LibraryClip['safety'];
+  try {
+    result = await checkClip(db, c);
+  } catch (e) {
+    const tries = (c.safety?.tries || 0) + 1;
+    result = { ...(c.safety || emptySafety()), status: 'failed', tries, checkedAt: new Date().toISOString(), reasons: [`Could not check: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`] };
+  }
+  await updateDb((d) => {
+    const x = d.library.find((y) => y.id === c.id);
+    if (!x) return;
+    x.safety = result;
+    const iso = new Date().toISOString();
+    const gaveUpChecking = result!.status === 'failed' && result!.tries >= 3;
+    if (result!.status !== 'done' && !gaveUpChecking) return; // tries again later
+    const verdict = gaveUpChecking ? 'warn' : result!.verdict;
+    if (x.status === 'scheduled' || x.status === 'posted') return;
+    if (verdict === 'fail') {
+      x.status = 'on_hold'; x.statusAt = iso; x.autoPending = false;
+    } else if (verdict === 'warn') {
+      if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; }
+      x.autoPending = false;
+    } else if (x.autoPending && d.studio.autoPost) {
+      x.autoPending = false;
+      if (scheduleClip(d, x, d.studio.platforms)) x.autoPosted = true;
+      else { x.status = 'confirm'; x.statusAt = iso; }
+    }
+  });
+}
+
+/** Send the "clips ready" email once every clip of a finished job is checked. */
+async function mailFinishedJobs() {
+  const db = await readDb();
+  for (const job of db.jobs.filter((j) => j.status === 'done' && j.mailSent === false)) {
+    const clips = db.library.filter((c) => c.jobId === job.id);
+    const waiting = clips.some((c) => c.watermarked && c.file && (!c.safety || c.safety.status === 'pending' || c.safety.status === 'checking' || (c.safety.status === 'failed' && c.safety.tries < 3)));
+    // Wait for the checks, but never more than 2 hours.
+    if (waiting && Date.now() - Date.parse(job.finishedAt || job.createdAt) < 2 * 3600_000) continue;
+    await updateDb((d) => { const j = d.jobs.find((x) => x.id === job.id); if (j) j.mailSent = true; });
+    await mailClipsReady(job.id);
+  }
 }
 
 async function mailClipsReady(jobId: string) {
@@ -530,37 +634,42 @@ async function mailClipsReady(jobId: string) {
   const best = clips[0]?.viralScore ?? 0;
   const count = (f: (c: LibraryClip) => boolean) => clips.filter(f).length;
   const autoN = count((c) => c.autoPosted), confirmN = count((c) => c.status === 'confirm'), approvalN = count((c) => c.status === 'approval'), holdN = count((c) => c.status === 'on_hold');
-  const noWm = count((c) => c.watermarked === false);
   const s = await storage(true);
   const usedGb = (s.usedBytes / 1024 ** 3).toFixed(1);
   const link = `${APP_URL || ''}/studio`;
+  const tag = job.mailToken ? ` [Nova #${job.mailToken}]` : '';
 
   if (!clips.length) {
-    await mailSafe(`No clips from ${project}`, `The clipping finished but no clips came out.\nSource: ${source}\n\n${link}\n`);
+    await mailSafe(`No clips from ${project}${tag}`, `The clipping finished but no clips came out.\nSource: ${source}\n\n${link}\n`);
     return;
   }
-  const subject = `${clips.length} clip${clips.length > 1 ? 's' : ''} ready · ${project} · best ${best}%`;
+  const subject = `${clips.length} clip${clips.length > 1 ? 's' : ''} ready · ${project} · best ${best}%${tag}`;
   const todo = [autoN && `${autoN} auto-posting`, confirmN && `${confirmN} to confirm`, approvalN && `${approvalN} need approval`, holdN && `${holdN} on hold`].filter(Boolean).join(' · ');
+  const confirmable = clips.filter((c) => c.status === 'confirm');
+  const howTo = confirmable.length
+    ? `To post: reply to this email with “Confirm” (posts all ${confirmable.length} clip${confirmable.length > 1 ? 's' : ''} marked “Reply Confirm”), or “Confirm ${confirmable[0].confirmCode}” for one clip. They go out 5 minutes apart, after the checks.`
+    : '';
   const text = [
     `${clips.length} new clips in ${project}${mins ? ` (took ${mins} min)` : ''}.`,
     `Source: ${source}`,
     todo,
     '',
-    ...clips.map((c, i) => `${i + 1}. ${c.title}\n   Viral ${c.viralScore}% · ${c.duration ? Math.round(c.duration) + 's · ' : ''}${nextStep(c)}${c.watermarked ? ' · watermark ✓' : ''}`),
+    ...clips.map((c, i) => `${i + 1}. ${c.title}\n   Viral ${c.viralScore}% · Safety ${safetyText(c)} · ${c.duration ? Math.round(c.duration) + 's · ' : ''}${nextStep(c)}${c.watermarked ? ' · watermark ✓' : ''}${c.safety?.reasons?.length && c.safety.verdict !== 'pass' ? `\n   ⚠ ${c.safety.reasons.slice(0, 2).join(' · ')}` : ''}`),
     '',
-    noWm ? `⚠ ${noWm} clip${noWm > 1 ? 's' : ''} without the watermark — they won't be posted until you check them.` : 'All clips have your watermark.',
+    howTo,
     `Storage: ${usedGb} of ${db.studio.storageLimitGb} GB used.`,
     '',
     `Open the Studio: ${link}`,
   ].join('\n');
-  const rows = clips.map((c, i) => `<tr><td style="padding:8px;color:#888">${i + 1}</td><td style="padding:8px"><b>${esc(c.title)}</b>${c.duration ? `<br><span style="color:#888;font-size:12px">${Math.round(c.duration)} s</span>` : ''}</td><td style="padding:8px;text-align:center"><b style="color:${c.viralScore >= 90 ? '#1a9e5c' : c.viralScore >= 70 ? '#5b45e8' : c.viralScore >= 50 ? '#b7791f' : '#c0392b'}">${c.viralScore}%</b></td><td style="padding:8px;font-size:13px">${esc(nextStep(c))}${c.watermarked ? '<br><span style="color:#1a9e5c;font-size:12px">watermark ✓</span>' : ''}</td></tr>`).join('');
-  const html = `<div style="font-family:Arial,sans-serif;max-width:640px;color:#111">
+  const sColor = (c: LibraryClip) => (c.safety?.verdict === 'pass' ? '#1a9e5c' : c.safety?.verdict === 'warn' ? '#b7791f' : c.safety?.verdict === 'fail' ? '#c0392b' : '#888');
+  const rows = clips.map((c, i) => `<tr style="border-top:1px solid #eee"><td style="padding:8px;color:#888;vertical-align:top">${i + 1}</td><td style="padding:8px"><b>${esc(c.title)}</b>${c.duration ? `<br><span style="color:#888;font-size:12px">${Math.round(c.duration)} s</span>` : ''}${c.safety?.reasons?.length && c.safety.verdict !== 'pass' ? `<br><span style="color:#b7791f;font-size:12px">⚠ ${esc(c.safety.reasons.slice(0, 2).join(' · '))}</span>` : ''}</td><td style="padding:8px;text-align:center;vertical-align:top"><b style="color:${c.viralScore >= 85 ? '#1a9e5c' : c.viralScore >= 70 ? '#5b45e8' : c.viralScore >= 50 ? '#b7791f' : '#c0392b'}">${c.viralScore}%</b><br><span style="font-size:11px;color:#888">viral</span></td><td style="padding:8px;text-align:center;vertical-align:top"><b style="color:${sColor(c)}">${c.safety?.score ?? '–'}</b><br><span style="font-size:11px;color:#888">safety</span></td><td style="padding:8px;font-size:13px;vertical-align:top">${esc(nextStep(c))}${c.watermarked ? '<br><span style="color:#1a9e5c;font-size:12px">watermark ✓</span>' : ''}</td></tr>`).join('');
+  const html = `<div style="font-family:Arial,sans-serif;max-width:680px;color:#111">
 <h2 style="margin:0 0 4px">🎬 ${clips.length} clips ready · ${esc(project)}</h2>
 <p style="margin:0 0 4px;color:#555">Best viral score <b>${best}%</b>${mins ? ` · took ${mins} min` : ''}${todo ? ` · ${esc(todo)}` : ''}</p>
 <p style="margin:0 0 12px;color:#888;font-size:12px">Source: ${esc(source)}</p>
-<table style="border-collapse:collapse;width:100%;border-top:1px solid #eee">${rows}</table>
-${noWm ? `<p style="color:#c0392b">⚠ ${noWm} clip(s) without the watermark — they won't be posted until you check them.</p>` : ''}
-<p style="color:#888;font-size:12px">Storage: ${usedGb} of ${db.studio.storageLimitGb} GB used.</p>
+<table style="border-collapse:collapse;width:100%">${rows}</table>
+${howTo ? `<p style="background:#eceaff;padding:10px 12px;border-radius:8px">✉️ ${esc(howTo)}</p>` : ''}
+<p style="color:#888;font-size:12px">Safety = copyright &amp; guidelines check (80+ safe · 50–79 needs you · under 50 on hold). Storage: ${usedGb} of ${db.studio.storageLimitGb} GB used.</p>
 <p><a href="${link}" style="background:#5b45e8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Open the Studio</a></p></div>`;
   await sendMail({ subject, text, html });
 }

@@ -114,7 +114,7 @@ export async function disconnect() {
   });
 }
 
-async function accessToken(): Promise<string> {
+export async function accessToken(): Promise<string> {
   const db = await readDb();
   const s = db.secrets.youtube;
   if (s.accessToken && s.expiresAt && s.expiresAt > Date.now() + 60_000) return s.accessToken;

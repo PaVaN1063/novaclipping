@@ -42,9 +42,9 @@ async function geminiError(r: Response) {
   }
 }
 
-type GFile = { name: string; uri: string; mimeType?: string; state?: string };
+export type GFile = { name: string; uri: string; mimeType?: string; state?: string };
 
-async function uploadToGemini(key: string, filePath: string, displayName: string): Promise<GFile> {
+export async function uploadToGemini(key: string, filePath: string, displayName: string): Promise<GFile> {
   const mime = MIME[path.extname(filePath).toLowerCase()] || 'video/mp4';
   const data = new Uint8Array(await fs.readFile(filePath));
 
@@ -202,4 +202,9 @@ export async function analyzeClip(
     // Don't leave the video on Google's side.
     void fetch(`${BASE}/v1beta/${file.name}`, { method: 'DELETE', headers: { 'x-goog-api-key': key } }).catch(() => {});
   }
+}
+
+/** Remove a video from Google's side once we're done with it. */
+export function deleteGeminiFile(key: string, name: string) {
+  void fetch(`${BASE}/v1beta/${name}`, { method: 'DELETE', headers: { 'x-goog-api-key': key } }).catch(() => {});
 }

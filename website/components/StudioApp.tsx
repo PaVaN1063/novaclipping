@@ -10,6 +10,8 @@ type Clip = {
   duration: number | null; viralScore: number; currentScore: number; status: Status;
   createdAt: string; scheduledFor: string | null; postedAt: string | null; postedTo: string[]; autoPosted: boolean;
   preview: string | null; download: string | null; original: string | null; watermarked: boolean | null;
+  safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
+  autoPending: boolean; confirmCode: string | null;
 };
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
@@ -38,7 +40,7 @@ const TABS: { key: string; label: string; statuses: Status[] }[] = [
 const GB = 1024 ** 3;
 const fmt = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-const tone = (n: number) => (n >= 90 ? 'hi' : n >= 70 ? 'mid' : 'lo');
+const tone = (n: number) => (n >= 85 ? 'hi' : n >= 70 ? 'mid' : 'lo');
 const platformName = (p: string) => (p === 'youtube' ? 'YouTube' : p === 'instagram' ? 'Instagram' : p);
 
 async function api<T = { ok: boolean; error?: string }>(url: string, body?: unknown, method = 'POST'): Promise<T> {
@@ -172,9 +174,17 @@ export default function StudioApp() {
   async function act(id: string, action: string, extra: Record<string, unknown> = {}) {
     try {
       await api(`/api/library/${id}`, { action, ...extra });
-      if (action === 'post') toast('Scheduled. It goes out at its time.', 'ok');
+      if (action === 'post') toast(extra.at ? 'Scheduled. It goes out at its time.' : 'Queued — it goes out within minutes (5 minutes after the previous post).', 'ok');
       await load();
-    } catch (e) { toast((e as Error).message, 'warn'); }
+    } catch (e) {
+      const msg = (e as Error).message;
+      // A safety warning can be overridden on purpose.
+      if (action === 'post' && !extra.force && /Safety warning|Safety check failed|could not run yet/.test(msg)) {
+        if (confirm(`${msg}\n\nPost it anyway? You take the copyright / guidelines risk.`)) return act(id, action, { ...extra, force: true });
+        return;
+      }
+      toast(msg, 'warn');
+    }
   }
 
   async function reminder(action: 'delete' | 'skip') {
@@ -320,24 +330,36 @@ export default function StudioApp() {
                       {c.watermarked === true ? <span className="chip chip-ok">Watermark ✓</span>
                         : c.watermarked === false ? <span className="chip chip-danger" title="The watermark could not be added, so this clip is not posted automatically.">No watermark</span>
                         : <span className="chip chip-warn">Adding watermark…</span>}
+                      {!c.safety || c.safety.status === 'pending' || c.safety.status === 'checking'
+                        ? <span className="chip chip-warn" title="Copyright and guidelines check before posting">Safety check…</span>
+                        : c.safety.status === 'failed' && c.safety.verdict === null
+                          ? <span className="chip chip-warn" title={c.safety.reasons.join('\n')}>Safety check retrying</span>
+                          : <span className={`chip ${c.safety.verdict === 'pass' ? 'chip-ok' : c.safety.verdict === 'warn' ? 'chip-warn' : 'chip-danger'}`}
+                              title={`Copyright ${c.safety.copyright ?? '–'}/100 · Guidelines ${c.safety.guidelines ?? '–'}/100${c.safety.by ? ` · checked by ${c.safety.by}` : ''}${c.safety.reasons.length ? '\n' + c.safety.reasons.join('\n') : ''}`}>
+                              Safety {c.safety.verdict === 'pass' ? '✓' : c.safety.verdict === 'warn' ? '⚠' : '✕'} {c.safety.score}/100{c.safety.override ? ' · override' : ''}
+                            </span>}
+                      {c.autoPending ? <span className="chip chip-accent">Auto-posts after the check</span> : null}
                     </div>
+                  ) : null}
+                  {c.safety && c.safety.verdict && c.safety.verdict !== 'pass' && c.safety.reasons.length && c.status !== 'posted' && c.status !== 'deleted' ? (
+                    <span className="hint" style={{ color: c.safety.verdict === 'fail' ? 'var(--danger)' : 'var(--warn)' }}>⚠ {c.safety.reasons.slice(0, 2).join(' · ')}</span>
                   ) : null}
                   {c.postedTo.length || c.autoPosted ? (
                     <div className="st-actions">
                       {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {platformName(p)}</span>)}
-                      {c.autoPosted ? <span className="chip chip-accent">Auto 90+</span> : null}
+                      {c.autoPosted ? <span className="chip chip-accent">Auto 85+</span> : null}
                     </div>
                   ) : null}
 
                   {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) ? (
                     <input className="input" type="datetime-local" style={{ minHeight: 36, fontSize: 13 }} value={when[c.id] || ''}
-                      onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Leave empty for the next free slot" />
+                      onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Leave empty to post within minutes (5 minutes after the previous post)" />
                   ) : null}
 
                   <div className="st-actions">
                     {c.status === 'confirm' || c.status === 'ready' ? (
                       <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'post', { at: when[c.id] ? new Date(when[c.id]).toISOString() : null })}>
-                        {when[c.id] ? 'Schedule' : 'Post (next slot)'}
+                        {when[c.id] ? 'Schedule' : 'Post now'}
                       </button>
                     ) : null}
                     {c.status === 'approval' || c.status === 'on_hold' ? (
@@ -358,7 +380,7 @@ export default function StudioApp() {
           </div>
         )}
         <span className="hint">
-          Viral score 90+ {s?.settings.autoPost ? 'posts by itself' : 'asks you first'} · 70–89 asks you to confirm · 50–69 waits for your approval · under 50 goes on hold.
+          Viral score 85+ {s?.settings.autoPost ? 'posts by itself' : 'asks you first'} · 70–84 asks you to confirm (or reply “Confirm” to the email) · 50–69 waits for your approval · under 50 goes on hold. Every clip passes a copyright &amp; guidelines check first; posts go out 5 minutes apart.
           Clips not posted in 7 days go on hold; posted clips are deleted 7 days after posting (a record stays). <Link href="/settings#automation">Change</Link>
         </span>
       </section>

@@ -29,15 +29,17 @@ export default function AutomationSettings(p: Props) {
         <span className="muted" style={{ fontSize: 14 }}>What happens to new clips, by viral score.</span>
       </div>
       <ul className="body" style={{ margin: 0, paddingLeft: 20, fontSize: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <li><strong>90+</strong> — {v.autoPost ? 'posted by itself at the next free slot, then you get an email' : 'asks you to confirm'}</li>
-        <li><strong>70–89</strong> — asks you to confirm (one tap), with an email</li>
+        <li><strong>85+</strong> — {v.autoPost ? 'posted by itself as soon as it’s ready and passes the safety check' : 'asks you to confirm'}</li>
+        <li><strong>70–84</strong> — asks you to confirm: one tap here, or reply <em>Confirm</em> to the email</li>
         <li><strong>50–69</strong> — waits for your approval</li>
         <li><strong>Under 50</strong> — on hold, never posted</li>
+        <li><strong>Safety check</strong> — every clip gets a copyright &amp; guidelines score first: 80+ can post, 50–79 waits for you (Post anyway), under 50 goes on hold</li>
+        <li>Auto-posted and confirmed clips go out <strong>5 minutes apart</strong>. YouTube allows about 6 uploads a day; extra ones go out after its daily reset.</li>
         <li>Not posted in 7 days → on hold. Posted → files deleted 7 days later (a record stays). Every 3 days you’re asked to clear old posted clips.</li>
       </ul>
       <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 15 }}>
         <input type="checkbox" checked={v.autoPost} onChange={(e) => setV({ ...v, autoPost: e.target.checked })} />
-        Post 90+ clips automatically
+        Post 85+ clips automatically
       </label>
       <div className="field">
         <span>Post to</span>
@@ -50,11 +52,6 @@ export default function AutomationSettings(p: Props) {
         </div>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
-        <label className="field"><span>Time between posts</span>
-          <select className="select" value={v.gapHours} onChange={(e) => setV({ ...v, gapHours: Number(e.target.value) })}>
-            {[1, 2, 3, 4, 6, 12, 24].map((h) => <option key={h} value={h}>{h} hour{h > 1 ? 's' : ''}</option>)}
-          </select>
-        </label>
         <label className="field"><span>Projects at the same time</span>
           <select className="select" value={v.maxParallel} onChange={(e) => setV({ ...v, maxParallel: Number(e.target.value) })}>
             {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}

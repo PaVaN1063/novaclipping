@@ -1,0 +1,164 @@
+// Safety check before a clip can be posted: copyright / reused content and
+// YouTube + Instagram community guidelines. Like the viral score, it gives a
+// 0–100 score (higher = safer):
+//   80+  pass     → can post (85+ viral clips go out by themselves)
+//   50–79 warning → waits for you ("Post anyway" in the Studio)
+//   <50  fail     → on hold, never posted
+// The AI watches the clip when Gemini is free; when it is busy, Groq judges the
+// title, description and what is said in the clip. The source is checked too:
+// clips cut from someone else's YouTube video carry a copyright risk.
+import { promises as fs } from 'fs';
+import path from 'path';
+import { deleteGeminiFile, uploadToGemini } from './ai';
+import { askJson } from './llm';
+import { accessToken } from './youtube';
+import type { Db, LibraryClip, Safety, StudioJob } from './store';
+
+const STUDIO_OUTPUT = process.env.STUDIO_OUTPUT || '/studio-output';
+
+export const PASS_AT = 80;
+export const WARN_AT = 50;
+
+export function emptySafety(): Safety {
+  return { status: 'pending', score: null, verdict: null, guidelines: null, copyright: null, reasons: [], source: 'unknown', sourceNote: null, by: null, checkedAt: null, tries: 0 };
+}
+
+export function verdictFor(score: number): 'pass' | 'warn' | 'fail' {
+  return score >= PASS_AT ? 'pass' : score >= WARN_AT ? 'warn' : 'fail';
+}
+
+/** Can this clip be posted now? (watermark + safety) */
+export function postable(c: LibraryClip): { ok: true } | { ok: false; reason: string; canOverride: boolean } {
+  if (c.watermarked === false) return { ok: false, reason: 'This clip has no watermark.', canOverride: false };
+  const s = c.safety;
+  if (!s || s.status === 'pending' || s.status === 'checking') return { ok: false, reason: 'The safety check is still running.', canOverride: false };
+  if (s.override && (s.status === 'done' || s.status === 'failed')) return { ok: true };
+  if (s.status === 'failed') return { ok: false, reason: 'The safety check could not run yet (AI busy). It will try again.', canOverride: true };
+  if (s.verdict === 'pass' || s.override) return { ok: true };
+  if (s.verdict === 'warn') return { ok: false, reason: `Safety warning (${s.score}/100): ${s.reasons.slice(0, 2).join(' · ')}`, canOverride: true };
+  return { ok: false, reason: `Safety check failed (${s.score}/100): ${s.reasons.slice(0, 2).join(' · ')}`, canOverride: true };
+}
+
+function videoId(url: string): string | null {
+  const m = url.match(/(?:youtu\.be\/|v=|shorts\/|live\/|embed\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+/** Who owns the source video: you, someone else, or an upload. */
+async function sourceCheck(db: Db, job: StudioJob | undefined): Promise<{ source: Safety['source']; note: string; cap: number }> {
+  if (!job) return { source: 'unknown', note: 'Source unknown.', cap: 85 };
+  if (job.source.kind === 'file') return { source: 'upload', note: `Uploaded file “${job.source.fileName}”. Make sure it is your own recording.`, cap: 95 };
+  const url = job.source.url;
+  if (!/youtu\.?be/.test(url)) return { source: 'unknown', note: `Clipped from ${url}. Make sure you have the rights.`, cap: 70 };
+  const id = videoId(url);
+  try {
+    const token = await accessToken();
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${id}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (r.ok) {
+      const v = ((await r.json()) as { items?: { snippet?: { channelId?: string; channelTitle?: string } }[] }).items?.[0]?.snippet;
+      if (v?.channelId && v.channelId === db.secrets.youtube.channelId) return { source: 'own', note: 'Clipped from your own YouTube video.', cap: 100 };
+      if (v) return { source: 'other_youtube', note: `Clipped from “${v.channelTitle || 'another channel'}” — someone else's video. Reposting it can get copyright claims or count as reused content.`, cap: 60 };
+    }
+  } catch {}
+  return { source: 'other_youtube', note: 'Clipped from a YouTube video that isn’t on your channel. Reposting it can get copyright claims or count as reused content.', cap: 60 };
+}
+
+/** What is said in the clip, from the clipping engine's transcript. */
+async function clipText(c: LibraryClip): Promise<string> {
+  try {
+    const dir = path.join(STUDIO_OUTPUT, c.studioJobId);
+    const meta = (await fs.readdir(dir)).find((n) => n.endsWith('_metadata.json'));
+    if (!meta) return '';
+    const j = JSON.parse(await fs.readFile(path.join(dir, meta), 'utf8')) as {
+      shorts?: { start?: number; end?: number }[];
+      transcript?: { segments?: { start: number; end: number; text: string }[] };
+    };
+    const s = j.shorts?.[c.index];
+    if (!s || s.start == null || s.end == null) return '';
+    return (j.transcript?.segments || []).filter((x) => x.end > s.start! && x.start < s.end!).map((x) => x.text.trim()).join(' ').slice(0, 3000);
+  } catch {
+    return '';
+  }
+}
+
+type AiSafety = { guidelines: number; copyright: number; reasons: string[] };
+const schema = {
+  type: 'OBJECT',
+  properties: {
+    guidelines: { type: 'INTEGER' },
+    copyright: { type: 'INTEGER' },
+    reasons: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['guidelines', 'copyright', 'reasons'],
+};
+
+function prompt(c: LibraryClip, spoken: string, sourceNote: string, watching: boolean) {
+  return `You check short gaming clips before they are posted to YouTube Shorts and Instagram Reels.
+${watching ? 'Watch the whole clip (picture, on-screen text and audio).' : 'You cannot see the clip; judge from the text below.'}
+
+Title: ${c.title}
+Description: ${c.description || '(none)'}
+Hashtags: ${c.hashtags.join(' ') || '(none)'}
+Spoken in the clip: ${spoken || '(not available)'}
+Source: ${sourceNote}
+
+Give two honest scores, 0–100, where 100 = completely safe:
+- guidelines: YouTube and Instagram community guidelines — graphic violence or gore beyond normal video-game action, sexual content, hate or harassment, dangerous acts, self-harm, slurs or heavy profanity in the title, misleading/clickbait title that the clip doesn't deliver, spam. Normal video-game fighting is fine.
+- copyright: risk of copyright claims or "reused content": copyrighted music playing (songs, not game sound effects), a movie/TV/other creator's footage, someone else's video clipped without changes, other channels' watermarks or logos visible. Gameplay that the poster recorded is fine.
+- reasons: up to 4 short, specific points that explain anything risky (empty list if nothing).
+Be strict about real risks but don't invent problems.`;
+}
+
+/** Check one clip. Returns the finished Safety. */
+export async function checkClip(db: Db, c: LibraryClip): Promise<Safety> {
+  const job = db.jobs.find((j) => j.id === c.jobId);
+  const src = await sourceCheck(db, job);
+  const spoken = await clipText(c);
+  const tries = (c.safety?.tries || 0) + 1;
+
+  let ai: AiSafety = { guidelines: 0, copyright: 0, reasons: [] };
+  let by = '';
+  const key = db.secrets.gemini.apiKey;
+  let video: { uri: string; mimeType: string; name: string } | null = null;
+  try {
+    if (key && c.file) {
+      try {
+        const f = await uploadToGemini(key, c.file, `${c.title}.mp4`);
+        video = { uri: f.uri, mimeType: f.mimeType || 'video/mp4', name: f.name };
+      } catch {
+        video = null; // Gemini busy: judge from text
+      }
+    }
+    const res = await askJson<AiSafety>(db, prompt(c, spoken, src.note, !!video), schema, {
+      video,
+      groqPrompt: prompt(c, spoken, src.note, false),
+    });
+    ai = res.data;
+    by = res.by + (video ? ' (watched the clip)' : ' (from text)');
+  } finally {
+    if (key && video) deleteGeminiFile(key, video.name);
+  }
+
+  const clamp = (n: unknown) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+  const guidelines = clamp(ai.guidelines);
+  const copyright = Math.min(clamp(ai.copyright), src.cap);
+  const score = Math.min(guidelines, copyright);
+  const reasons = [
+    ...(src.source === 'other_youtube' || src.source === 'unknown' ? [src.note] : []),
+    ...(ai.reasons || []).map((r) => String(r).slice(0, 200)),
+  ].slice(0, 5);
+  return {
+    status: 'done',
+    score,
+    verdict: verdictFor(score),
+    guidelines,
+    copyright,
+    reasons,
+    source: src.source,
+    sourceNote: src.note,
+    by,
+    checkedAt: new Date().toISOString(),
+    tries,
+    override: c.safety?.override,
+  };
+}

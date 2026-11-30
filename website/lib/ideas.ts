@@ -1,0 +1,217 @@
+// Ideas agent: looks at what's trending / going viral on YouTube right now,
+// then the AI suggests clip ideas for your channel, each with real reference
+// videos (only links that came back from YouTube, never made-up ones).
+// Runs at 8 AM and 6 PM India time and emails the ideas; you can also run it
+// from the Ideas page. Suggestions only — nothing is posted.
+import { askJson } from './llm';
+import { accessToken } from './youtube';
+import { sendMail } from './mail';
+import { APP_URL } from './role';
+import { newId, readDb, updateDb, type Idea, type IdeaRef, type IdeaRun } from './store';
+
+const YT = 'https://www.googleapis.com/youtube/v3';
+type G = { __novaIdeasBusy?: boolean; __novaIdeasTriedAt?: number; __novaIdeasError?: string | null };
+const g = globalThis as unknown as G;
+
+type Vid = IdeaRef & { id: string; duration: number | null; likes: number | null };
+
+function secs(iso?: string): number | null {
+  const m = iso?.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!m) return null;
+  return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+}
+
+async function ytGet(path: string, token: string) {
+  const r = await fetch(`${YT}/${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`YouTube ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return r.json();
+}
+
+type VideoItem = {
+  id: string;
+  snippet?: { title?: string; channelTitle?: string; publishedAt?: string };
+  statistics?: { viewCount?: string; likeCount?: string };
+  contentDetails?: { duration?: string };
+};
+
+function toVid(v: VideoItem): Vid {
+  return {
+    id: v.id,
+    title: v.snippet?.title || '',
+    url: `https://www.youtube.com/watch?v=${v.id}`,
+    channel: v.snippet?.channelTitle || '',
+    views: v.statistics?.viewCount ? Number(v.statistics.viewCount) : null,
+    likes: v.statistics?.likeCount ? Number(v.statistics.likeCount) : null,
+    publishedAt: v.snippet?.publishedAt || null,
+    duration: secs(v.contentDetails?.duration),
+  };
+}
+
+/** Trending gaming videos + the most-viewed recent gaming Shorts for the niche. */
+async function research(region: string, niche: string): Promise<Vid[]> {
+  const token = await accessToken();
+  const out: Vid[] = [];
+  // 1) Trending in Gaming (category 20) for the region — 1 unit.
+  const pop = (await ytGet(`videos?part=snippet,statistics,contentDetails&chart=mostPopular&regionCode=${region}&videoCategoryId=20&maxResults=20`, token)) as { items?: VideoItem[] };
+  out.push(...(pop.items || []).map(toVid));
+  // 2) Recent short gaming videos with the most views — 100 units + 1.
+  const q = encodeURIComponent(`${niche.split(/[:(,]/)[0].replace(/shorts?/i, '').trim() || 'gaming'} shorts`);
+  const after = new Date(Date.now() - 4 * 86_400_000).toISOString();
+  const search = (await ytGet(`search?part=id&type=video&videoDuration=short&order=viewCount&maxResults=20&publishedAfter=${after}&regionCode=${region}&q=${q}`, token)) as { items?: { id?: { videoId?: string } }[] };
+  const ids = (search.items || []).map((i) => i.id?.videoId).filter(Boolean) as string[];
+  if (ids.length) {
+    const vids = (await ytGet(`videos?part=snippet,statistics,contentDetails&id=${ids.join(',')}`, token)) as { items?: VideoItem[] };
+    out.push(...(vids.items || []).map(toVid));
+  }
+  const seen = new Set<string>();
+  return out.filter((v) => (seen.has(v.id) ? false : (seen.add(v.id), true))).slice(0, 40);
+}
+
+const schema = {
+  type: 'OBJECT',
+  properties: {
+    ideas: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          hook: { type: 'STRING' },
+          why: { type: 'STRING' },
+          format: { type: 'STRING' },
+          findFootage: { type: 'STRING' },
+          score: { type: 'INTEGER' },
+          refs: { type: 'ARRAY', items: { type: 'INTEGER' } },
+        },
+        required: ['title', 'hook', 'why', 'format', 'findFootage', 'score', 'refs'],
+      },
+    },
+  },
+  required: ['ideas'],
+};
+
+function views(n: number | null) {
+  if (n === null) return '?';
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
+}
+
+/** Research + AI ideas. Saves the run and returns it. */
+export async function makeIdeas(slot: IdeaRun['slot']): Promise<IdeaRun> {
+  const db = await readDb();
+  const trending = await research(db.agent.region || 'IN', db.agent.niche);
+  const mine = db.library.slice(-15).map((c) => `- ${c.title} (viral ${c.viralScore})`).join('\n');
+  const list = trending.map((v, i) => `[${i + 1}] "${v.title}" — ${v.channel} · ${views(v.views)} views · ${v.duration ? `${v.duration}s` : '?'} · ${v.publishedAt?.slice(0, 10) || ''}`).join('\n');
+  const prompt = `You are the content strategist for a YouTube Shorts / Instagram Reels channel.
+Channel niche: ${db.agent.niche}
+Recent clips the channel made:
+${mine || '(none yet)'}
+
+What is trending or going viral on YouTube right now (numbered):
+${list}
+
+Suggest 6 specific, original clip ideas the channel can make in the next days to get views — based on what is working above, but NOT copying anyone's video.
+For each idea:
+- title: a scroll-stopping Short title (under 60 characters)
+- hook: what happens in the first 2 seconds
+- why: one sentence on why it should get views now (point at the trend)
+- format: length and structure (e.g. "30–40 s, start on the fail, freeze-frame + text")
+- findFootage: what to record or clip yourself to make it (game, mission/moment, settings) — own gameplay only, no reuploads
+- score: honest 1–100 chance it does well
+- refs: the numbers [n] of 1–3 videos above that show the trend (only numbers from the list)
+Mix safe bets and 1–2 bold/unique ideas.`;
+  const { data, by } = await askJson<{ ideas: (Omit<Idea, 'refs'> & { refs: number[] })[] }>(db, prompt, schema);
+  const ideas: Idea[] = (data.ideas || []).slice(0, 8).map((x) => ({
+    title: String(x.title || '').slice(0, 120),
+    hook: String(x.hook || '').slice(0, 300),
+    why: String(x.why || '').slice(0, 300),
+    format: String(x.format || '').slice(0, 200),
+    findFootage: String(x.findFootage || '').slice(0, 300),
+    score: Math.max(1, Math.min(100, Math.round(Number(x.score) || 50))),
+    refs: (x.refs || []).map((n) => trending[Number(n) - 1]).filter(Boolean).slice(0, 3).map(({ title, url, channel, views: v, publishedAt }) => ({ title, url, channel, views: v, publishedAt })),
+  })).sort((a, b) => b.score - a.score);
+  const run: IdeaRun = {
+    id: newId(),
+    createdAt: new Date().toISOString(),
+    slot,
+    ideas,
+    trending: trending.slice(0, 15).map(({ title, url, channel, views: v, publishedAt }) => ({ title, url, channel, views: v, publishedAt })),
+    by,
+    mailed: false,
+  };
+  await updateDb((d) => { d.ideas = [run, ...d.ideas].slice(0, 40); });
+  return run;
+}
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] as string);
+
+export async function mailIdeas(run: IdeaRun) {
+  const label = run.slot === 'morning' ? 'Morning' : run.slot === 'evening' ? 'Evening' : 'Fresh';
+  const link = `${APP_URL || ''}/ideas`;
+  const text = [
+    `${label} content ideas from Nova Clipping`,
+    '',
+    ...run.ideas.map((x, i) => [
+      `${i + 1}. ${x.title}  (chance ${x.score}%)`,
+      `   Hook: ${x.hook}`,
+      `   Why now: ${x.why}`,
+      `   Format: ${x.format}`,
+      `   Make it: ${x.findFootage}`,
+      ...x.refs.map((r) => `   Ref: ${r.title} — ${r.channel} (${views(r.views)} views) ${r.url}`),
+    ].join('\n')),
+    '',
+    `All ideas and references: ${link}`,
+  ].join('\n');
+  const cards = run.ideas.map((x, i) => `<div style="border:1px solid #eee;border-radius:10px;padding:12px 14px;margin:0 0 10px">
+<div style="display:flex;justify-content:space-between;gap:8px"><b>${i + 1}. ${esc(x.title)}</b><span style="color:${x.score >= 80 ? '#1a9e5c' : x.score >= 60 ? '#5b45e8' : '#b7791f'};font-weight:bold;white-space:nowrap">${x.score}%</span></div>
+<div style="font-size:13px;color:#333;margin-top:6px"><b>Hook:</b> ${esc(x.hook)}<br><b>Why now:</b> ${esc(x.why)}<br><b>Format:</b> ${esc(x.format)}<br><b>Make it:</b> ${esc(x.findFootage)}</div>
+${x.refs.length ? `<div style="font-size:12px;margin-top:6px">${x.refs.map((r) => `▶ <a href="${esc(r.url)}">${esc(r.title)}</a> <span style="color:#888">· ${esc(r.channel)} · ${views(r.views)} views</span>`).join('<br>')}</div>` : ''}
+</div>`).join('');
+  const html = `<div style="font-family:Arial,sans-serif;max-width:680px;color:#111">
+<h2 style="margin:0 0 4px">💡 ${label} content ideas</h2>
+<p style="margin:0 0 12px;color:#666;font-size:13px">From what's trending on YouTube right now${run.by ? ` · by ${esc(run.by)}` : ''}. Suggestions only — nothing is posted.</p>
+${cards}
+<p><a href="${link}" style="background:#5b45e8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Open Ideas</a></p></div>`;
+  await sendMail({ subject: `💡 ${label} content ideas · ${run.ideas[0]?.title || ''}`.slice(0, 140), text, html });
+  await updateDb((d) => { const r = d.ideas.find((x) => x.id === run.id); if (r) r.mailed = true; });
+}
+
+/** 8 AM and 6 PM India time (once each a day). */
+export async function runIdeasIfDue() {
+  if (g.__novaIdeasBusy) return;
+  const db = await readDb();
+  if (!db.connections.youtube.connected) return;
+  const ist = new Date(Date.now() + 5.5 * 3600_000);
+  const today = ist.toISOString().slice(0, 10);
+  const hour = ist.getUTCHours();
+  const ranToday = (slot: IdeaRun['slot']) => db.ideas.some((r) => r.slot === slot && new Date(Date.parse(r.createdAt) + 5.5 * 3600_000).toISOString().slice(0, 10) === today);
+  let slot: IdeaRun['slot'] | null = null;
+  if (db.agent.evening && hour >= 18 && !ranToday('evening')) slot = 'evening';
+  else if (db.agent.morning && hour >= 8 && hour < 18 && !ranToday('morning')) slot = 'morning';
+  if (!slot) return;
+  // If it fails (AI or YouTube busy), try again 30 minutes later.
+  if (g.__novaIdeasTriedAt && Date.now() - g.__novaIdeasTriedAt < 30 * 60_000) return;
+  g.__novaIdeasTriedAt = Date.now();
+  g.__novaIdeasBusy = true;
+  try {
+    const run = await makeIdeas(slot);
+    await mailIdeas(run).catch((e) => console.error('[nova-ideas] mail', e));
+  } finally {
+    g.__novaIdeasBusy = false;
+  }
+}
+
+/** "Get ideas now" from the Ideas page: runs in the background, the page polls. */
+export function startManualRun(): boolean {
+  if (g.__novaIdeasBusy) return false;
+  g.__novaIdeasBusy = true;
+  void makeIdeas('manual')
+    .then(async (run) => { if (process.env.NOVA_IDEAS_MAIL_MANUAL === '1') await mailIdeas(run); })
+    .catch((e) => { g.__novaIdeasError = e instanceof Error ? e.message : String(e); })
+    .finally(() => { g.__novaIdeasBusy = false; });
+  g.__novaIdeasError = null;
+  return true;
+}
+
+export function ideasStatus() {
+  return { running: !!g.__novaIdeasBusy, error: g.__novaIdeasError || null };
+}

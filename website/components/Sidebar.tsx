@@ -6,11 +6,18 @@ import { useState, type ReactNode } from 'react';
 import ThemeToggle from './ThemeToggle';
 import { IconCalendar, IconGrid, IconLogout, IconScissors, IconSettings, IconUpload, NovaMark } from './Icons';
 
+const IconBulb = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z" />
+  </svg>
+);
+
 const links: { href: string; label: string; icon: ReactNode; badge?: string }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: <IconGrid /> },
   { href: '/upload', label: 'Upload', icon: <IconUpload /> },
   { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
   { href: '/studio', label: 'Studio', icon: <IconScissors /> },
+  { href: '/ideas', label: 'Ideas', icon: <IconBulb /> },
   { href: '/settings', label: 'Settings', icon: <IconSettings /> },
 ];
 
