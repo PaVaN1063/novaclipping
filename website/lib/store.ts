@@ -147,6 +147,7 @@ export type StudioJob = {
   purgedAt?: string | null; // its copy on the VM was deleted from the Library
   permit?: Permit | null; // you have the rights: your own recording, a campaign, an approved creator, Creative Commons
   byNovaAi?: boolean; // started by the Nova AI agent
+  helper?: { state: 'downloading' | 'done' | 'failed'; at: string; error?: string | null; tries?: number; uploadId?: string | null; fileName?: string | null } | null; // PC helper took over the download
 };
 
 // Why Nova may post clips of a video someone else made.
@@ -181,7 +182,9 @@ export type Candidate = {
   seconds: number | null;
   kind: 'trending' | 'cc' | 'approved';
   keyword: string | null;
-  subs?: number | null; // the channel's subscribers
+  subs?: number | null; // the channel's subscribers (YouTube)
+  platform?: 'youtube' | 'twitch';
+  thumb?: string | null;
   score: number; // 0–100: how good a clipping source it looks
   why: string;
   status: 'new' | 'clipping' | 'skipped';
@@ -196,6 +199,7 @@ export type NovaAi = {
     minScore: number;
     time: string; // "HH:MM" India time: daily research + pick
     minSubs: number; // trending videos only from channels this big (copyright-safer, more viral)
+    minTwitchViews: number; // Twitch stream recordings with at least this many views (big streamers)
     allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean };
   };
   approved: { channelId: string; title: string; url: string }[];
@@ -211,7 +215,7 @@ export type NovaAi = {
 };
 export function defaultNovaAi(): NovaAi {
   return {
-    auto: { enabled: false, perDay: 2, minScore: 60, time: '07:00', minSubs: 2_000_000, allow: { campaigns: true, approved: true, cc: true, trending: false } },
+    auto: { enabled: false, perDay: 2, minScore: 60, time: '07:00', minSubs: 2_000_000, minTwitchViews: 20_000, allow: { campaigns: true, approved: true, cc: true, trending: false } },
     approved: [], blocked: [], campaigns: [], candidates: [], kwCursor: 0,
     lastRunAt: null, lastRunDay: null, lastError: null, log: [], alerted: [],
   };
@@ -362,7 +366,10 @@ export type Db = {
     instagram: { token: string | null; userId: string | null; savedAt: number | null; expiresAt: number | null; host?: 'ig' | 'fb' };
     gemini: { apiKey: string | null; model: string | null; updatedAt?: string | null };
     mail: { user: string | null; appPassword: string | null; savedAt: string | null };
+    twitch: { clientId: string | null; clientSecret: string | null; savedAt: string | null };
   };
+  // The PC helper: downloads YouTube videos the VM is blocked from, on your own PC.
+  helper: { tokenHash: string | null; createdAt: string | null; lastSeenAt: string | null; lastError: string | null; done: number };
 };
 
 export const DATA_DIR = path.join(process.cwd(), 'data');
@@ -396,7 +403,9 @@ function empty(): Db {
       instagram: { token: null, userId: null, savedAt: null, expiresAt: null },
       gemini: { apiKey: null, model: null },
       mail: { user: null, appPassword: null, savedAt: null },
+      twitch: { clientId: null, clientSecret: null, savedAt: null },
     },
+    helper: { tokenHash: null, createdAt: null, lastSeenAt: null, lastError: null, done: 0 },
   };
 }
 
@@ -430,7 +439,9 @@ async function load(): Promise<Db> {
         instagram: { ...base.secrets.instagram, ...(db.secrets?.instagram || {}) },
         gemini: { ...base.secrets.gemini, ...(db.secrets?.gemini || {}) },
         mail: { ...base.secrets.mail, ...(db.secrets?.mail || {}) },
+        twitch: { ...base.secrets.twitch, ...(db.secrets?.twitch || {}) },
       },
+      helper: { ...base.helper, ...(db.helper || {}) },
     } as Db;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return empty();

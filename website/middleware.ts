@@ -47,6 +47,8 @@ async function engine(req: NextRequest) {
 
   // Instagram downloads videos here; the route checks its own signature.
   if (pathname.startsWith('/api/media/')) return NextResponse.next();
+  // Your PC helper: the routes check its own key (Authorization: Bearer).
+  if (/^\/api\/helper\/(next|upload|fail)$/.test(pathname) && req.headers.get('authorization')) return NextResponse.next();
   // Big files: a signed link made by the website for this exact path.
   if (DIRECT.test(pathname)) {
     if (req.method === 'OPTIONS') return cors(new NextResponse(null, { status: 204 }));

@@ -32,6 +32,8 @@ export async function GET() {
     ok: true,
     busy: novaAiBusy(),
     youtube: !!db.secrets.youtube.refreshToken,
+    twitch: !!(db.secrets.twitch.clientId && db.secrets.twitch.clientSecret),
+    helper: { set: !!db.helper.tokenHash, online: !!db.helper.lastSeenAt && Date.now() - Date.parse(db.helper.lastSeenAt) < 3 * 60_000 },
     keywords: db.keywords.filter((k) => k.active && k.category !== 'movies').map((k) => k.name),
     ...db.novaAi,
     candidates: db.novaAi.candidates.map((c) => {
@@ -170,7 +172,11 @@ export async function POST(req: Request) {
           if (Number.isInteger(a.minSubs) && (a.minSubs as number) >= 0 && (a.minSubs as number) <= 100_000_000) {
             x.minSubs = a.minSubs as number;
             // Drop not-yet-used trending finds from channels below the new size.
-            d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || c.kind !== 'trending' || !x.minSubs || (c.subs ?? 0) >= x.minSubs);
+            d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || c.kind !== 'trending' || c.platform === 'twitch' || !x.minSubs || (c.subs ?? 0) >= x.minSubs);
+          }
+          if (Number.isInteger(a.minTwitchViews) && (a.minTwitchViews as number) >= 0 && (a.minTwitchViews as number) <= 10_000_000) {
+            x.minTwitchViews = a.minTwitchViews as number;
+            d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || c.platform !== 'twitch' || (c.views ?? 0) >= x.minTwitchViews);
           }
           if (time) { if (time !== x.time) d.novaAi.lastRunDay = null; x.time = time; }
           for (const k of ['campaigns', 'approved', 'cc', 'trending'] as const) if (typeof allow[k] === 'boolean') x.allow[k] = allow[k] as boolean;
