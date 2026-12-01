@@ -7,7 +7,7 @@ import { useAsk } from './Ask';
 type Kind = 'trending' | 'cc' | 'approved';
 type Cand = {
   id: string; url: string; title: string; channel: string; channelId: string; views: number | null; publishedAt: string | null;
-  seconds: number | null; kind: Kind; keyword: string | null; score: number; why: string; subs?: number | null;
+  seconds: number | null; kind: Kind; keyword: string | null; score: number; why: string; subs?: number | null; platform?: 'youtube' | 'twitch'; thumb?: string | null;
   status: 'new' | 'clipping' | 'skipped'; jobId: string | null; foundAt: string;
   job: { status: string; progress: number; clipCount: number; position: number | null; stage: string | null } | null;
 };
@@ -89,11 +89,11 @@ function OverlayBox({ c, onDone, toast }: { c: Camp; onDone: () => void; toast: 
     </div>
   );
 }
-type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; minSubs: number; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
+type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; minSubs: number; minTwitchViews?: number; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
 type QItem = { id: string; title: string; state: 'clipping' | 'waiting'; progress: number; stage: string | null; position: number; byNovaAi: boolean };
 type State = {
   queue: QItem[]; maxParallel: number; ranToday: boolean;
-  busy: boolean; youtube: boolean; keywords: string[]; auto: Auto;
+  busy: boolean; youtube: boolean; twitch?: boolean; helper?: { set: boolean; online: boolean }; keywords: string[]; auto: Auto;
   approved: { channelId: string; title: string; url: string }[];
   blocked: { channelId: string; title: string }[];
   campaigns: Camp[]; candidates: Cand[]; lastRunAt: string | null; lastError: string | null;
@@ -232,14 +232,22 @@ export default function NovaAiApp() {
             </label>
           ) : null}
           {s ? <button type="button" className="linkish" onClick={() => setTab('auto')}>settings</button> : null}
-          <button type="button" className="btn btn-primary" disabled={!s || s.busy || !s.youtube} onClick={() => act({ action: 'discover' }, 'Researching YouTube… about a minute.')}>
+          <button type="button" className="btn btn-primary" disabled={!s || s.busy || (!s.youtube && !s.twitch)} onClick={() => act({ action: 'discover' }, `Researching ${[s?.twitch ? 'Twitch' : '', s?.youtube ? 'YouTube' : ''].filter(Boolean).join(' + ')}… about a minute.`)}>
             {s?.busy ? 'Researching…' : 'Research now'}
           </button>
         </span>
       </div>
 
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
-      {s && !s.youtube ? <p className="error">Connect YouTube in Settings — Nova AI uses YouTube’s search.</p> : null}
+      {s && !s.youtube && !s.twitch ? <p className="error">Connect YouTube or Twitch in Settings — Nova AI researches with them.</p> : null}
+      {s ? (
+        <p className="hint">
+          Sources: <b>{s.twitch ? 'Twitch on' : 'Twitch off'}</b>{!s.twitch ? <> (<a href="/settings#twitch">connect</a> — Twitch streams download without the YouTube block)</> : null}
+          {' · '}<b>{s.youtube ? 'YouTube on' : 'YouTube off'}</b>
+          {' · '}PC helper: <b>{s.helper?.online ? 'running' : s.helper?.set ? 'not running' : 'not set up'}</b>{!s.helper?.online ? <> (<a href="/settings#helper">{s.helper?.set ? 'start it' : 'set up'}</a> — rescues videos YouTube blocks)</> : null}
+          {' · '}Kick: paste a kick.com video link in the Studio.
+        </p>
+      ) : null}
       {s?.lastError ? <p className="error">Last research failed: {s.lastError}</p> : null}
 
       <AnimatePresence>
@@ -297,7 +305,7 @@ export default function NovaAiApp() {
                   <motion.article key={c.id} layout className={`ai-card${c.status === 'skipped' ? ' gone' : ''}`} variants={{ hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }}>
                     <a href={c.url} target="_blank" rel="noreferrer" className="ai-thumb">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={`https://i.ytimg.com/vi/${c.id}/mqdefault.jpg`} alt="" loading="lazy" />
+                      {c.platform === 'twitch' ? (c.thumb ? <img src={c.thumb} alt="" loading="lazy" /> : <span className="ai-thumb-tw">Twitch</span>) : <img src={`https://i.ytimg.com/vi/${c.id}/mqdefault.jpg`} alt="" loading="lazy" />}
                       <span className="ai-len">{len(c.seconds)}</span>
                       <span className={`ai-score ${c.score >= 75 ? 'hi' : c.score >= 55 ? 'mid' : 'lo'}`} title="How good a clipping source it looks">{c.score}</span>
                     </a>
@@ -305,6 +313,7 @@ export default function NovaAiApp() {
                       <a href={c.url} target="_blank" rel="noreferrer" className="ai-title">{c.title}</a>
                       <span className="hint">{c.channel}{c.subs ? <> · <b>{views(c.subs)}</b> subs</> : null} · {views(c.views)} views · {ago(c.publishedAt)}</span>
                       <div className="ai-chips">
+                        {c.platform === 'twitch' ? <span className="chip chip-twitch" title="A Twitch stream recording — downloads without the YouTube block">Twitch</span> : null}
                         <span className={`chip ${KIND[c.kind].tone}`} title={KIND[c.kind].tip}>{KIND[c.kind].label}</span>
                         {c.keyword ? <span className="kw-tag">{c.keyword}</span> : null}
                       </div>
@@ -439,6 +448,11 @@ export default function NovaAiApp() {
                 <label className="field"><span>Trending videos only from channels with</span>
                   <select className="select" value={auto.minSubs} onChange={(e) => setAuto({ ...auto, minSubs: Number(e.target.value) })}>
                     {[[0, 'Any size'], [500000, '500K+ subscribers'], [1000000, '1M+ subscribers'], [2000000, '2M+ subscribers (recommended)'], [5000000, '5M+ subscribers'], [10000000, '10M+ subscribers']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </label>
+                <label className="field"><span>Twitch streams only with</span>
+                  <select className="select" value={auto.minTwitchViews ?? 20000} onChange={(e) => setAuto({ ...auto, minTwitchViews: Number(e.target.value) })}>
+                    {[[0, 'Any views'], [5000, '5K+ views'], [20000, '20K+ views (recommended)'], [50000, '50K+ views'], [100000, '100K+ views']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
                 </label>
                 <label className="field"><span>Only videos scoring at least {auto.minScore}</span>

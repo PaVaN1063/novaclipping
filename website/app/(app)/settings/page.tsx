@@ -5,6 +5,8 @@ import AutomationSettings from '@/components/AutomationSettings';
 import MailSettings from '@/components/MailSettings';
 import YoutubeCookiesSettings from '@/components/YoutubeCookiesSettings';
 import GroqSettings from '@/components/GroqSettings';
+import HelperSettings from '@/components/HelperSettings';
+import TwitchSettings from '@/components/TwitchSettings';
 import InstagramSettings from '@/components/InstagramSettings';
 import YoutubeSettings from '@/components/YoutubeSettings';
 import { INBOX_DIR, readDb } from '@/lib/store';
@@ -30,7 +32,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     { label: 'Idea emails', ok: (db.agent.times || []).length > 0, text: (db.agent.times || []).length ? (db.agent.times || []).join(', ') : 'Off', href: '/ideas' },
   ];
   const tabs = [
-    ['#channels', 'Channels'], ['#automation', 'Posting'], ['#ai', 'AI'], ['#mail', 'Email'], ['#youtube-links', 'YouTube links'], ['#advanced', 'Advanced'],
+    ['#channels', 'Channels'], ['#automation', 'Posting'], ['#ai', 'AI'], ['#mail', 'Email'], ['#youtube-links', 'YouTube links'], ['#twitch', 'Twitch'], ['#advanced', 'Advanced'],
   ];
 
   return (
@@ -138,6 +140,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <section id="youtube-links" className="set-section">
         <h2 className="set-h">YouTube links</h2>
         <YoutubeCookiesSettings />
+        <div id="helper"><HelperSettings /></div>
+      </section>
+
+      <section id="twitch" className="set-section">
+        <h2 className="set-h">Twitch</h2>
+        <TwitchSettings />
       </section>
 
       <details id="advanced" className="set-section set-advanced">

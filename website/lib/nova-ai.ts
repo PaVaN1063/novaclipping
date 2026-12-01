@@ -4,6 +4,7 @@
 // 85 / 70 / 50 posting rules. Clips only auto-post when the source allows it:
 // your own recordings, campaigns you joined, approved creators, Creative Commons.
 import { accessToken } from './youtube';
+import { gameId, topVods, twitchConfigured, twitchSeconds, type TwitchVideo } from './twitch';
 import { sendMail } from './mail';
 import { newId, readDb, updateDb, type Candidate, type Db, type NovaAiLog, type Permit, type StudioJob } from './store';
 
@@ -78,6 +79,42 @@ function toCandidate(v: Item, kind: Candidate['kind'], keyword: string | null): 
   };
 }
 
+function twitchCandidate(v: TwitchVideo, keyword: string): Candidate {
+  const secs = twitchSeconds(v.duration);
+  const sc = score(v.view_count, v.created_at, secs);
+  return {
+    id: `tw-${v.id}`, url: v.url || `https://www.twitch.tv/videos/${v.id}`, title: v.title || 'Twitch stream', channel: v.user_name,
+    channelId: `tw:${v.user_id}`, views: v.view_count, publishedAt: v.created_at, seconds: secs, kind: 'trending', keyword,
+    score: sc.score, why: `Twitch · ${sc.why}`, status: 'new', jobId: null, foundAt: new Date().toISOString(),
+    platform: 'twitch', thumb: v.thumbnail_url && !v.thumbnail_url.includes('_404') ? v.thumbnail_url.replace('%{width}', '320').replace('%{height}', '180') : null,
+  };
+}
+
+const gameIds = new Map<string, { id: string; name: string } | null>();
+/** The week's most-watched Twitch stream recordings for each of your game keywords. */
+async function twitchFinds(names: string[]): Promise<{ found: Candidate[]; games: string[] }> {
+  const found: Candidate[] = [];
+  const games: string[] = [];
+  for (const name of names.slice(0, 12)) {
+    try {
+      if (!gameIds.has(name)) gameIds.set(name, await gameId(name));
+      const gm = gameIds.get(name);
+      if (!gm) continue;
+      games.push(gm.name);
+      found.push(...(await topVods(gm.id, 10)).map((v) => twitchCandidate(v, name)));
+    } catch {}
+  }
+  return { found, games };
+}
+
+const isTwitch = (c: Candidate) => c.platform === 'twitch' || c.id.startsWith('tw-');
+/** Too small a creator: YouTube under your subscriber floor, Twitch under your views floor. */
+function tooSmallFor(c: Candidate, minSubs: number, minTwitchViews: number, subs?: number | null) {
+  if (c.kind !== 'trending') return false;
+  if (isTwitch(c)) return minTwitchViews > 0 && (c.views ?? 0) < minTwitchViews;
+  return minSubs > 0 && (c.subs ?? subs ?? 0) < minSubs;
+}
+
 const liveIds = new Set<string>(); // live streams seen in this process
 async function details(ids: string[], token: string): Promise<Item[]> {
   const out: Item[] = [];
@@ -102,13 +139,19 @@ async function search(token: string, q: string, extra: string): Promise<string[]
  */
 export async function discover(): Promise<{ found: number }> {
   const db = await readDb();
-  const token = await accessToken();
+  const hasTwitch = await twitchConfigured();
+  const token = db.secrets.youtube.refreshToken ? await accessToken().catch((e) => { if (!hasTwitch) throw e; return null; }) : null;
+  if (!token && !hasTwitch) throw new Error('Connect YouTube or Twitch (Settings) so Nova AI can research.');
   const active = db.keywords.filter((k) => k.active && k.category !== 'movies');
   const n = Math.min(PER_RUN, active.length);
   const start = active.length ? db.novaAi.kwCursor % active.length : 0;
   const pick = Array.from({ length: n }, (_, i) => active[(start + i) % active.length]);
 
   const found: Candidate[] = [];
+  // Twitch first: stream recordings download without the YouTube "not a bot" block.
+  const tw = hasTwitch ? await twitchFinds(active.filter((k) => k.category === 'games').map((k) => k.name)) : { found: [], games: [] };
+  found.push(...tw.found);
+  if (token) {
   for (const k of pick) {
     const ids = await search(token, `${k.name} ${k.story ? 'walkthrough full game' : 'full gameplay'}`, '&videoDuration=long').catch(() => [] as string[]);
     found.push(...(await details(ids, token)).map((v) => toCandidate(v, 'trending', k.name)));
@@ -137,30 +180,33 @@ export async function discover(): Promise<{ found: number }> {
     } catch {}
   }
 
+  }
+
   // Channel sizes (1 unit per 50 channels): trending videos only from big channels.
   const subs = new Map<string, number | null>();
-  const chIds = Array.from(new Set(found.map((c) => c.channelId).filter(Boolean)));
+  const chIds = token ? Array.from(new Set(found.filter((c) => !isTwitch(c)).map((c) => c.channelId).filter(Boolean))) : [];
   for (let i = 0; i < chIds.length; i += 50) {
     try {
-      const j = (await yt(`channels?part=statistics&id=${chIds.slice(i, i + 50).join(',')}`, token)) as { items?: { id: string; statistics?: { subscriberCount?: string; hiddenSubscriberCount?: boolean } }[] };
+      const j = (await yt(`channels?part=statistics&id=${chIds.slice(i, i + 50).join(',')}`, token!)) as { items?: { id: string; statistics?: { subscriberCount?: string; hiddenSubscriberCount?: boolean } }[] };
       for (const c of j.items || []) subs.set(c.id, c.statistics?.hiddenSubscriberCount ? null : Number(c.statistics?.subscriberCount || 0));
     } catch {}
   }
-  for (const c of found) c.subs = subs.get(c.channelId) ?? null;
+  for (const c of found) if (!isTwitch(c)) c.subs = subs.get(c.channelId) ?? null;
   const minSubs = db.novaAi.auto.minSubs || 0;
+  const minTw = db.novaAi.auto.minTwitchViews ?? 20_000;
   const blocked = new Set(db.novaAi.blocked.map((b) => b.channelId));
-  const tooSmall = (c: Candidate) => c.kind === 'trending' && minSubs > 0 && (c.subs ?? 0) < minSubs;
+  const tooSmall = (c: Candidate) => tooSmallFor(c, minSubs, minTw);
   const live = new Set(found.filter((c) => liveIds.has(c.id)).map((c) => c.id));
   let added = 0;
   await updateDb((d) => {
-    d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || (!live.has(c.id) && !blocked.has(c.channelId) && !(c.kind === 'trending' && minSubs > 0 && (c.subs ?? subs.get(c.channelId) ?? 0) < minSubs)));
+    d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || (!live.has(c.id) && !blocked.has(c.channelId) && !tooSmallFor(c, minSubs, minTw, subs.get(c.channelId))));
     const byId = new Map(d.novaAi.candidates.map((c) => [c.id, c]));
     for (const c of found) {
       if ((c.seconds || 0) < 300) continue; // under 5 minutes: not worth clipping
       if (live.has(c.id)) continue; // still live / upcoming: wait for the recording
       if (blocked.has(c.channelId) || tooSmall(c)) continue;
       const old = byId.get(c.id);
-      if (old) { old.views = c.views; old.score = c.score; old.why = c.why; old.subs = c.subs; if (c.kind !== 'trending') old.kind = c.kind; continue; }
+      if (old) { old.views = c.views; old.score = c.score; old.why = c.why; old.subs = c.subs; if (c.thumb) old.thumb = c.thumb; if (c.kind !== 'trending') old.kind = c.kind; continue; }
       byId.set(c.id, c);
       added++;
     }
@@ -170,7 +216,13 @@ export async function discover(): Promise<{ found: number }> {
     d.novaAi.kwCursor = active.length ? (start + n) % active.length : 0;
     d.novaAi.lastRunAt = new Date().toISOString();
     d.novaAi.lastError = null;
-    log(d, 'found', `Found ${added} new video${added === 1 ? '' : 's'}${pick.length ? ` for ${pick.map((k) => k.name).join(', ')} + trending gaming (India, US)` : ' in trending gaming (India, US)'}${d.novaAi.approved.length ? ` and ${d.novaAi.approved.length} approved creator${d.novaAi.approved.length === 1 ? '' : 's'}` : ''}.`);
+    const where = [
+      tw.games.length ? `Twitch (${tw.games.length} game${tw.games.length === 1 ? '' : 's'})` : '',
+      token && pick.length ? `YouTube for ${pick.map((k) => k.name).join(', ')}` : '',
+      token ? 'trending gaming (India, US)' : '',
+      token && d.novaAi.approved.length ? `${d.novaAi.approved.length} approved creator${d.novaAi.approved.length === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' + ');
+    log(d, 'found', `Found ${added} new video${added === 1 ? '' : 's'}${where ? ` — ${where}` : ''}.`);
   });
   return { found: added };
 }
@@ -254,7 +306,7 @@ export async function autoPick(): Promise<string[]> {
   // 2) The best allowed candidates.
   const allowed = (c: Candidate) =>
     c.status === 'new' && c.score >= a.minScore && !db.novaAi.blocked.some((b) => b.channelId === c.channelId) &&
-    !(c.kind === 'trending' && a.minSubs > 0 && (c.subs ?? 0) < a.minSubs) &&
+    !tooSmallFor(c, a.minSubs, a.minTwitchViews ?? 20_000) &&
     ((c.kind === 'cc' && a.allow.cc) || (c.kind === 'approved' && a.allow.approved) || (c.kind === 'trending' && a.allow.trending));
   for (const c of [...db.novaAi.candidates].filter(allowed).sort((x, y) => y.score - x.score)) {
     if (!budget) break;
@@ -272,7 +324,7 @@ export async function runNovaAiIfDue() {
   const db = await readDb();
   const today = istDay();
   if (db.novaAi.lastRunDay === today || istTime() < db.novaAi.auto.time) return;
-  if (!db.secrets.youtube.refreshToken) return;
+  if (!db.secrets.youtube.refreshToken && !(await twitchConfigured())) return;
   g.__novaAiRunning = true;
   try {
     await updateDb((d) => { d.novaAi.lastRunDay = today; });

@@ -99,7 +99,12 @@ async function startJob(db: Db, job: StudioJob): Promise<string> {
   if (!gemini) throw new Error('Add your Gemini key in Settings first.');
   const payload: Record<string, unknown> = { acknowledged: true };
   if (job.targetClips) payload.target_clips = job.targetClips; // else the engine decides (3–6)
-  if (job.source.kind === 'url') {
+  if (job.source.kind === 'url' && job.helper?.state === 'done' && job.helper.uploadId) {
+    // Your PC helper downloaded this one (YouTube blocks the VM): send its file.
+    const up = db.uploads.find((u) => u.id === job.helper!.uploadId);
+    if (!up?.storedAs) throw new Error('The video your PC helper downloaded is missing. Retry the job.');
+    payload.upload_id = await sendFile(path.join(STORAGE_DIR, up.storedAs), up.fileName, gemini);
+  } else if (job.source.kind === 'url') {
     payload.url = job.source.url;
   } else {
     const up = db.uploads.find((u) => u.id === (job.source as { uploadId: string }).uploadId);
@@ -356,8 +361,8 @@ export async function runStudio() {
       const id = await startJob(await readDb(), job);
       await updateDb((d) => { const j = d.jobs.find((x) => x.id === job.id); if (j) { j.studioJobId = id; j.status = 'clipping'; j.progress = 5; j.stage = 'Starting'; } });
       // The engine has its own copy now; free the uploaded file.
-      if (job.source.kind === 'file') {
-        const upId = job.source.uploadId;
+      const upId = job.source.kind === 'file' ? job.source.uploadId : job.helper?.uploadId || null;
+      if (upId) {
         const file = await updateDb((d) => {
           const u = d.uploads.find((x) => x.id === upId);
           const f = u?.storedAs || null;
@@ -523,8 +528,8 @@ export async function purgeSources(ids: string[], withClips: boolean): Promise<{
       if (clipIds.length) { await deleteClipFiles(clipIds); out.clipsDeleted += clipIds.length; }
     }
     // A video still waiting in line: its uploaded file is still on the website side.
-    if (job.source.kind === 'file') {
-      const upId = job.source.uploadId;
+    const upId = job.source.kind === 'file' ? job.source.uploadId : job.helper?.uploadId || null;
+    if (upId) {
       const file = await updateDb((d) => {
         const u = d.uploads.find((x) => x.id === upId);
         const f = u?.storedAs || null;
@@ -563,7 +568,7 @@ function friendlyError(logs: string[], last: string): string {
   if (/cookies are no longer valid|cookies.*rotated/i.test(text))
     return 'Your saved YouTube cookies stopped working (YouTube rotated them). Export fresh ones in Settings → YouTube links, then press Retry.';
   if (/confirm you.?re not a bot|LOGIN_REQUIRED|cookies/i.test(text) && /youtube/i.test(text))
-    return 'YouTube blocked the VM (“confirm you’re not a bot”). Add YouTube cookies in Settings → YouTube links, or upload the video file instead.';
+    return 'YouTube blocked the VM (“confirm you’re not a bot”). Your PC helper (Settings → PC helper) will download it and send it here, or upload the video file yourself.';
   if (/No AI service is set up|no AI key/i.test(text)) return 'No AI key on the VM. Add a Gemini or Groq key in Settings, then press Retry.';
   if (/stayed busy for/i.test(text))
     return 'Every AI service (Gemini and Groq) stayed busy for an hour. Press Retry later — the video and transcript are kept.';

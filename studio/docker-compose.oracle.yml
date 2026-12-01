@@ -24,8 +24,21 @@ services:
       - NOVA_SITE_API_URL=http://website:3000
       # YouTube cookies saved in the website's Settings (VM only, read-only here)
       - YT_COOKIES_DIR=/app/secrets
+      # YouTube "confirm you're not a bot": proof-of-origin tokens from the
+      # bgutil token server below (yt-dlp's recommended fix for cloud servers).
+      - BGUTIL_BASE_URL=http://bgutil:4416
     volumes:
       - ../novaclipping-website/data/youtube:/app/secrets:ro
+    depends_on:
+      - bgutil
+    restart: unless-stopped
+
+  # Makes YouTube PO tokens for yt-dlp, so downloads from this cloud VM are
+  # not refused as a bot. Internal only (no ports published).
+  bgutil:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    container_name: novaclipping-bgutil
+    init: true
     restart: unless-stopped
 
   frontend:
