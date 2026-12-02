@@ -133,3 +133,16 @@ export const IconMenu = ({ size = 22 }: P) => (<S size={size}><path d="M4 6h16M4
 export const IconPanel = ({ size = 18 }: P) => (<S size={size}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></S>);
 export const IconLibrary = ({ size = 20 }: P) => (<S size={size}><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m10 9.5 4.5 2.5-4.5 2.5v-5Z" /><path d="M7 2.5h10" /></S>);
 export const IconTrash = ({ size = 16 }: P) => (<S size={size}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></S>);
+
+export const IconPause = ({ size = 14 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="6" y="5" width="4" height="14" rx="1" />
+    <rect x="14" y="5" width="4" height="14" rx="1" />
+  </svg>
+);
+
+export const IconStop = ({ size = 14 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="6" y="6" width="12" height="12" rx="2" />
+  </svg>
+);

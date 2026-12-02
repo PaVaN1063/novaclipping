@@ -152,6 +152,8 @@ export type StudioJob = {
   backupFirst?: boolean; // its clips fill the backup pool before the hourly line
   narrationStyle?: NarrationStyle | null; // narrator style for this video's clips (null = the default)
   firstCreatedAt?: string | null; // when it was first added (createdAt moves on a retry)
+  paused?: boolean; // a waiting video you paused: it stays in line but doesn't start
+  pausedAt?: string | null;
   retries?: number;
 };
 

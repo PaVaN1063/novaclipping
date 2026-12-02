@@ -354,7 +354,7 @@ export async function runStudio() {
   // 2) Start waiting jobs when there is room
   const db = await readDb();
   const running = db.jobs.filter((j) => j.status === 'sending' || j.status === 'clipping').length;
-  const waiting = db.jobs.filter((j) => j.status === 'waiting').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const waiting = db.jobs.filter((j) => j.status === 'waiting' && !j.paused).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (!full && running < db.studio.maxParallel && waiting.length) {
     const job = waiting[0];
     await updateDb((d) => { const j = d.jobs.find((x) => x.id === job.id); if (j) { j.status = 'sending'; j.stage = 'Sending the video to the clipping engine'; j.progress = 3; j.startedAt = new Date().toISOString(); } });

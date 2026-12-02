@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JobDetails, { DetailsToggle } from './JobDetails';
-import { IconPencil } from './Icons';
+import { IconPause, IconPencil, IconPlay, IconStop } from './Icons';
 import { useAsk } from './Ask';
 
 type Status = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
@@ -18,7 +18,7 @@ type Clip = {
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number; createdAt: string;
-  startedAt?: string | null; finishedAt?: string | null; firstCreatedAt?: string | null; retries?: number;
+  startedAt?: string | null; finishedAt?: string | null; firstCreatedAt?: string | null; retries?: number; paused?: boolean; pausedAt?: string | null;
   source: { kind: 'url'; url: string } | { kind: 'file'; fileName: string };
 };
 type Project = { id: string; name: string; createdAt: string };
@@ -410,9 +410,25 @@ export default function StudioApp() {
               <div className="st-job-head">
                 <span><strong>{pname(j.projectId)}</strong> · <span className="muted">{j.source.kind === 'url' ? j.source.url : j.source.fileName}</span></span>
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? 'chip-warn' : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
-                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? 'Waiting' : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}` : `${j.progress}%`}
+                  <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? (j.paused ? '' : 'chip-warn') : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
+                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}` : `${j.progress}%`}
                   </span>
+                  {j.status === 'waiting' ? (
+                    <>
+                      <button type="button" className="icon-btn" title={j.paused ? 'Resume — it starts when its turn comes' : 'Pause — it keeps its place but won’t start'} aria-label={j.paused ? 'Resume' : 'Pause'}
+                        onClick={() => api(`/api/studio/jobs/${j.id}`, { action: j.paused ? 'resume' : 'pause' }, 'POST').then(load)}>
+                        {j.paused ? <IconPlay /> : <IconPause />}
+                      </button>
+                      <button type="button" className="icon-btn icon-btn-danger" title="Stop — delete this video from the queue for good" aria-label="Stop"
+                        onClick={async () => {
+                          if (!(await ask({ title: 'Stop and delete this video?', text: `“${j.source.kind === 'url' ? j.source.url : j.source.fileName}” is removed from the queue and its uploaded file is deleted. This can’t be undone.`, ok: 'Stop & delete', danger: true }))) return;
+                          await api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE');
+                          load();
+                        }}>
+                        <IconStop />
+                      </button>
+                    </>
+                  ) : null}
                   <DetailsToggle open={!!openJobs[j.id]} onClick={() => setOpenJobs((o) => ({ ...o, [j.id]: !o[j.id] }))} />
                 </span>
               </div>
@@ -427,7 +443,7 @@ export default function StudioApp() {
               ) : j.status === 'done' ? null : (
                 <>
                   <span className="progress"><span style={{ width: `${j.progress}%` }} /></span>
-                  <span className="hint">{j.status === 'waiting' ? 'Waits for another project to finish' : j.stage || 'Working'}</span>
+                  <span className="hint">{j.status === 'waiting' ? (j.paused ? `Paused${j.pausedAt ? ` at ${fmt(j.pausedAt)}` : ''} — it won’t start until you press ▶` : 'Waits for another project to finish') : j.stage || 'Working'}</span>
                 </>
               )}
               <JobTimes j={j} />
