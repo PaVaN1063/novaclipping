@@ -285,7 +285,7 @@ function ffmpeg(args: string[]): Promise<void> {
 
 async function makeOnePreview() {
   const db = await readDb();
-  const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted' && x.overlay !== 'pending');
+  const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted' && x.overlay !== 'pending' && x.narration !== 'pending' && x.narration !== 'working');
   if (!c) return;
   await fs.mkdir(PREVIEW_DIR, { recursive: true });
   const out = path.join(PREVIEW_DIR, `${c.id}.mp4`);
@@ -439,11 +439,16 @@ export async function runStudio() {
   // 4b) Campaign overlays (a required banner / logo), one clip per tick, before the safety check
   await overlayOne().catch((e) => console.error('[nova-overlay]', e));
 
+  // 4c) AI narrator for silent gameplay: voice-over + captions (runs in the background), before the safety check
+  await import('./narrate').then(({ runNarration }) => runNarration()).catch((e) => console.error('[nova-narrate]', e));
+
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
 
   // 5b) Posting plan: one clip an hour 9 AM – 9 PM, backups every 2 hours when the line is empty
   await import('./planner').then(({ runPlan }) => runPlan()).catch((e) => console.error('[nova-plan]', e));
+  // 5c) Google Drive: one Raw video per channel every night at 12 AM (download runs in the background)
+  await import('./drive').then(({ runDrive }) => runDrive()).catch((e) => console.error('[nova-drive]', e));
 
   // 6) "Clips ready" email once every clip of a job has been checked
   await mailFinishedJobs().catch((e) => console.error('[nova-mail]', e));
@@ -484,7 +489,7 @@ export async function runStudio() {
       }
       // Posted more than 7 days ago: delete the files, keep the record.
       if (c.status === 'posted' && c.postedAt && now - Date.parse(c.postedAt) > 7 * DAY) {
-        if (c.file) removeFiles.push(c.file);
+        if (c.file) removeFiles.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1')); // + the narrator's untouched copy
         if (c.preview && c.preview !== c.file) removeFiles.push(c.preview);
         c.file = null;
         c.preview = null;
@@ -504,7 +509,7 @@ export async function deleteClipFiles(ids: string[]) {
     for (const c of d.library) {
       if (!ids.includes(c.id) || c.status === 'deleted') continue;
       if (c.status === 'scheduled') continue; // protected until it goes out
-      if (c.file) files.push(c.file);
+      if (c.file) files.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1'));
       if (c.preview && c.preview !== c.file) files.push(c.preview);
       c.file = null;
       c.preview = null;
@@ -701,6 +706,9 @@ async function safetyOne() {
   const c = db.library.find((x) => {
     if (!x.file || x.watermarked !== true || ['posted', 'deleted'].includes(x.status)) return false;
     if (x.overlay === 'pending') return false; // checked once the campaign overlay is on
+    if (x.narration === 'pending' || x.narration === 'working') return false; // checked once the narrator is done
+    const n = db.narration;
+    if (x.narration === undefined && n.when !== 'off' && n.since && x.createdAt >= n.since) return false; // narrator not decided yet
     const st = x.safety;
     if (!st || st.status === 'pending') return true;
     if (st.status === 'checking') return now - Date.parse(x.statusAt) > 30 * 60_000; // stuck after a restart
