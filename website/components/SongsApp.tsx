@@ -6,12 +6,12 @@ import { useAsk } from './Ask';
 
 type Line = { start: number; end: number; native: string; roman: string };
 type Part = { n: number; first: number; last: number; start: number; end: number };
+type SongState = 'waiting' | 'downloading' | 'listening' | 'making' | 'done' | 'failed';
 type Song = {
-  id: string; name: string; from: 'drive' | 'upload'; channel: string | null;
-  state: 'waiting' | 'downloading' | 'listening' | 'making' | 'done' | 'failed';
-  step: string | null; title: string | null; movie: string | null; language: string | null; languageName: string | null;
+  id: string; name: string; from: 'drive' | 'upload'; channel: string | null; state: SongState;
+  step: string | null; why: string | null; title: string | null; movie: string | null; language: string | null; languageName: string | null;
   mood: string | null; style: string | null; lines: Line[]; parts: Part[]; made: number; total: number; redo: number[];
-  tries: number; error: string | null; createdAt: string; doneAt: string | null; canFix: boolean; duration: number | null;
+  tries: number; error: string | null; createdAt: string; startedAt: string | null; doneAt: string | null; canFix: boolean; duration: number | null;
 };
 type Clip = {
   id: string; title: string; duration: number | null; status: string; createdAt: string; scheduledFor: string | null; postedAt: string | null;
@@ -20,11 +20,25 @@ type Clip = {
 };
 type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean };
 
-const IST: Intl.DateTimeFormatOptions = { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true };
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', IST) : '');
+// India time, 12-hour clock, same as Studio: "Wed, 2 Dec, 5:22 pm"
+const fmt = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+function took(ms: number) {
+  const t = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return [h ? `${h} hr` : '', h || m ? `${m} min` : '', `${sec} sec`].filter(Boolean).join(' ');
+}
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const MOOD: Record<string, string> = { love: '💗 Love', sad: '🌧 Sad', mass: '🔥 Mass', party: '🪩 Party', melody: '🎶 Melody', devotional: '🪔 Devotional', happy: '☀️ Happy' };
-const BUSY = ['waiting', 'downloading', 'listening', 'making'];
+const BUSY: SongState[] = ['downloading', 'listening', 'making'];
+
+const TABS: { key: string; label: string; statuses: string[] }[] = [
+  { key: 'needs', label: 'Needs you', statuses: ['approval', 'confirm'] },
+  { key: 'ready', label: 'Approved', statuses: ['ready'] },
+  { key: 'scheduled', label: 'Scheduled', statuses: ['scheduled'] },
+  { key: 'posted', label: 'Posted', statuses: ['posted'] },
+  { key: 'hold', label: 'On hold', statuses: ['on_hold'] },
+];
 
 async function api<T = { ok: boolean; error?: string }>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -45,25 +59,66 @@ function putFile(url: string, file: File, onPct: (n: number) => void) {
   });
 }
 
+/** What the chip on a song says. */
+function chip(x: Song): { text: string; tone: string } {
+  if (x.redo.length) return { text: `Re-making part ${x.redo.join(', ')}`, tone: 'chip-accent' };
+  switch (x.state) {
+    case 'waiting': return { text: 'Waiting', tone: 'chip-warn' };
+    case 'downloading': return { text: 'Downloading', tone: 'chip-accent' };
+    case 'listening': return { text: 'Writing lyrics', tone: 'chip-accent' };
+    case 'making': return { text: `Making ${Math.min(x.made + 1, x.total)}/${x.total}`, tone: 'chip-accent' };
+    case 'failed': return { text: 'Failed', tone: 'chip-danger' };
+    default: return { text: `Done · ${x.made || x.total} clips`, tone: 'chip-ok' };
+  }
+}
+
+/** Progress for the bar: download 0–5 %, lyrics 5–15 %, clips 15–100 %. */
+function pct(x: Song) {
+  if (x.state === 'downloading') return 3;
+  if (x.state === 'listening') return 10;
+  if (x.state === 'making' && x.total) return 15 + Math.round((x.made / x.total) * 85);
+  return 0;
+}
+
+function SongTimes({ x }: { x: Song }) {
+  const live = x.state === 'waiting' || BUSY.includes(x.state);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { if (!live) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [live]);
+  const start = x.startedAt ? Date.parse(x.startedAt) : null;
+  const end = x.doneAt ? Date.parse(x.doneAt) : null;
+  return (
+    <div className="st-times">
+      <span><b>Added</b> {fmt(x.createdAt)}</span>
+      {x.startedAt && x.state !== 'waiting' ? <span><b>Started</b> {fmt(x.startedAt)}</span> : null}
+      {x.state === 'done' && x.doneAt ? <span><b>Completed</b> {fmt(x.doneAt)}</span> : null}
+      {start && end && x.state === 'done' ? <span><b>Time taken</b> {took(end - start)}</span>
+        : start && BUSY.includes(x.state) ? <span><b>Running for</b> {took(now - start)}</span>
+        : x.state === 'waiting' ? <span><b>Waiting for</b> {took(now - Date.parse(x.createdAt))}</span> : null}
+      {x.tries > 0 && x.state !== 'done' ? <span><b>Tries</b> {x.tries} of 3</span> : null}
+    </div>
+  );
+}
+
 export default function SongsApp() {
   const ask = useAsk();
   const [s, setS] = useState<State | null>(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
+  const [mode, setMode] = useState<'file' | 'drive'>('file');
   const [file, setFile] = useState<File | null>(null);
-  const [pct, setPct] = useState<number | null>(null);
+  const [upPct, setUpPct] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<string | null>(null); // song whose lyrics are open
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const [edits, setEdits] = useState<Record<string, { native?: string; roman?: string }>>({});
   const [songFilter, setSongFilter] = useState('all');
-  const [tab, setTab] = useState<'needs' | 'ready' | 'posted'>('needs');
+  const [tab, setTab] = useState('needs');
 
   const load = useCallback(async () => {
     try { setS(await api<State & { ok: boolean }>('/api/songs')); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const working = !!s?.songs.some((x) => BUSY.includes(x.state) || x.redo.length);
-  useEffect(() => { const t = setInterval(load, working ? 5000 : 20000); return () => clearInterval(t); }, [load, working]);
+  const working = !!s?.songs.some((x) => x.state === 'waiting' || BUSY.includes(x.state) || x.redo.length);
+  useEffect(() => { const t = setInterval(load, working ? 4000 : 20000); return () => clearInterval(t); }, [load, working]);
 
   async function upload() {
     if (!file) return;
@@ -71,17 +126,17 @@ export default function SongsApp() {
     try {
       const { id } = await api<{ ok: boolean; id: string }>('/api/uploads', { fileName: file.name, size: file.size });
       const { url } = await api<{ ok: boolean; url: string }>(`/api/uploads/${id}/upload-url`);
-      setPct(0);
-      await putFile(url, file, setPct);
+      setUpPct(0);
+      await putFile(url, file, setUpPct);
       await api('/api/songs', { action: 'add', uploadId: id, name: file.name });
-      setFile(null); setMsg('Song added — Nova starts on it as soon as normal clipping is free.');
+      setFile(null); setMsg('Song added — you can follow it below.');
       await load();
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); setPct(null); }
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); setUpPct(null); }
   }
 
   async function scan() {
     setBusy(true); setErr(''); setMsg('');
-    try { await api('/api/songs', { action: 'scan' }); setMsg('Drive checked.'); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try { await api('/api/songs', { action: 'scan' }); setMsg('Drive checked — new songs show up below.'); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
   async function songAct(id: string, body: object, ok?: string) {
@@ -89,7 +144,7 @@ export default function SongsApp() {
   }
 
   async function remove(x: Song) {
-    if (!(await ask({ title: 'Remove this song?', text: `“${x.title || x.name}” and its lyric clips that are not posted yet are deleted. Posted clips stay.`, ok: 'Remove', danger: true }))) return;
+    if (!(await ask({ title: 'Remove this song?', text: `“${x.title || x.name}” and its lyric clips that are not posted yet are deleted from the VM. Posted clips stay.`, ok: 'Remove', danger: true }))) return;
     await songAct(x.id, { action: 'remove' }, 'Song removed.');
   }
 
@@ -102,7 +157,7 @@ export default function SongsApp() {
   }
 
   async function clipAct(c: Clip, action: 'approve' | 'delete' | 'hold') {
-    if (action === 'delete' && !(await ask({ title: 'Delete this clip?', text: `“${c.title}” is deleted from the VM.`, ok: 'Delete', danger: true }))) return;
+    if (action === 'delete' && !(await ask({ title: 'Delete this clip?', text: `“${c.title}” is deleted from the VM (frees its space).`, ok: 'Delete', danger: true }))) return;
     try {
       await api(`/api/library/${c.id}`, { action });
       setMsg(action === 'approve' ? 'Approved — it joins the posting plan (the other version of this part waits 2 days).' : action === 'hold' ? 'Put on hold.' : 'Deleted.');
@@ -111,18 +166,18 @@ export default function SongsApp() {
   }
 
   const songName = (id: string) => { const x = s?.songs.find((y) => y.id === id); return x ? x.title || x.name : 'Removed song'; };
+  const inTab = (c: Clip, key: string) => TABS.find((t) => t.key === key)!.statuses.includes(c.status);
+  const counts = Object.fromEntries(TABS.map((t) => [t.key, (s?.clips || []).filter((c) => (songFilter === 'all' || c.song.songId === songFilter) && inTab(c, t.key)).length]));
   const shown = useMemo(() => (s?.clips || [])
-    .filter((c) => songFilter === 'all' || c.song.songId === songFilter)
-    .filter((c) => (tab === 'needs' ? ['approval', 'confirm', 'on_hold'].includes(c.status) : tab === 'ready' ? ['ready', 'scheduled'].includes(c.status) : c.status === 'posted'))
+    .filter((c) => (songFilter === 'all' || c.song.songId === songFilter) && TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
     .sort((a, b) => a.song.songId === b.song.songId ? a.song.part - b.song.part || a.song.version.localeCompare(b.song.version) : b.createdAt.localeCompare(a.createdAt)), [s, songFilter, tab]);
-  const count = (t: typeof tab) => (s?.clips || []).filter((c) => (t === 'needs' ? ['approval', 'confirm', 'on_hold'].includes(c.status) : t === 'ready' ? ['ready', 'scheduled'].includes(c.status) : c.status === 'posted')).length;
 
   return (
     <>
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">Songs</h1>
-          <p className="muted">Full video songs become lyric clips: 4 parts of up to 60 s, words lighting up as they are sung. Telugu and Hindi songs get two versions of each part (own letters + English letters).</p>
+          <p className="muted">Give it a full video song. Nova writes the lyrics, picks 4 parts of up to 60 s and makes lyric clips — Telugu &amp; Hindi songs in both their own letters and English letters.</p>
         </div>
       </div>
 
@@ -130,114 +185,151 @@ export default function SongsApp() {
       {msg ? <div className="banner" role="status">{msg}</div> : null}
       {s && !s.gemini ? <div className="banner banner-warn">Add your Gemini key in <Link href="/settings#ai">Settings</Link> — Nova uses it to write the lyrics.</div> : null}
 
-      <section className="card" style={{ gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Add a song</h2>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-          <input className="input" type="file" accept="video/*,audio/*" style={{ flex: '1 1 260px' }} onChange={(e) => setFile(e.target.files?.[0] || null)} disabled={busy} />
-          <button type="button" className="btn btn-primary" disabled={!file || busy} onClick={upload}>{pct !== null ? `Uploading ${pct}%` : 'Upload song'}</button>
+      <section className="card" style={{ gap: 14 }}>
+        <div className="seg" role="radiogroup" style={{ alignSelf: 'flex-start' }}>
+          <button type="button" role="radio" aria-checked={mode === 'file'} onClick={() => setMode('file')} style={{ padding: '0 16px' }}>Upload a song</button>
+          <button type="button" role="radio" aria-checked={mode === 'drive'} onClick={() => setMode('drive')} style={{ padding: '0 16px' }}>Google Drive</button>
         </div>
-        <p className="hint" style={{ margin: 0 }}>
-          Or put full video songs in Google Drive: <b>Nova Clipping / Clipdose / Songs / Raw</b>. Nova checks every 30 minutes, makes one song at a time when normal clipping is free, and moves it to Clipped (or Failed after 3 tries).
-          {s?.drive.connected ? <> Last checked {s.drive.lastScanAt ? fmt(s.drive.lastScanAt) : 'not yet'}.</> : <> Drive is not connected — see <Link href="/settings#drive">Settings</Link>.</>}
-        </p>
-        {s?.drive.lastError ? <p className="hint" style={{ margin: 0, color: 'var(--warn)' }}>Drive: {s.drive.lastError}</p> : null}
-        {s?.drive.connected ? <div><button type="button" className="btn" disabled={busy} onClick={scan}>Check Drive now</button></div> : null}
+        {mode === 'file' ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+            <input className="input" type="file" accept="video/*,audio/*" style={{ flex: '1 1 260px' }} onChange={(e) => setFile(e.target.files?.[0] || null)} disabled={busy} />
+            <button type="button" className="btn btn-primary" disabled={!file || busy} onClick={upload}>{upPct !== null ? `Uploading ${upPct}%` : 'Make lyric clips'}</button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <p className="hint" style={{ margin: 0 }}>
+              Put full video songs in <b>Nova Clipping / Clipdose / Songs / Raw</b>. Nova checks every 30 minutes, makes one song at a time and moves it to <b>Clipped</b> when done (or <b>Failed</b> after 3 tries).
+            </p>
+            {s?.drive.connected ? (
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={scan}>{busy ? 'Checking…' : 'Check Drive now'}</button>
+                <span className="hint">Last checked {s.drive.lastScanAt ? fmt(s.drive.lastScanAt) : 'not yet'}</span>
+              </div>
+            ) : <p className="hint" style={{ margin: 0 }}>Drive is not connected — see <Link href="/settings#drive">Settings</Link>.</p>}
+            {s?.drive.lastError ? <span className="error" style={{ fontSize: 13 }}>Drive: {s.drive.lastError}</span> : null}
+          </div>
+        )}
       </section>
 
-      <section className="card" style={{ gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Songs <span className="muted" style={{ fontSize: 14 }}>{s?.songs.length ?? ''}</span></h2>
-        {!s ? <p className="muted">Loading…</p> : s.songs.length === 0 ? <p className="muted">No songs yet.</p> : null}
-        <div className="song-list">
-          {s?.songs.map((x) => (
-            <article key={x.id} className="song-card">
-              <div className="song-top">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                  <span className="st-title">{x.title || x.name}{x.movie ? <span className="muted"> · {x.movie}</span> : null}</span>
-                  <span className="hint">{x.from === 'drive' ? `Drive · ${x.channel || ''}` : 'Upload'} · added {fmt(x.createdAt)}{x.duration ? ` · ${mmss(x.duration)}` : ''}</span>
+      {s?.songs.length ? (
+        <section className="card" style={{ gap: 12 }}>
+          <h2 style={{ fontSize: 18 }}>Songs</h2>
+          {s.songs.map((x) => {
+            const c = chip(x);
+            const going = BUSY.includes(x.state) || x.redo.length > 0;
+            return (
+              <div key={x.id} className="st-job">
+                <div className="st-job-head">
+                  <span style={{ minWidth: 0 }}>
+                    <strong>{x.from === 'drive' ? 'Google Drive' : 'Upload'}</strong> · <span className="muted">{x.title ? `${x.title}${x.movie ? ` · ${x.movie}` : ''}` : x.name}</span>
+                  </span>
+                  <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+                    <span className={`chip ${c.tone}`}>{c.text}</span>
+                    {x.parts.length ? (
+                      <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} aria-expanded={!!open[x.id]} onClick={() => setOpen((o) => ({ ...o, [x.id]: !o[x.id] }))}>
+                        {open[x.id] ? 'Hide lyrics' : 'Lyrics'}
+                      </button>
+                    ) : null}
+                  </span>
                 </div>
-                <div className="st-actions" style={{ justifyContent: 'flex-end' }}>
-                  {x.languageName || x.language ? <span className="chip">{x.languageName || x.language}</span> : null}
-                  {x.mood ? <span className="chip chip-accent">{MOOD[x.mood] || x.mood}</span> : null}
-                  {x.style ? <span className="chip" title="The look Nova picked for this mood">{x.style}</span> : null}
-                </div>
-              </div>
 
-              {BUSY.includes(x.state) || x.redo.length ? (
-                <>
-                  <span className="progress"><span style={{ width: `${x.state === 'making' && x.total ? Math.round((x.made / x.total) * 100) : x.state === 'listening' ? 10 : 3}%` }} /></span>
-                  <span className="hint">{x.step || (x.state === 'waiting' ? 'Waiting — starts when normal clipping is free' : x.state)}</span>
-                </>
-              ) : x.state === 'failed' ? (
-                <div className="st-actions">
-                  <span className="hint" style={{ color: 'var(--danger)' }}>Failed{x.tries > 1 ? ` (${x.tries} tries)` : ''}: {x.error}</span>
-                  <button type="button" className="btn" onClick={() => songAct(x.id, { action: 'retry' }, 'Trying again.')}>Try again</button>
-                </div>
-              ) : (
-                <span className="hint">Done · {x.parts.length} parts · {s.clips.filter((c) => c.song.songId === x.id).length} clips{x.error ? ` · ${x.error}` : ''}</span>
-              )}
-
-              <div className="st-actions">
-                {x.parts.length ? (
-                  <button type="button" className="btn" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>{open === x.id ? 'Hide lyrics' : 'Edit lyrics'}</button>
+                {x.language || x.mood ? (
+                  <div className="st-actions">
+                    {x.languageName || x.language ? <span className="chip">{x.languageName || x.language}</span> : null}
+                    {x.mood ? <span className="chip chip-accent">{MOOD[x.mood] || x.mood}</span> : null}
+                    {x.style ? <span className="chip" title="The look Nova picked for this mood">{x.style}</span> : null}
+                    {x.duration ? <span className="hint">Song {mmss(x.duration)}</span> : null}
+                  </div>
                 ) : null}
-                <button type="button" className="btn" onClick={() => { setSongFilter(x.id); document.getElementById('song-clips')?.scrollIntoView({ behavior: 'smooth' }); }}>Show clips</button>
-                <button type="button" className="btn btn-danger" onClick={() => remove(x)}>Remove</button>
-              </div>
 
-              {open === x.id ? (
-                <div className="song-lyrics">
-                  {!x.canFix ? <p className="hint">The song file was cleaned up (kept 7 days), so parts can’t be made again.</p> : null}
-                  {x.parts.map((p) => (
-                    <div key={p.n} className="song-part">
-                      <div className="song-part-head">
-                        <b>Part {p.n}</b><span className="hint">{mmss(p.start)}–{mmss(p.end)} · {Math.round(p.end - p.start)} s{p.n === 1 ? ' · chorus first' : ''}</span>
+                {x.state === 'failed' ? (
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                    <span className="error" style={{ fontSize: 13 }}><b>Error:</b> {x.error}</span>
+                    <span style={{ display: 'flex', gap: 8 }}>
+                      <button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} onClick={() => songAct(x.id, { action: 'retry' }, 'Trying again.')}>Retry</button>
+                      <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => remove(x)}>Remove</button>
+                    </span>
+                  </div>
+                ) : x.state === 'waiting' ? (
+                  <>
+                    <span className="progress"><span style={{ width: '0%' }} /></span>
+                    <span className="hint">⏳ {x.why || 'Waiting for its turn'}</span>
+                  </>
+                ) : going ? (
+                  <>
+                    <span className="progress"><span style={{ width: `${pct(x)}%` }} /></span>
+                    <span className="hint">{x.step || 'Working…'}</span>
+                  </>
+                ) : (
+                  <span className="hint">{x.parts.length} parts · {s.clips.filter((y) => y.song.songId === x.id).length} clips — see them below{x.error ? ` · ${x.error}` : ''}</span>
+                )}
+
+                <SongTimes x={x} />
+
+                {x.state === 'done' || x.state === 'waiting' ? (
+                  <div className="st-actions">
+                    {x.state === 'done' ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} onClick={() => { setSongFilter(x.id); setTab('needs'); document.getElementById('song-clips')?.scrollIntoView({ behavior: 'smooth' }); }}>Show its clips</button> : null}
+                    <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} onClick={() => remove(x)}>Remove</button>
+                  </div>
+                ) : null}
+
+                {open[x.id] ? (
+                  <div className="song-lyrics">
+                    {!x.canFix ? <p className="hint">The song file was cleaned up (kept 7 days), so parts can’t be made again.</p> : <p className="hint">Fix a wrong word, then press “Save &amp; make again” — only that part’s clips are re-made.</p>}
+                    {x.parts.map((p) => (
+                      <div key={p.n} className="song-part">
+                        <div className="song-part-head">
+                          <b>Part {p.n}</b><span className="hint">{mmss(p.start)}–{mmss(p.end)} · {Math.round(p.end - p.start)} s{p.n === 1 ? ' · chorus' : ''}</span>
+                        </div>
+                        {x.lines.slice(p.first, p.last + 1).map((l, k) => {
+                          const i = p.first + k;
+                          const e = edits[`${x.id}:${i}`] || {};
+                          const two = x.language !== 'en';
+                          return (
+                            <div key={i} className="song-line">
+                              <span className="hint song-time">{mmss(l.start)}</span>
+                              <input className="input" value={e.native ?? l.native} aria-label={`Line ${i + 1}`}
+                                onChange={(ev) => setEdits((c2) => ({ ...c2, [`${x.id}:${i}`]: { ...c2[`${x.id}:${i}`], native: ev.target.value } }))} />
+                              {two ? (
+                                <input className="input" value={e.roman ?? l.roman} aria-label={`Line ${i + 1} in English letters`}
+                                  onChange={(ev) => setEdits((c2) => ({ ...c2, [`${x.id}:${i}`]: { ...c2[`${x.id}:${i}`], roman: ev.target.value } }))} />
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                        {x.canFix ? (
+                          <div><button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} disabled={BUSY.includes(x.state) || x.redo.includes(p.n)} onClick={() => saveLyrics(x, p)}>
+                            {x.redo.includes(p.n) ? 'Making again…' : `Save & make part ${p.n} again`}
+                          </button></div>
+                        ) : null}
                       </div>
-                      {x.lines.slice(p.first, p.last + 1).map((l, k) => {
-                        const i = p.first + k;
-                        const e = edits[`${x.id}:${i}`] || {};
-                        const two = x.language !== 'en';
-                        return (
-                          <div key={i} className="song-line">
-                            <span className="hint song-time">{mmss(l.start)}</span>
-                            <input className="input" value={e.native ?? l.native} aria-label={`Line ${i + 1} ${two ? x.languageName || 'own letters' : ''}`}
-                              onChange={(ev) => setEdits((c) => ({ ...c, [`${x.id}:${i}`]: { ...c[`${x.id}:${i}`], native: ev.target.value } }))} />
-                            {two ? (
-                              <input className="input" value={e.roman ?? l.roman} aria-label={`Line ${i + 1} in English letters`}
-                                onChange={(ev) => setEdits((c) => ({ ...c, [`${x.id}:${i}`]: { ...c[`${x.id}:${i}`], roman: ev.target.value } }))} />
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                      {x.canFix ? (
-                        <div><button type="button" className="btn btn-primary" disabled={BUSY.includes(x.state) || x.redo.includes(p.n)} onClick={() => saveLyrics(x, p)}>
-                          {x.redo.includes(p.n) ? 'Making again…' : `Save & make part ${p.n} again`}
-                        </button></div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      </section>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </section>
+      ) : s ? (
+        <section className="card"><div className="empty"><p>No songs yet — upload one or put it in Drive.</p></div></section>
+      ) : null}
 
       <section className="card" style={{ gap: 14 }} id="song-clips">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-          <div className="st-kind" role="group" aria-label="Show">
-            {(['needs', 'ready', 'posted'] as const).map((t) => (
-              <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}>
-                {t === 'needs' ? 'Needs your OK' : t === 'ready' ? 'Approved' : 'Posted'} · {count(t)}
+          <div className="st-tabs" role="tablist">
+            {TABS.map((t) => (
+              <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
+                {t.label} <span className={`count${t.key === 'needs' && counts[t.key] ? ' hot' : ''}`}>{counts[t.key]}</span>
               </button>
             ))}
           </div>
-          <select className="input" style={{ maxWidth: 280, minHeight: 36 }} value={songFilter} onChange={(e) => setSongFilter(e.target.value)} aria-label="Song">
+          <select className="input" style={{ maxWidth: 260, minHeight: 36 }} value={songFilter} onChange={(e) => setSongFilter(e.target.value)} aria-label="Song">
             <option value="all">All songs</option>
             {s?.songs.map((x) => <option key={x.id} value={x.id}>{x.title || x.name}</option>)}
           </select>
         </div>
         {shown.length === 0 ? (
-          <div className="empty"><p>{s ? 'No lyric clips here yet.' : 'Loading…'}</p></div>
+          <div className="empty"><p>{s ? 'Nothing here yet.' : 'Loading…'}</p></div>
         ) : (
           <div className="st-grid">
             {shown.map((c) => (
@@ -257,8 +349,8 @@ export default function SongsApp() {
                   {c.status !== 'posted' && c.status !== 'scheduled' ? (
                     <div className="st-actions">
                       {['approval', 'confirm', 'on_hold'].includes(c.status) ? <button type="button" className="btn btn-primary" onClick={() => clipAct(c, 'approve')}>Approve</button> : null}
-                      {c.status === 'ready' ? <button type="button" className="btn" onClick={() => clipAct(c, 'hold')}>Hold</button> : null}
-                      <button type="button" className="btn btn-danger" onClick={() => clipAct(c, 'delete')}>Delete</button>
+                      {c.status === 'ready' ? <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'hold')}>Hold</button> : null}
+                      <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'delete')}>Delete</button>
                     </div>
                   ) : null}
                 </div>

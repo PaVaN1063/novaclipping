@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JobDetails, { DetailsToggle } from './JobDetails';
 import { IconPause, IconPencil, IconPlay, IconStop } from './Icons';
 import { useAsk } from './Ask';
+import DriveStatus from './DriveStatus';
 
 type Status = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
 type Clip = {
@@ -406,6 +407,8 @@ export default function StudioApp() {
           </div>
         ) : null}
       </section>
+
+      {s ? <DriveStatus jobs={s.jobs} /> : null}
 
       {listed.length ? (
         <section className="card" style={{ gap: 12 }}>

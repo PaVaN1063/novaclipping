@@ -463,6 +463,7 @@ async function moveDriveFile(song: Song, to: 'clipped' | 'failed') {
 }
 
 async function processSong(song: Song) {
+  await setSong(song.id, { startedAt: new Date().toISOString(), doneAt: null });
   try {
     if (!song.file) {
       if (song.from !== 'drive' || !song.driveFileId) throw new Error('The song file is missing.');

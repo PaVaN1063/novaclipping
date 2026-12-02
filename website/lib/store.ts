@@ -183,6 +183,7 @@ export type DriveFile = {
   tries: number;
   error: string | null;
   at: string;
+  got?: number; // bytes downloaded so far (while downloading)
 };
 export type DriveState = {
   enabled: boolean;
@@ -550,6 +551,7 @@ export type Song = {
   tries: number;
   error: string | null;
   createdAt: string;
+  startedAt?: string | null; // when Nova started on it (this try)
   doneAt: string | null;
   at: string;
 };

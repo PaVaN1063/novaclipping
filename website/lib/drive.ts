@@ -137,7 +137,12 @@ async function start(file: DriveItem, source: DriveSource, tries = 0) {
   const dest = path.join(STORAGE_DIR, storedAs);
   try {
     await fs.mkdir(STORAGE_DIR, { recursive: true });
-    const size = await download(file.id, dest);
+    let last = 0;
+    const size = await download(file.id, dest, (n) => {
+      if (Date.now() - last < 5000) return; // the download % on the Studio page, every 5 s
+      last = Date.now();
+      void updateDb((d) => { const f = d.drive.files.find((x) => x.fileId === file.id); if (f) f.got = n; }).catch(() => {});
+    });
     if (size < 100_000) throw new Error('The file is too small to be a video.');
     const seconds = file.videoMediaMetadata?.durationMillis ? Math.round(Number(file.videoMediaMetadata.durationMillis) / 1000) : null;
     const projectId = await driveProject();

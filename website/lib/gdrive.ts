@@ -105,7 +105,7 @@ export async function moveFile(fileId: string, from: string, to: string) {
 }
 
 /** Download a file to disk; returns the bytes written. */
-export async function download(fileId: string, dest: string): Promise<number> {
+export async function download(fileId: string, dest: string, onBytes?: (n: number) => void): Promise<number> {
   const token = await tokenFor(await savedKey());
   const r = await fetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok || !r.body) {
@@ -113,7 +113,7 @@ export async function download(fileId: string, dest: string): Promise<number> {
     throw new Error(`Download from Drive failed (${r.status})${j.error?.message ? `: ${j.error.message}` : ''}`);
   }
   let n = 0;
-  const counter = new Transform({ transform(c: Buffer, _e, cb) { n += c.length; cb(null, c); } });
+  const counter = new Transform({ transform(c: Buffer, _e, cb) { n += c.length; onBytes?.(n); cb(null, c); } });
   await pipeline(Readable.fromWeb(r.body as import('stream/web').ReadableStream), counter, createWriteStream(dest));
   return n;
 }
