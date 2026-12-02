@@ -15,7 +15,35 @@ type Camp = {
   id: string; name: string; platform: string; url: string; footage: string[]; clipped: string[]; brief: string;
   hashtags: string; disclosure: string; rate: string; active: boolean; createdAt: string; clips: number; posted: number;
   overlayAt?: string | null; overlayPos?: string; overlaySize?: number;
+  cr?: { status: string; org: string; budgetCents: number; spentCents: number; creators: number; views: number; rates: { platform: string; rate: number; min: number; max: number; budget?: number }[]; checkedAt: string; error: string | null } | null;
 };
+
+const usd = (cents: number) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+const PNAME: Record<string, string> = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'TikTok', x: 'X' };
+
+/** Live numbers from Content Rewards: budget bar, status, pay per platform. */
+function CrLive({ cr }: { cr: NonNullable<Camp['cr']> }) {
+  const pct = cr.budgetCents ? Math.min(100, Math.round((cr.spentCents / cr.budgetCents) * 100)) : 0;
+  const left = cr.budgetCents - cr.spentCents;
+  const tone = cr.status !== 'active' || pct >= 97 ? 'bad' : pct >= 85 ? 'warn' : 'ok';
+  return (
+    <div className="cr-live">
+      <div className="cr-live-top">
+        <span className={`chip ${cr.status === 'active' ? 'chip-ok' : 'chip-danger'}`}>{cr.status === 'active' ? 'Accepting clips' : cr.status}</span>
+        <span className="hint"><b>{usd(left)}</b> left of {usd(cr.budgetCents)} · {cr.creators} clippers · checked {new Date(cr.checkedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+      </div>
+      <span className={`cr-bar ${tone}`}><span style={{ width: `${pct}%` }} /></span>
+      <div className="cr-rates">
+        {cr.rates.map((r) => (
+          <span key={r.platform} className={`chip ${r.platform === 'youtube' || r.platform === 'instagram' ? '' : 'chip-muted'}`} title={r.platform === 'youtube' || r.platform === 'instagram' ? 'Nova posts here' : 'Nova doesn’t post here — you would post it yourself'}>
+            {PNAME[r.platform] || r.platform} ${(r.rate / 100).toFixed(2)}/1K · min ${(r.min / 100).toFixed(0)}{r.budget ? ` · ${usd(r.budget)}` : ''}
+          </span>
+        ))}
+      </div>
+      {cr.error ? <span className="error" style={{ fontSize: 12 }}>Last check: {cr.error}</span> : null}
+    </div>
+  );
+}
 
 const POS: [string, string][] = [['full', 'Full frame'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center'], ['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']];
 
@@ -131,6 +159,15 @@ export default function NovaAiApp() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [form, setForm] = useState<typeof emptyCamp | null>(null);
+  const [crLink, setCrLink] = useState('');
+  const [crBusy, setCrBusy] = useState(false);
+  async function importLink() {
+    if (!crLink.trim()) return;
+    setCrBusy(true);
+    const r = await act({ action: 'campaign-import', url: crLink.trim() });
+    setCrBusy(false);
+    if (r) { toast(r.created ? `Added “${String(r.name)}” — check its rules, add footage if needed, then Resume.` : `Updated “${String(r.name)}” with the latest numbers.`); setCrLink(''); }
+  }
   const [creator, setCreator] = useState('');
   const [auto, setAuto] = useState<Auto | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set()); // clicked, waiting for the server
@@ -366,6 +403,18 @@ export default function NovaAiApp() {
               </div>
             </section>
 
+            <section className="card cr-import">
+              <div style={{ flex: 1, minWidth: 240 }}>
+                <h2 style={{ fontSize: 16 }}>Add from a Content Rewards link</h2>
+                <span className="hint">Paste the campaign link — Nova fills in the name, pay per platform, budget left and the brief. Nova checks every campaign’s budget daily and emails you (and pauses it) when it runs out or stops.</span>
+              </div>
+              <div className="cr-import-row">
+                <input className="input" placeholder="https://contentrewards.com/c/campaigns/…" value={crLink} onChange={(e) => setCrLink(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') importLink(); }} />
+                <button type="button" className="btn btn-primary" disabled={crBusy || !crLink.trim()} onClick={importLink}>{crBusy ? 'Reading…' : 'Add'}</button>
+                <button type="button" className="btn btn-ghost" disabled={crBusy} onClick={async () => { setCrBusy(true); await act({ action: 'campaign-check' }, 'Checked every campaign — budgets are up to date.'); setCrBusy(false); }}>Check budgets now</button>
+              </div>
+            </section>
+
             <AnimatePresence>
               {form ? (
                 <motion.section className="card ai-form" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
@@ -414,6 +463,7 @@ export default function NovaAiApp() {
                     {c.overlayAt ? <span className="chip chip-ok">Overlay ✓</span> : null}
                     {c.hashtags ? <span className="chip">{c.hashtags}</span> : null}
                   </div>
+                  {c.cr ? <CrLive cr={c.cr} /> : null}
                   {c.brief ? <p className="hint" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{c.brief}</p> : null}
                   <OverlayBox c={c} onDone={load} toast={toast} />
                   <div className="ai-foot">

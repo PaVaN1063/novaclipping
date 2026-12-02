@@ -218,6 +218,22 @@ export type Campaign = {
   overlaySize?: number; // width in % of the video (not for "full")
   active: boolean;
   createdAt: string;
+  cr?: CrInfo | null; // live numbers read from the Content Rewards page (daily)
+};
+// What Nova reads from a public Content Rewards campaign page.
+export type CrRate = { platform: string; rate: number; min: number; max: number; budget?: number }; // cents: per 1K views, min / max per clip, this platform's own budget
+export type CrInfo = {
+  id: string;
+  status: string; // active, paused, ended…
+  org: string;
+  budgetCents: number;
+  spentCents: number;
+  creators: number;
+  views: number;
+  rates: CrRate[];
+  checkedAt: string;
+  error: string | null;
+  alerted: string[]; // warnings already emailed (so each goes out once)
 };
 export type Candidate = {
   id: string; // YouTube video id
@@ -260,12 +276,13 @@ export type NovaAi = {
   lastError: string | null;
   log: NovaAiLog[];
   alerted: string[]; // campaign posts already emailed
+  crCheckDay: string | null; // India date of the last daily Content Rewards check
 };
 export function defaultNovaAi(): NovaAi {
   return {
     auto: { enabled: false, perDay: 2, minScore: 60, time: '07:00', minSubs: 2_000_000, minTwitchViews: 20_000, allow: { campaigns: true, approved: true, cc: true, trending: false } },
     approved: [], blocked: [], campaigns: [], candidates: [], kwCursor: 0,
-    lastRunAt: null, lastRunDay: null, lastError: null, log: [], alerted: [],
+    lastRunAt: null, lastRunDay: null, lastError: null, log: [], alerted: [], crCheckDay: null,
   };
 }
 
