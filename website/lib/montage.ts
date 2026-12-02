@@ -260,7 +260,7 @@ async function titlesFor(groups: Moment[][], sourceTitle: string) {
   const prompt = [
     `Write YouTube Shorts / Instagram Reels titles for ${groups.length} highlight montages cut from “${sourceTitle}”.`,
     ...groups.map((gr, i) => `Montage ${i + 1}: ${gr.map((m) => `${m.type}: ${m.label}`).join(' → ')}`),
-    'For each: a curiosity title under 60 characters (no hashtags, no #ad, at most one emoji), a 1–2 sentence description, and 3–5 hashtags without spaces.',
+    'Everything in ENGLISH only. For each: a curiosity title of 35–60 characters that names the game if known (no hashtags, no #ad, at most one emoji at the end), a 1–2 sentence description ending with "Follow for daily gaming clips!", and 4–6 hashtags without spaces including #shorts and #gaming.',
   ].join('\n');
   try {
     const r = await askJson<{ montages: { title: string; description: string; hashtags?: string[] }[] }>(db, prompt, schema);
