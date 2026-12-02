@@ -45,7 +45,7 @@ export async function scanDrive(): Promise<DriveSource[]> {
     const wanted = db.drive.channels.map((c) => c.toLowerCase());
     const sources: DriveSource[] = [];
     for (const ch of (await children(root.id)).filter(isFolder)) {
-      if (!wanted.includes(ch.name.trim().toLowerCase())) continue; // e.g. Cocopupstv, for later
+      if (!wanted.includes(ch.name.trim().toLowerCase())) continue; // channel folders Nova is not working on
       await walk(ch, [ch.name.trim()], sources, 0);
     }
     await updateDb((d) => {

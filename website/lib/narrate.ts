@@ -23,14 +23,14 @@ const MAX_TRIES = 3;
 type G = { __narrating?: boolean };
 const g = globalThis as unknown as G;
 
-export const STYLE_INFO: Record<NarrationStyle, { label: string; write: string; voice: string }> = {
-  auto: { label: 'Auto (AI picks)', write: 'Pick the style below that fits this clip best.', voice: 'naturally, matching the mood' },
-  story: { label: 'Storyteller', write: 'A cinematic storyteller telling what happens as a little story ("Our hero…", "Little did he know…"), building to the moment.', voice: 'like a warm, captivating storyteller' },
-  funny: { label: 'Making fun', write: 'A playful roast: tease the player’s mistakes and silly moments with witty, sarcastic jokes. Light and friendly, never mean about real people.', voice: 'with playful, teasing sarcasm, laughing a little' },
-  love: { label: 'Love', write: 'A sweet, wholesome love-story narration: treat what happens as cute romance or a heartfelt bond (player and pet, two characters, the player and their build).', voice: 'softly and sweetly, full of warmth' },
-  hype: { label: 'Hype', write: 'An excited esports commentator calling the action, building hype to the big moment.', voice: 'with high-energy, excited commentator hype' },
-  mystery: { label: 'Mystery', write: 'A suspenseful, slightly creepy mystery narration that builds tension and ends on a twist or cliffhanger.', voice: 'in a low, suspenseful, mysterious whisper' },
-  kids: { label: 'Kids', write: 'A gentle, simple, cheerful narration for young children. Short easy words, friendly and positive, nothing scary.', voice: 'gently and cheerfully, like reading to a small child' },
+export const STYLE_INFO: Record<NarrationStyle, { label: string; write: string; voice: string; about?: string; sample: string }> = {
+  auto: { label: 'Auto (AI picks)', write: 'Pick the style below that fits this clip best.', voice: 'naturally, matching the mood', about: 'The AI picks the best style for each clip.', sample: "Hey! This is how I'll sound on your clips. Let's make something people can't scroll past." },
+  story: { label: 'Storyteller', write: 'A cinematic storyteller telling what happens as a little story ("Our hero…", "Little did he know…"), building to the moment.', voice: 'like a warm, captivating storyteller', sample: 'Our hero thought it was just another quiet night. Little did he know, something was waiting in the dark.' },
+  funny: { label: 'Making fun', write: 'A playful roast: tease the player’s mistakes and silly moments with witty, sarcastic jokes. Light and friendly, never mean about real people.', voice: 'with playful, teasing sarcasm, laughing a little', sample: 'Oh no. He really jumped without checking. Again. Ten out of ten confidence, zero out of ten skill.' },
+  love: { label: 'Love', write: 'A sweet, wholesome love-story narration: treat what happens as cute romance or a heartfelt bond (player and pet, two characters, the player and their build).', voice: 'softly and sweetly, full of warmth', sample: 'And just like that, he built her a little house by the river. Some love stories are made of blocks.' },
+  hype: { label: 'Hype', write: 'An excited esports commentator calling the action, building hype to the big moment.', voice: 'with high-energy, excited commentator hype', sample: 'Three enemies, one shot left, and he does it! What a play! Are you kidding me?' },
+  mystery: { label: 'Mystery', write: 'A suspenseful, slightly creepy mystery narration that builds tension and ends on a twist or cliffhanger.', voice: 'in a low, suspenseful, mysterious whisper', sample: 'The door was open. It was never open. And somewhere below, something started to dig.' },
+  kids: { label: 'Kids', write: 'A gentle, simple, cheerful narration for young children. Short easy words, friendly and positive, nothing scary.', voice: 'gently and cheerfully, like reading to a small child', sample: 'Look at the little sheep! Can you count them with me? One, two, three. Yay!' },
 };
 export const VOICES: { id: string; label: string }[] = [
   { id: 'Leda', label: 'Leda — young, light' },
@@ -180,7 +180,7 @@ async function narrateClip(c: LibraryClip): Promise<{ style: string; script: str
   if (!c.file) throw new Error('The clip file is gone.');
   const n = db.narration;
   const job = db.jobs.find((j) => j.id === c.jobId);
-  const style: NarrationStyle = c.narrationStyle || job?.narrationStyle || (job?.drive?.channel?.toLowerCase() === 'cocopupstv' ? 'kids' : n.style);
+  const style: NarrationStyle = c.narrationStyle || job?.narrationStyle || n.style;
 
   // Always start from the untouched clip (so narrating again never stacks voices).
   const orig = originalOf(c.file);
@@ -275,4 +275,27 @@ export async function runNarration() {
       g.__narrating = false;
     }
   })();
+}
+
+// ---------- voice test (Settings) -------------------------------------------------------
+
+/** A short sample of a voice in a style, as mp3 (kept on the VM, so each one is made only once). */
+export async function voiceSample(voice: string, style: NarrationStyle): Promise<Buffer> {
+  if (!VOICES.some((v) => v.id === voice)) throw new Error('Unknown voice.');
+  const db = await readDb();
+  const key = db.secrets.gemini.apiKey;
+  if (!key) throw new Error('Add your Gemini key in Settings — the voice comes from Gemini.');
+  const dir = path.join(process.cwd(), 'data', 'voice-samples');
+  const mp3 = path.join(dir, `${voice}-${style}.mp3`);
+  const cached = await fs.readFile(mp3).catch(() => null);
+  if (cached) return cached;
+  await fs.mkdir(dir, { recursive: true });
+  const wav = path.join(dir, `${voice}-${style}.wav`);
+  try {
+    await speak(key, STYLE_INFO[style].sample, voice, STYLE_INFO[style].voice, wav);
+    await run('ffmpeg', ['-y', '-i', wav, '-c:a', 'libmp3lame', '-b:a', '96k', mp3], 60_000);
+    return await fs.readFile(mp3);
+  } finally {
+    await fs.unlink(wav).catch(() => {});
+  }
 }
