@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { IconChevron } from '@/components/Icons';
+import PostingPlan from '@/components/PostingPlan';
 import { fmtTime, istDayKey, weekDays } from '@/lib/format';
 import { platformMeta } from '@/lib/platforms';
 import { platformName, postLabel } from '@/lib/status';
@@ -42,6 +43,8 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           <Link href={`/schedule?week=${offset + 1}`} className="icon-btn" aria-label="Next week"><IconChevron /></Link>
         </div>
       </div>
+
+      <PostingPlan />
 
       <div className="week">
         <div className="week-grid">

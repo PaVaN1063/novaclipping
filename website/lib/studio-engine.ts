@@ -269,6 +269,7 @@ export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at
   lib.statusAt = now;
   lib.scheduledFor = batch.startAt;
   lib.postClipId = clip.id;
+  lib.line = null; // out of the posting plan's line
   return batch.startAt;
 }
 
@@ -441,6 +442,9 @@ export async function runStudio() {
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
 
+  // 5b) Posting plan: one clip an hour 9 AM – 9 PM, backups every 2 hours when the line is empty
+  await import('./planner').then(({ runPlan }) => runPlan()).catch((e) => console.error('[nova-plan]', e));
+
   // 6) "Clips ready" email once every clip of a job has been checked
   await mailFinishedJobs().catch((e) => console.error('[nova-mail]', e));
 
@@ -473,7 +477,8 @@ export async function runStudio() {
         }
       }
       // Not posted within 7 days: on hold (kept, never auto-deleted).
-      if ((c.status === 'confirm' || c.status === 'approval' || c.status === 'ready') && now - Date.parse(c.createdAt) > 7 * DAY) {
+      // (Clips in the posting plan's line follow its own rules: backups are kept 30 days.)
+      if ((c.status === 'confirm' || c.status === 'approval' || c.status === 'ready') && !c.line && now - Date.parse(c.createdAt) > 7 * DAY) {
         c.status = 'on_hold';
         c.statusAt = iso;
       }
@@ -665,6 +670,8 @@ function nextStep(c: LibraryClip): string {
   if (c.status === 'confirm') return `Reply “Confirm ${c.confirmCode || ''}” to post`;
   if (c.status === 'approval') return c.watermarked === false ? 'Check it — no watermark' : c.safety?.verdict === 'warn' ? 'Safety warning — check it' : 'Needs your approval';
   if (c.status === 'on_hold') return c.safety?.verdict === 'fail' ? 'On hold — failed the safety check' : 'On hold (low score)';
+  if (c.status === 'ready' && c.line === 'normal') return 'In the hourly posting line';
+  if (c.status === 'ready' && c.line === 'backup') return 'Kept as a backup clip';
   if (c.status === 'ready') return 'Ready to post';
   return c.status;
 }
@@ -722,6 +729,9 @@ async function safetyOne() {
       x.status = 'on_hold'; x.statusAt = iso; x.autoPending = false;
     } else if (verdict === 'warn') {
       if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; }
+      x.autoPending = false;
+    } else if (d.plan.enabled) {
+      // The posting plan picks it up and posts it in its hourly slot.
       x.autoPending = false;
     } else if (x.autoPending && d.studio.autoPost) {
       x.autoPending = false;
