@@ -713,3 +713,6 @@ a.npill-in:hover { border-color: var(--accent); color: var(--text); transform: t
 .cr-bar.bad > span { background: #ef4444; }
 .cr-rates { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip-muted { opacity: 0.55; }
+
+/* Studio: pause / stop a waiting video */
+.icon-btn-danger:hover { background: rgba(239, 68, 68, 0.14); color: #ef4444; }

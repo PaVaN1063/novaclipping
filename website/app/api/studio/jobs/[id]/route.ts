@@ -1,17 +1,37 @@
 import { NextResponse } from 'next/server';
+import { promises as fs } from 'fs';
+import path from 'path';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
-import { updateDb } from '@/lib/store';
+import { STORAGE_DIR, updateDb } from '@/lib/store';
 
-// Remove a waiting, failed or finished job from the list (its clips stay).
+// Stop / remove: a waiting, failed or finished job is deleted for good (clips already made stay).
+// A waiting video's uploaded file is deleted too — there is no undo.
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await currentUser())) return unauthorized();
   const { id } = await params;
+  const files: string[] = [];
   const ok = await updateDb((d) => {
     const j = d.jobs.find((x) => x.id === id);
     if (!j || j.status === 'sending' || j.status === 'clipping') return false;
+    if (j.status === 'waiting') {
+      // Its uploaded file (or the copy your PC helper / Google Drive sent) is no longer needed.
+      const upId = j.source.kind === 'file' ? j.source.uploadId : j.helper?.uploadId || null;
+      const up = upId ? d.uploads.find((u) => u.id === upId) : null;
+      const stillUsed = upId ? d.jobs.some((x) => x.id !== id && ((x.source.kind === 'file' && x.source.uploadId === upId) || x.helper?.uploadId === upId)) : false;
+      if (up && !stillUsed) {
+        if (up.storedAs) files.push(path.join(STORAGE_DIR, up.storedAs));
+        d.uploads = d.uploads.filter((u) => u.id !== upId);
+      }
+      // A Google Drive video stays in Raw, but isn't picked again by itself.
+      if (j.drive) {
+        const f = d.drive.files.find((x) => x.fileId === j.drive!.fileId);
+        if (f) { f.state = 'failed'; f.error = 'Stopped by you in the Studio.'; f.at = new Date().toISOString(); }
+      }
+    }
     d.jobs = d.jobs.filter((x) => x.id !== id);
     return true;
   });
+  for (const f of files) await fs.unlink(f).catch(() => {});
   return ok ? NextResponse.json({ ok: true }) : badRequest('That job is running or gone.');
 }
 
@@ -21,6 +41,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!(await currentUser())) return unauthorized();
   const { id } = await params;
   const b = (await req.json().catch(() => ({}))) as { action?: string };
+  if (b.action === 'pause' || b.action === 'resume') {
+    // Pause: a waiting video keeps its place in line but won't start until you resume it.
+    const paused = b.action === 'pause';
+    const done = await updateDb((d) => {
+      const j = d.jobs.find((x) => x.id === id);
+      if (!j || j.status !== 'waiting') return false;
+      j.paused = paused;
+      j.pausedAt = paused ? new Date().toISOString() : null;
+      j.stage = paused ? 'Paused' : null;
+      return true;
+    });
+    return done ? NextResponse.json({ ok: true }) : badRequest('Only a waiting video can be paused or resumed.');
+  }
   if (b.action !== 'retry') return badRequest('Unknown action.');
   const ok = await updateDb((d) => {
     const j = d.jobs.find((x) => x.id === id);
