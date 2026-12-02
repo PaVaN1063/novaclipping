@@ -512,6 +512,7 @@ export type Db = {
   };
   // The PC helper: downloads YouTube videos the VM is blocked from, on your own PC.
   helper: { tokenHash: string | null; createdAt: string | null; lastSeenAt: string | null; lastError: string | null; done: number };
+  wmHereFixed?: boolean; // montages / lyric clips that gave up on the watermark get it again
   adTitlesFixed?: boolean; // "#ad" was taken out of the titles of clips made before
   montageSince?: string | null; // videos finished after this get montages (older ones are left alone)
   songs?: Song[];
