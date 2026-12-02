@@ -18,7 +18,7 @@ export async function GET() {
     ok: true,
     settings: db.narration,
     gemini: !!db.secrets.gemini.apiKey,
-    styles: NARRATION_STYLES.map((id) => ({ id, label: STYLE_INFO[id].label, about: STYLE_INFO[id].write })),
+    styles: NARRATION_STYLES.map((id) => ({ id, label: STYLE_INFO[id].label, about: STYLE_INFO[id].about || STYLE_INFO[id].write })),
     voices: VOICES,
     recent,
   });

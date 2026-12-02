@@ -20,6 +20,22 @@ export default function NarrationSettings() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [redo, setRedo] = useState<Record<string, string>>({});
+  const [testing, setTesting] = useState(false);
+  const [audio, setAudio] = useState<{ src: string; label: string } | null>(null);
+
+  // Hear the selected voice reading a short line in the selected style.
+  async function testVoice() {
+    if (!s) return;
+    setTesting(true);
+    setMsg(null);
+    const r = await fetch('/api/settings/narration/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voice: s.voice, style: s.style }) });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; audio?: string };
+    setTesting(false);
+    if (!j.ok || !j.audio) { setMsg({ ok: false, text: j.error || 'Could not make the sample.' }); return; }
+    const label = `${v?.voices.find((x) => x.id === s.voice)?.label || s.voice} · ${v?.styles.find((x) => x.id === s.style)?.label || s.style}`;
+    setAudio({ src: j.audio, label });
+    try { await new Audio(j.audio).play(); } catch {}
+  }
 
   const load = useCallback(async () => {
     const r = await fetch('/api/settings/narration', { cache: 'no-store' });
@@ -92,12 +108,19 @@ export default function NarrationSettings() {
             <option value="on">On — highlight each word</option><option value="off">Off</option>
           </select>
         </label>
-        <div style={{ display: 'flex', alignItems: 'end' }}>
+        <div style={{ display: 'flex', alignItems: 'end', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-ghost" disabled={testing || !v.gemini} onClick={testVoice} title="Hear the selected voice and style">{testing ? 'Making sample…' : '▶ Test voice'}</button>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>Save</button>
         </div>
+        {audio ? (
+          <div className="narr-player" style={{ gridColumn: '1 / -1' }}>
+            <span className="hint">{audio.label}</span>
+            <audio controls src={audio.src} />
+          </div>
+        ) : null}
         {styleAbout ? <span className="hint" style={{ gridColumn: '1 / -1' }}>{styleAbout}</span> : null}
       </div>
-      <span className="hint">Cocopupstv videos always get the Kids style. Clips wait (not checked, not posted) until the narrator is done — about a minute each.</span>
+      <span className="hint">Clips wait (not checked, not posted) until the narrator is done — about a minute each.</span>
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
 
       {v.recent.length ? (
