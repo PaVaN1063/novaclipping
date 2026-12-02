@@ -31,6 +31,7 @@ export function verdictFor(score: number): 'pass' | 'warn' | 'fail' {
 export function postable(c: LibraryClip): { ok: true } | { ok: false; reason: string; canOverride: boolean } {
   if (c.watermarked === false) return { ok: false, reason: 'This clip has no watermark.', canOverride: false };
   if (c.overlay === 'pending') return { ok: false, reason: 'The campaign overlay is still being added.', canOverride: false };
+  if (c.narration === 'pending' || c.narration === 'working') return { ok: false, reason: 'The AI narrator is still running.', canOverride: false };
   if (c.overlay === 'failed') return { ok: false, reason: 'The campaign overlay could not be added — the campaign would reject this clip.', canOverride: false };
   const s = c.safety;
   if (!s || s.status === 'pending' || s.status === 'checking') return { ok: false, reason: 'The safety check is still running.', canOverride: false };
@@ -58,6 +59,8 @@ async function sourceCheck(db: Db, job: StudioJob | undefined): Promise<{ source
     };
     return { source: 'permitted', note: why[job.permit.kind], cap: job.permit.kind === 'own' ? 100 : 95 };
   }
+  // From your Google Drive "Others" folders (Movies, other creators): always checked by you first.
+  if (job.drive && job.drive.owner === 'others') return { source: 'unknown', note: `Someone else's video from your Google Drive (${job.drive.path}). Check it before posting — reposting it can get copyright claims.`, cap: 60 };
   if (job.source.kind === 'file') return { source: 'upload', note: `Uploaded file “${job.source.fileName}”. Make sure it is your own recording.`, cap: 95 };
   const url = job.source.url;
   if (!/youtu\.?be/.test(url)) return { source: 'unknown', note: `Clipped from ${url}. Make sure you have the rights.`, cap: 70 };
@@ -75,7 +78,7 @@ async function sourceCheck(db: Db, job: StudioJob | undefined): Promise<{ source
 }
 
 /** What is said in the clip, from the clipping engine's transcript. */
-async function clipText(c: LibraryClip): Promise<string> {
+export async function clipText(c: LibraryClip): Promise<string> {
   try {
     const dir = path.join(STUDIO_OUTPUT, c.studioJobId);
     const meta = (await fs.readdir(dir)).find((n) => n.endsWith('_metadata.json'));

@@ -148,7 +148,52 @@ export type StudioJob = {
   permit?: Permit | null; // you have the rights: your own recording, a campaign, an approved creator, Creative Commons
   byNovaAi?: boolean; // started by the Nova AI agent
   helper?: { state: 'downloading' | 'done' | 'failed'; at: string; error?: string | null; tries?: number; uploadId?: string | null; fileName?: string | null } | null; // PC helper took over the download
+  drive?: { fileId: string; owner: 'own' | 'others'; channel: string; category: string | null; path: string } | null; // picked from your Google Drive Raw folder
+  backupFirst?: boolean; // its clips fill the backup pool before the hourly line
+  narrationStyle?: NarrationStyle | null; // narrator style for this video's clips (null = the default)
 };
+
+// Google Drive: Nova Clipping → <channel> → [category] → [My game / Others] → Raw / Clipped / Failed
+export type DriveSource = {
+  key: string; // "Clipdose/Gaming/My game"
+  channel: string;
+  category: string | null;
+  owner: 'own' | 'others';
+  folderId: string; // the folder holding Raw / Clipped / Failed
+  rawId: string;
+  clippedId: string;
+  failedId: string;
+  raw: number; // videos waiting in Raw (last scan)
+  clipped: number;
+  failed: number;
+};
+export type DriveFile = {
+  fileId: string;
+  name: string;
+  size: number;
+  sourceKey: string;
+  state: 'downloading' | 'clipping' | 'clipped' | 'failed' | 'retry';
+  jobId: string | null;
+  tries: number;
+  error: string | null;
+  at: string;
+};
+export type DriveState = {
+  enabled: boolean;
+  channels: string[]; // channel folders Nova works on (others are left alone)
+  rootId: string | null;
+  lastScanAt: string | null;
+  lastError: string | null;
+  sources: DriveSource[];
+  files: DriveFile[];
+  lastRunDay: string | null; // nightly pick done (India date)
+  othersCursor: number; // takes turns across the "Others" folders
+  emptySince: string | null; // India date the Raw folders were first found empty
+  lastEmptyMailAt: string | null;
+};
+export function defaultDrive(): DriveState {
+  return { enabled: true, channels: ['Clipdose'], rootId: null, lastScanAt: null, lastError: null, sources: [], files: [], lastRunDay: null, othersCursor: 0, emptySince: null, lastEmptyMailAt: null };
+}
 
 // Why Nova may post clips of a video someone else made.
 export type Permit = { kind: 'own' | 'campaign' | 'approved' | 'cc'; label: string; campaignId?: string | null };
@@ -279,7 +324,28 @@ export type LibraryClip = {
   // The posting plan: 'normal' = waits for its hourly slot, 'backup' = kept for days nothing else goes out.
   line?: 'normal' | 'backup' | null;
   lineAt?: string | null;
+  // AI narrator (silent gameplay): a voice-over + word-by-word captions are added before it is checked or posted
+  narration?: 'pending' | 'working' | 'done' | 'failed' | 'skipped';
+  narrationStyle?: NarrationStyle | null; // asked for this clip (null = the default)
+  narrationUsed?: NarrationStyle | null; // what the AI went with
+  narrationScript?: string | null;
+  narrationTries?: number;
+  narrationAt?: string | null;
 };
+
+export type NarrationStyle = 'auto' | 'story' | 'funny' | 'love' | 'hype' | 'mystery' | 'kids';
+export const NARRATION_STYLES: NarrationStyle[] = ['auto', 'story', 'funny', 'love', 'hype', 'mystery', 'kids'];
+export type NarrationPrefs = {
+  when: 'silent' | 'always' | 'off'; // silent = only clips with (almost) no talking
+  style: NarrationStyle;
+  voice: string; // Gemini voice, e.g. Leda (young female)
+  gameVolume: number; // game sound under the voice, 0–1
+  captions: boolean;
+  since: string | null; // clips made after this get narrated (older ones are left alone)
+};
+export function defaultNarration(): NarrationPrefs {
+  return { when: 'silent', style: 'auto', voice: 'Leda', gameVolume: 0.3, captions: true, since: null };
+}
 
 // Daily posting plan (India time): one clip an hour from startHour to endHour on
 // YouTube + Instagram. A few spare clips are kept as backups; when an hour has
@@ -390,6 +456,8 @@ export type Db = {
   library: LibraryClip[];
   studio: StudioPrefs;
   plan: PostPlan;
+  drive: DriveState;
+  narration: NarrationPrefs;
   ideas: IdeaRun[];
   agent: AgentPrefs;
   keywords: Keyword[];
@@ -410,6 +478,8 @@ export type Db = {
     gemini: { apiKey: string | null; model: string | null; updatedAt?: string | null };
     mail: { user: string | null; appPassword: string | null; savedAt: string | null };
     twitch: { clientId: string | null; clientSecret: string | null; savedAt: string | null };
+    // Google Drive service account (robot account the Nova Clipping folder is shared with)
+    drive: { clientEmail: string | null; privateKey: string | null; projectId: string | null; savedAt: string | null };
   };
   // The PC helper: downloads YouTube videos the VM is blocked from, on your own PC.
   helper: { tokenHash: string | null; createdAt: string | null; lastSeenAt: string | null; lastError: string | null; done: number };
@@ -433,6 +503,8 @@ function empty(): Db {
     jobs: [],
     library: [],
     plan: defaultPlan(),
+    drive: defaultDrive(),
+    narration: defaultNarration(),
     ideas: [],
     keywords: defaultKeywords(),
     novaAi: defaultNovaAi(),
@@ -448,6 +520,7 @@ function empty(): Db {
       gemini: { apiKey: null, model: null },
       mail: { user: null, appPassword: null, savedAt: null },
       twitch: { clientId: null, clientSecret: null, savedAt: null },
+      drive: { clientEmail: null, privateKey: null, projectId: null, savedAt: null },
     },
     helper: { tokenHash: null, createdAt: null, lastSeenAt: null, lastError: null, done: 0 },
   };
@@ -474,6 +547,8 @@ async function load(): Promise<Db> {
       prefs: { ...base.prefs, ...(db.prefs || {}) },
       studio: { ...base.studio, ...(db.studio || {}) },
       plan: { ...base.plan, ...(db.plan || {}) },
+      drive: { ...base.drive, ...(db.drive || {}) },
+      narration: { ...base.narration, ...(db.narration || {}) },
       agent: { ...base.agent, ...(db.agent || {}) },
       mailbox: { ...base.mailbox, ...(db.mailbox || {}) },
       ideas: db.ideas || [],
@@ -485,6 +560,7 @@ async function load(): Promise<Db> {
         gemini: { ...base.secrets.gemini, ...(db.secrets?.gemini || {}) },
         mail: { ...base.secrets.mail, ...(db.secrets?.mail || {}) },
         twitch: { ...base.secrets.twitch, ...(db.secrets?.twitch || {}) },
+        drive: { ...base.secrets.drive, ...(db.secrets?.drive || {}) },
       },
       helper: { ...base.helper, ...(db.helper || {}) },
     } as Db;
@@ -521,6 +597,8 @@ export function withoutSecrets(db: Db): Db {
       instagram: { ...i, token: mark(i.token) },
       gemini: { ...gm, apiKey: mark(gm.apiKey) },
       mail: { ...db.secrets.mail, appPassword: mark(db.secrets.mail.appPassword) },
+      twitch: { ...db.secrets.twitch, clientSecret: mark(db.secrets.twitch.clientSecret) },
+      drive: { ...db.secrets.drive, privateKey: mark(db.secrets.drive.privateKey) },
     },
     // file locations on the VM stay on the VM
     library: db.library.map((c) => ({ ...c, file: c.file ? 'set' : null, preview: c.preview ? 'set' : null })),

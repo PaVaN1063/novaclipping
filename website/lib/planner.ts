@@ -33,10 +33,14 @@ const hh = (h: number) => String(h).padStart(2, '0');
 export const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
 
 /** Can this clip join the line by itself? */
-function eligible(p: PostPlan, c: LibraryClip, now: number) {
+function eligible(d: Db, c: LibraryClip, now: number) {
+  const p = d.plan;
   if (c.line || !c.file) return false;
   if (!['ready', 'confirm', 'approval'].includes(c.status)) return false;
   if (now - Date.parse(c.createdAt) > LINE_MAX_AGE) return false;
+  // Someone else's video from your Drive (Movies, Others): only once you approved it.
+  const job = d.jobs.find((j) => j.id === c.jobId);
+  if (job?.drive?.owner === 'others' && !c.safety?.override) return false;
   // Clips you approved yourself join whatever their score; the rest need minScore.
   const approvedByYou = c.status === 'ready' && !c.autoPending && !c.autoPosted && c.viralScore < 85;
   if (!approvedByYou && c.viralScore < p.minScore) return false;
@@ -57,7 +61,7 @@ const byLineOrder = (a: LibraryClip, b: LibraryClip) => (a.lineAt || '').localeC
 function assign(d: Db, now: number) {
   const p = d.plan;
   const today = ist(new Date(now));
-  const fresh = d.library.filter((c) => eligible(p, c, now)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || b.viralScore - a.viralScore);
+  const fresh = d.library.filter((c) => eligible(d, c, now)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || b.viralScore - a.viralScore);
   if (!fresh.length) return;
   const need = slotsAhead(p, today);
   const iso = new Date(now).toISOString();
@@ -65,7 +69,9 @@ function assign(d: Db, now: number) {
     const normal = lineOf(d, 'normal').length;
     const backups = lineOf(d, 'backup');
     const backupToday = backups.filter((b) => b.lineAt && istDayOf(b.lineAt) === today.day).length;
-    const spare = normal >= need && backups.length < p.backupMax && backupToday < p.backupPerDay;
+    // Night-time Google Drive videos fill the backups first; otherwise only spare clips go there.
+    const backupFirst = !!d.jobs.find((j) => j.id === c.jobId)?.backupFirst;
+    const spare = backups.length < p.backupMax && (backupFirst || (normal >= need && backupToday < p.backupPerDay));
     c.line = spare ? 'backup' : 'normal';
     c.lineAt = iso;
     c.status = 'ready';

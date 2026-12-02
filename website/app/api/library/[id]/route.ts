@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { isPlatform, type Platform } from '@/lib/platforms';
-import { updateDb } from '@/lib/store';
+import { NARRATION_STYLES, updateDb, type NarrationStyle } from '@/lib/store';
 import { deleteClipFiles, postNow } from '@/lib/studio-engine';
 
 type Body = {
-  action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit';
+  action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit' | 'narrate';
+  style?: string; // narrate: storyteller, making fun, love…
   platforms?: string[];
   at?: string | null; // ISO time; empty = as soon as possible (5-minute queue)
   force?: boolean; // "Post anyway" after a safety warning
@@ -42,9 +43,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         return null;
       case 'approve':
         if (!['confirm', 'approval', 'on_hold'].includes(c.status)) return 'This clip is already approved.';
+        // You checked it: a safety warning no longer stops the posting plan.
+        if (c.safety && c.safety.verdict !== 'pass') c.safety.override = true;
         c.status = 'ready';
         c.statusAt = now;
         return null;
+      case 'narrate': {
+        // Add (or redo) the AI narrator in a style; the clip waits until it is done.
+        if (['scheduled', 'posted', 'deleted'].includes(c.status) || !c.file) return 'This clip can’t be narrated now.';
+        const style = (body?.style || 'auto') as NarrationStyle;
+        if (!NARRATION_STYLES.includes(style)) return 'Unknown narrator style.';
+        c.narrationStyle = style;
+        c.narration = 'pending';
+        c.narrationTries = 0;
+        c.narrationAt = null;
+        c.line = null;
+        return null;
+      }
       case 'edit':
         if (body?.title !== undefined) c.title = String(body.title).trim().slice(0, 100) || c.title;
         if (body?.description !== undefined) c.description = String(body.description).slice(0, 2000);

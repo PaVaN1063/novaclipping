@@ -679,3 +679,18 @@ a.npill-in:hover { border-color: var(--accent); color: var(--text); transform: t
 .link-btn:hover { text-decoration: underline; }
 .link-btn:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 640px) { .plan-acts { flex-direction: column; align-items: flex-end; gap: 4px; } }
+
+/* Google Drive settings */
+.drive-email { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--border-2); border-radius: 12px; }
+.drive-email code { font-size: 13px; word-break: break-all; color: var(--heading); }
+.drive-table { display: flex; flex-direction: column; gap: 6px; }
+.drive-row { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(150px, 1.3fr) 60px 70px 60px; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+.drive-head { border: 0; padding-top: 0; padding-bottom: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.drive-files { grid-template-columns: minmax(160px, 2fr) minmax(120px, 1.2fr) auto auto; }
+@media (max-width: 640px) { .drive-row, .drive-files { grid-template-columns: 1fr 1fr; } .drive-head { display: none; } }
+
+/* AI narrator settings */
+.narr-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; flex-wrap: wrap; }
+.narr-script { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; }
+.narr-redo { display: flex; align-items: center; gap: 8px; }
+.narr-redo .select { min-height: 36px; padding: 4px 8px; font-size: 13px; }
