@@ -696,3 +696,7 @@ a.npill-in:hover { border-color: var(--accent); color: var(--text); transform: t
 .narr-redo .select { min-height: 36px; padding: 4px 8px; font-size: 13px; }
 .narr-player { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .narr-player audio { height: 36px; max-width: 100%; }
+
+/* Studio: job times (India time) */
+.st-times { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+.st-times b { font-weight: 600; color: var(--text); margin-right: 4px; }

@@ -18,6 +18,7 @@ type Clip = {
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number; createdAt: string;
+  startedAt?: string | null; finishedAt?: string | null; firstCreatedAt?: string | null; retries?: number;
   source: { kind: 'url'; url: string } | { kind: 'file'; fileName: string };
 };
 type Project = { id: string; name: string; createdAt: string };
@@ -47,8 +48,39 @@ const TABS: { key: string; label: string; statuses: Status[] }[] = [
 ];
 
 const GB = 1024 ** 3;
-const fmt = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+// India time, 12-hour clock: "Wed, 2 Dec, 5:22 pm"
+const fmt = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+/** "2 hr 4 min 45 sec" */
+function took(ms: number) {
+  const t = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return [h ? `${h} hr` : '', h || m ? `${m} min` : '', `${sec} sec`].filter(Boolean).join(' ');
+}
+const stoppedError = (e: string | null) => !!e && /lost this job|stopped|cancel/i.test(e);
+
+/** Created / started / finished times + how long it took (or has been running). */
+function JobTimes({ j }: { j: Job }) {
+  // Its own 1-second clock (only while running or waiting), so the rest of the page doesn't redraw.
+  const live = j.status === 'clipping' || j.status === 'sending' || j.status === 'waiting';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { if (!live) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [live]);
+  const created = j.firstCreatedAt || j.createdAt;
+  const start = j.startedAt ? Date.parse(j.startedAt) : null;
+  const end = j.finishedAt ? Date.parse(j.finishedAt) : null;
+  const endLabel = j.status === 'done' ? 'Completed' : stoppedError(j.error) ? 'Stopped' : 'Failed at';
+  return (
+    <div className="st-times">
+      <span><b>Created</b> {fmt(created)}</span>
+      {j.firstCreatedAt && j.retries ? <span><b>Retried</b> {fmt(j.createdAt)}{j.retries > 1 ? ` (${j.retries}×)` : ''}</span> : null}
+      {j.startedAt ? <span><b>Started</b> {fmt(j.startedAt)}</span> : null}
+      {end && (j.status === 'done' || j.status === 'failed') ? <span><b>{endLabel}</b> {fmt(j.finishedAt)}</span> : null}
+      {start && end ? <span><b>Time taken</b> {took(end - start)}</span>
+        : start && (j.status === 'clipping' || j.status === 'sending') ? <span><b>Running for</b> {took(now - start)}</span>
+        : j.status === 'waiting' ? <span><b>Waiting for</b> {took(now - Date.parse(j.createdAt))}</span> : null}
+    </div>
+  );
+}
 const tone = (n: number) => (n >= 85 ? 'hi' : n >= 70 ? 'mid' : 'lo');
 const platformName = (p: string) => (p === 'youtube' ? 'YouTube' : p === 'instagram' ? 'Instagram' : p);
 
@@ -159,6 +191,11 @@ export default function StudioApp() {
   const inProject = <T extends { projectId: string }>(list: T[]) => (project === 'all' ? list : list.filter((x) => x.projectId === project));
   const lib = useMemo(() => inProject(s?.library || []), [s, project]); // eslint-disable-line react-hooks/exhaustive-deps
   const jobs = useMemo(() => inProject(s?.jobs || []).slice().reverse(), [s, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Running / waiting / failed videos, plus the ones finished in the last 2 days (newest first).
+  const listed = useMemo(() => {
+    const recentDone = jobs.filter((j) => j.status === 'done' && j.finishedAt && Date.now() - Date.parse(j.finishedAt) < 2 * 86_400_000).slice(0, 10);
+    return [...jobs.filter((j) => j.status !== 'done'), ...recentDone];
+  }, [jobs]);
   const counts = Object.fromEntries(TABS.map((t) => [t.key, lib.filter((c) => t.statuses.includes(c.status)).length]));
 
   // Open the first tab that has something, until you pick one yourself.
@@ -365,34 +402,35 @@ export default function StudioApp() {
         ) : null}
       </section>
 
-      {jobs.filter((j) => j.status !== 'done').length ? (
+      {listed.length ? (
         <section className="card" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 18 }}>In progress</h2>
-          {jobs.filter((j) => j.status !== 'done').map((j) => (
+          <h2 style={{ fontSize: 18 }}>Videos</h2>
+          {listed.map((j) => (
             <div key={j.id} className="st-job">
               <div className="st-job-head">
                 <span><strong>{pname(j.projectId)}</strong> · <span className="muted">{j.source.kind === 'url' ? j.source.url : j.source.fileName}</span></span>
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? 'chip-warn' : 'chip-accent'}`}>
-                    {j.status === 'failed' ? 'Failed' : j.status === 'waiting' ? 'Waiting' : `${j.progress}%`}
+                  <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? 'chip-warn' : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
+                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? 'Waiting' : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}` : `${j.progress}%`}
                   </span>
                   <DetailsToggle open={!!openJobs[j.id]} onClick={() => setOpenJobs((o) => ({ ...o, [j.id]: !o[j.id] }))} />
                 </span>
               </div>
               {j.status === 'failed' ? (
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span className="error" style={{ fontSize: 13 }}>{j.error}</span>
+                  <span className="error" style={{ fontSize: 13 }}><b>Error:</b> {j.error}</span>
                   <span style={{ display: 'flex', gap: 8 }}>
                     <button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, { action: 'retry' }, 'POST').then(load)}>Retry</button>
                     <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE').then(load)}>Remove</button>
                   </span>
                 </div>
-              ) : (
+              ) : j.status === 'done' ? null : (
                 <>
                   <span className="progress"><span style={{ width: `${j.progress}%` }} /></span>
                   <span className="hint">{j.status === 'waiting' ? 'Waits for another project to finish' : j.stage || 'Working'}</span>
                 </>
               )}
+              <JobTimes j={j} />
               {openJobs[j.id] ? <JobDetails jobId={j.id} running={j.status === 'clipping' || j.status === 'sending'} /> : null}
             </div>
           ))}

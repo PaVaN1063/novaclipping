@@ -384,7 +384,7 @@ export async function runStudio() {
       st = (await (await studioFetch(`/api/status/${job.studioJobId}`)).json()) as StudioStatus;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (/not found/i.test(msg)) await updateDb((d) => { const j = d.jobs.find((x) => x.id === job.id); if (j) { j.status = 'failed'; j.error = 'The clipping engine lost this job (it restarted). Start it again.'; } });
+      if (/not found/i.test(msg)) await updateDb((d) => { const j = d.jobs.find((x) => x.id === job.id); if (j) { j.status = 'failed'; j.error = 'The clipping engine lost this job (it restarted). Start it again.'; j.finishedAt = new Date().toISOString(); } });
       continue;
     }
     if (st.status === 'failed') {

@@ -26,6 +26,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const j = d.jobs.find((x) => x.id === id);
     if (!j || j.status !== 'failed') return false;
     j.status = 'waiting'; j.studioJobId = null; j.error = null; j.progress = 0; j.stage = null;
+    j.firstCreatedAt = j.firstCreatedAt || j.createdAt; // "Created" keeps the first time
+    j.retries = (j.retries || 0) + 1;
     j.startedAt = null; j.finishedAt = null; j.createdAt = new Date().toISOString();
     return true;
   });

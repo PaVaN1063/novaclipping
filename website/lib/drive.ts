@@ -224,9 +224,9 @@ export async function runDrive() {
     return;
   }
 
-  // 4) Every night at 12 AM: one video per channel.
+  // 4) Every night at the pick time (default 12 AM): one video per channel.
   const day = istDay();
-  if (istHour() !== 0 || fresh.drive.lastRunDay === day) return;
+  if (istHour() !== (fresh.drive.pickHour ?? 0) || fresh.drive.lastRunDay === day) return;
   await updateDb((d) => { d.drive.lastRunDay = day; });
   await nightly(day);
 }

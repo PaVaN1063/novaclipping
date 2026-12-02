@@ -151,6 +151,8 @@ export type StudioJob = {
   drive?: { fileId: string; owner: 'own' | 'others'; channel: string; category: string | null; path: string } | null; // picked from your Google Drive Raw folder
   backupFirst?: boolean; // its clips fill the backup pool before the hourly line
   narrationStyle?: NarrationStyle | null; // narrator style for this video's clips (null = the default)
+  firstCreatedAt?: string | null; // when it was first added (createdAt moves on a retry)
+  retries?: number;
 };
 
 // Google Drive: Nova Clipping → <channel> → [category] → [My game / Others] → Raw / Clipped / Failed
@@ -190,9 +192,10 @@ export type DriveState = {
   othersCursor: number; // takes turns across the "Others" folders
   emptySince: string | null; // India date the Raw folders were first found empty
   lastEmptyMailAt: string | null;
+  pickHour: number; // India time hour of the nightly pick (0 = 12 AM)
 };
 export function defaultDrive(): DriveState {
-  return { enabled: true, channels: ['Clipdose'], rootId: null, lastScanAt: null, lastError: null, sources: [], files: [], lastRunDay: null, othersCursor: 0, emptySince: null, lastEmptyMailAt: null };
+  return { enabled: true, channels: ['Clipdose'], rootId: null, lastScanAt: null, lastError: null, sources: [], files: [], lastRunDay: null, othersCursor: 0, emptySince: null, lastEmptyMailAt: null, pickHour: 0 };
 }
 
 // Why Nova may post clips of a video someone else made.
