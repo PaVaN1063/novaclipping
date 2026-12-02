@@ -4,7 +4,7 @@
 // deletes or changes your videos.
 import { createSign } from 'crypto';
 import { createWriteStream } from 'fs';
-import { Readable } from 'stream';
+import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { readDb } from './store';
 
@@ -113,7 +113,7 @@ export async function download(fileId: string, dest: string): Promise<number> {
     throw new Error(`Download from Drive failed (${r.status})${j.error?.message ? `: ${j.error.message}` : ''}`);
   }
   let n = 0;
-  const counter = new (await import('stream')).Transform({ transform(c: Buffer, _e, cb) { n += c.length; cb(null, c); } });
+  const counter = new Transform({ transform(c: Buffer, _e, cb) { n += c.length; cb(null, c); } });
   await pipeline(Readable.fromWeb(r.body as import('stream/web').ReadableStream), counter, createWriteStream(dest));
   return n;
 }
