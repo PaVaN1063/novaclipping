@@ -372,6 +372,8 @@ export async function runMontages() {
     db = await readDb();
   }
   if (db.jobs.some((j) => j.status === 'clipping' || j.status === 'sending')) return;
+  // Songs you added go before automatic montages (one heavy job at a time on the VM).
+  if ((db.songs || []).some((s) => s.state === 'waiting' || ['downloading', 'listening', 'making'].includes(s.state) || (s.state === 'done' && s.redo?.length))) return;
   const job = db.jobs.find((j) => j.status === 'done' && (!j.montage || j.montage.state === 'retry') && j.studioJobId && (j.finishedAt || j.createdAt) >= since);
   if (!job) return;
   g.__montaging = true;

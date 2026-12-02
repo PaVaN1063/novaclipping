@@ -26,7 +26,8 @@ export async function GET() {
     lastRunDay: dr.lastRunDay,
     pickHour: dr.pickHour ?? 0,
     sources: dr.sources.map(({ key, channel, category, owner, raw, clipped, failed }) => ({ key, channel, category, owner, raw, clipped, failed })),
-    files: dr.files.slice(0, 15).map(({ name, sourceKey, state, tries, error, at, size }) => ({ name, sourceKey, state, tries, error, at, size })),
+    files: dr.files.slice(0, 15).map(({ name, sourceKey, state, tries, error, at, size, got, jobId }) => ({ name, sourceKey, state, tries, error, at, size, got: got || 0, jobId })),
+    busy: !!(globalThis as { __driveBusy?: boolean }).__driveBusy,
   });
 }
 

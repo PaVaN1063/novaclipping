@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import DeleteBatchButton from '@/components/DeleteBatchButton';
+import DriveStatus from '@/components/DriveStatus';
 import InsightsPanel from '@/components/InsightsPanel';
 import { IconInstagram, IconPlay, IconPlus, IconYouTube } from '@/components/Icons';
 import { fmtDate, fmtWhen } from '@/lib/format';
@@ -61,6 +62,8 @@ export default async function Dashboard() {
       </div>
 
       <InsightsPanel />
+
+      <DriveStatus compact />
 
       <div className="pill-group">
         <span className="pill-group-k">Posting</span>

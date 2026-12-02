@@ -13,7 +13,22 @@ export async function GET() {
   const user = await currentUser();
   if (!user || user.user === 'studio') return unauthorized();
   const db = await readDb();
+  // Why a song is still waiting (songs run one at a time, only when normal clipping is idle).
+  const clipping = db.jobs.find((j) => j.status === 'clipping' || j.status === 'sending');
+  const montaging = db.jobs.find((j) => j.montage && ['pending', 'finding', 'rendering'].includes(j.montage.state));
+  const active = (db.songs || []).find((s) => ['downloading', 'listening', 'making'].includes(s.state) || (s.state === 'done' && s.redo?.length));
+  const queue = (db.songs || []).filter((s) => s.state === 'waiting').sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((s) => s.id);
+  const t = (x: string | null | undefined) => (x || 'a video').slice(0, 60);
+  const why = (id: string) => {
+    const n = queue.indexOf(id) + 1;
+    const pos = n > 1 ? ` (#${n} in line)` : '';
+    if (active && active.id !== id) return `Waiting for the song “${t(active.title || active.name)}” to finish${pos}`;
+    if (clipping) return `Waiting — Studio is clipping “${t(clipping.sourceTitle)}” (songs start when it is free)${pos}`;
+    if (montaging) return `Waiting — montages of “${t(montaging.sourceTitle)}” are being made (the song starts right after)${pos}`;
+    return n > 1 ? `Waiting${pos}` : 'Starting within a minute…';
+  };
   const songs = (db.songs || []).filter((s) => s.state !== 'removed').map((s) => ({
+    startedAt: s.startedAt || null, why: s.state === 'waiting' ? why(s.id) : null,
     id: s.id, name: s.name, from: s.from, channel: s.channel, state: s.state, step: s.step, title: s.title, movie: s.movie,
     language: s.language, languageName: s.languageName, mood: s.mood, style: s.style, lines: s.lines, parts: s.parts,
     made: s.made, total: s.total, redo: s.redo, tries: s.tries, error: s.error, createdAt: s.createdAt, doneAt: s.doneAt,
