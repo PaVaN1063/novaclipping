@@ -181,7 +181,9 @@ async function importClips(job: StudioJob, st: StudioStatus): Promise<Omit<Libra
       watermarked: await isWatermarked(file),
     });
   }
-  // Campaign footage: ad disclosure first, the campaign's hashtags, paid-promotion label.
+  // Good English titles (translated when the clip AI wrote Hindi, Telugu…), never "#ad" in the title.
+  await import('./titles').then(({ polishTitles }) => polishTitles(out, { sourceTitle: job.sourceTitle })).catch(() => {});
+  // Campaign footage: ad disclosure in the description, the campaign's hashtags, paid-promotion label.
   // Creative Commons: credit the creator (CC BY requires it).
   if (job.permit?.kind === 'campaign') {
     const camp = (await readDb()).novaAi.campaigns.find((x) => x.id === job.permit!.campaignId);
@@ -189,7 +191,6 @@ async function importClips(job: StudioJob, st: StudioStatus): Promise<Omit<Libra
       const disc = camp.disclosure.trim();
       const tags = tagsIn(camp.hashtags);
       for (const c of out) {
-        if (disc && !c.title.toLowerCase().startsWith(disc.toLowerCase())) c.title = `${disc} ${c.title}`.slice(0, 100);
         c.description = [disc ? `${disc} · Paid partnership: ${camp.name}` : `Paid partnership: ${camp.name}`, stripTags(camp.hashtags), c.description].filter(Boolean).join('\n');
         c.hashtags = Array.from(new Set([...tags, ...c.hashtags])).slice(0, 15);
         c.campaignId = camp.id;
@@ -441,6 +442,15 @@ export async function runStudio() {
 
   // 4c) AI narrator for silent gameplay: voice-over + captions (runs in the background), before the safety check
   await import('./narrate').then(({ runNarration }) => runNarration()).catch((e) => console.error('[nova-narrate]', e));
+
+  // 4e) Once: take "#ad" out of the titles of clips still waiting to post (it stays in the description)
+  if (!(await readDb()).adTitlesFixed) {
+    const { stripAd } = await import('./titles');
+    await updateDb((d) => {
+      for (const c of d.library) if (!['posted', 'deleted'].includes(c.status) && stripAd(c.title) !== c.title) c.title = stripAd(c.title).slice(0, 100) || c.title;
+      d.adTitlesFixed = true;
+    });
+  }
 
   // 4d) Highlight montages: finished videos with 6+ great moments get 2–5 montages (in the background)
   await import('./montage').then(({ runMontages }) => runMontages()).catch((e) => console.error('[nova-montage]', e));
