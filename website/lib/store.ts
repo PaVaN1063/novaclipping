@@ -155,6 +155,8 @@ export type StudioJob = {
   paused?: boolean; // a waiting video you paused: it stays in line but doesn't start
   pausedAt?: string | null;
   retries?: number;
+  // Highlight montages made from this video after its clips (none when there were too few moments)
+  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed'; total: number; made: number; moments: number; error: string | null; at: string } | null;
 };
 
 // Google Drive: Nova Clipping → <channel> → [category] → [My game / Others] → Raw / Clipped / Failed
@@ -353,6 +355,8 @@ export type LibraryClip = {
   narrationScript?: string | null;
   narrationTries?: number;
   narrationAt?: string | null;
+  // A highlight montage (several best moments joined, with effects + sounds) instead of one clip
+  montage?: { moments: number; labels: string[] } | null;
 };
 
 export type NarrationStyle = 'auto' | 'story' | 'funny' | 'love' | 'hype' | 'mystery' | 'kids';
@@ -505,6 +509,7 @@ export type Db = {
   };
   // The PC helper: downloads YouTube videos the VM is blocked from, on your own PC.
   helper: { tokenHash: string | null; createdAt: string | null; lastSeenAt: string | null; lastError: string | null; done: number };
+  montageSince?: string | null; // videos finished after this get montages (older ones are left alone)
 };
 
 export const DATA_DIR = path.join(process.cwd(), 'data');

@@ -442,6 +442,9 @@ export async function runStudio() {
   // 4c) AI narrator for silent gameplay: voice-over + captions (runs in the background), before the safety check
   await import('./narrate').then(({ runNarration }) => runNarration()).catch((e) => console.error('[nova-narrate]', e));
 
+  // 4d) Highlight montages: finished videos with 6+ great moments get 2–5 montages (in the background)
+  await import('./montage').then(({ runMontages }) => runMontages()).catch((e) => console.error('[nova-montage]', e));
+
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
 

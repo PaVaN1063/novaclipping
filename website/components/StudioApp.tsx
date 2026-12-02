@@ -14,12 +14,14 @@ type Clip = {
   preview: string | null; download: string | null; original: string | null; watermarked: boolean | null;
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
   autoPending: boolean; confirmCode: string | null; size: number;
+  montage?: { moments: number; labels: string[] } | null;
 };
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number; createdAt: string;
   startedAt?: string | null; finishedAt?: string | null; firstCreatedAt?: string | null; retries?: number; paused?: boolean; pausedAt?: string | null;
   source: { kind: 'url'; url: string } | { kind: 'file'; fileName: string };
+  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed'; total: number; made: number; moments: number; error: string | null } | null;
 };
 type Project = { id: string; name: string; createdAt: string };
 type State = {
@@ -111,6 +113,7 @@ export default function StudioApp() {
   const [err, setErr] = useState('');
   const [project, setProject] = useState<string>('all');
   const [tab, setTab] = useState('needs');
+  const [kind, setKind] = useState<'all' | 'clips' | 'montages'>('all');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [newName, setNewName] = useState('');
   const [adding, setAdding] = useState(false);
@@ -205,7 +208,9 @@ export default function StudioApp() {
     if (first) setTab(first.key);
   }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const montageCount = lib.filter((c) => c.montage && c.status !== 'deleted').length;
   const shown = lib.filter((c) => TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
+    .filter((c) => (kind === 'all' ? true : kind === 'montages' ? !!c.montage : !c.montage))
     .sort((a, b) => (tab === 'all' ? b.createdAt.localeCompare(a.createdAt) : b.currentScore - a.currentScore));
   const shownBytes = shown.reduce((n, c) => n + (c.size || 0), 0);
   const deletable = (c: Clip) => ['posted', 'on_hold', 'ready', 'approval', 'confirm'].includes(c.status);
@@ -411,7 +416,7 @@ export default function StudioApp() {
                 <span><strong>{pname(j.projectId)}</strong> · <span className="muted">{j.source.kind === 'url' ? j.source.url : j.source.fileName}</span></span>
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? (j.paused ? '' : 'chip-warn') : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
-                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}` : `${j.progress}%`}
+                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}${j.montage?.made ? ` · 🎬 ${j.montage.made} montage${j.montage.made === 1 ? '' : 's'}` : ''}` : `${j.progress}%`}
                   </span>
                   {j.status === 'waiting' ? (
                     <>
@@ -440,7 +445,16 @@ export default function StudioApp() {
                     <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE').then(load)}>Remove</button>
                   </span>
                 </div>
-              ) : j.status === 'done' ? null : (
+              ) : j.status === 'done' ? (
+                j.montage && ['pending', 'finding', 'rendering'].includes(j.montage.state) ? (
+                  <>
+                    <span className="progress"><span style={{ width: `${j.montage.state === 'rendering' && j.montage.total ? Math.round((j.montage.made / j.montage.total) * 100) : j.montage.state === 'finding' ? 8 : 2}%` }} /></span>
+                    <span className="hint">🎬 {j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>
+                  </>
+                ) : j.montage?.state === 'skipped' || j.montage?.state === 'failed' ? (
+                  <span className="hint">🎬 {j.montage.state === 'failed' ? 'Montages failed: ' : 'No montages: '}{j.montage.error}</span>
+                ) : null
+              ) : (
                 <>
                   <span className="progress"><span style={{ width: `${j.progress}%` }} /></span>
                   <span className="hint">{j.status === 'waiting' ? (j.paused ? `Paused${j.pausedAt ? ` at ${fmt(j.pausedAt)}` : ''} — it won’t start until you press ▶` : 'Waits for another project to finish') : j.stage || 'Working'}</span>
@@ -461,6 +475,15 @@ export default function StudioApp() {
             </button>
           ))}
         </div>
+        {montageCount ? (
+          <div className="st-kind" role="group" aria-label="Show">
+            {(['all', 'clips', 'montages'] as const).map((k) => (
+              <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+                {k === 'all' ? 'All' : k === 'clips' ? 'Clips' : `🎬 Montages · ${montageCount}`}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         {tab === 'all' && shown.length ? (
           <div className="st-allbar">
@@ -480,6 +503,7 @@ export default function StudioApp() {
                 {c.status !== 'deleted' ? (
                   <div className="st-video">
                     {c.preview ? <video src={c.preview} controls preload="metadata" playsInline /> : <span>Making preview…</span>}
+                    {c.montage ? <span className="st-montage" title={c.montage.labels.join(' → ')}>🎬 Montage · {c.montage.moments} moments</span> : null}
                     <div className="st-score">
                       <span>Viral score <b className={tone(c.viralScore)}>{c.viralScore}</b>/100</span>
                       {c.status !== 'posted' && c.currentScore !== c.viralScore ? <span>Now <b className={tone(c.currentScore)}>{c.currentScore}</b>/100</span> : null}
