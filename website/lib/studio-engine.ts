@@ -461,6 +461,8 @@ export async function runStudio() {
   void import('./ideas').then(({ runIdeasIfDue }) => runIdeasIfDue()).catch((e) => console.error('[nova-ideas]', e));
   // Nova AI: daily research + Auto-pilot picks, and "submit now" emails for campaign posts.
   void import('./nova-ai').then(async ({ runNovaAiIfDue, campaignAlerts }) => { await campaignAlerts(); await runNovaAiIfDue(); }).catch((e) => console.error('[nova-ai]', e));
+  // Once a day: re-read Content Rewards campaigns (budget left, paused, pay changes) and email what changed.
+  void import('./contentrewards').then(({ checkCampaignsIfDue }) => checkCampaignsIfDue()).catch((e) => console.error('[nova-cr]', e));
 
   // 9) Previews (one per tick, so clipping keeps the CPU)
   await makeOnePreview().catch((e) => console.error('[nova-preview]', e));

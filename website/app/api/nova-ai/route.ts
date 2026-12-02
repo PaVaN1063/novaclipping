@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
+import { checkCampaignsIfDue, importCr } from '@/lib/contentrewards';
 import { autoPick, clipCampaign, clipCandidate, novaAiBusy, startManualDiscover } from '@/lib/nova-ai';
 import { newId, readDb, updateDb, type Campaign } from '@/lib/store';
 import { accessToken } from '@/lib/youtube';
@@ -125,6 +126,15 @@ export async function POST(req: Request) {
         });
         return ok({ id });
       }
+      case 'campaign-import': {
+        // Add (or refresh) a campaign from its Content Rewards link: name, pay, budget, rules.
+        const r = await importCr(clean(b.url, 500));
+        return ok({ id: r.id, created: r.created, name: r.name });
+      }
+      case 'campaign-check':
+        // Re-read every Content Rewards campaign now (it also runs by itself once a day).
+        await checkCampaignsIfDue(true);
+        return ok();
       case 'campaign-delete':
         await updateDb((d) => { d.novaAi.campaigns = d.novaAi.campaigns.filter((x) => x.id !== b.id); });
         return ok();

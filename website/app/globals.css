@@ -700,3 +700,16 @@ a.npill-in:hover { border-color: var(--accent); color: var(--text); transform: t
 /* Studio: job times (India time) */
 .st-times { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); }
 .st-times b { font-weight: 600; color: var(--text); margin-right: 4px; }
+
+/* Nova AI: Content Rewards live numbers */
+.cr-import { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 14px; }
+.cr-import-row { display: flex; gap: 8px; flex: 2; min-width: 280px; flex-wrap: wrap; }
+.cr-import-row .input { flex: 1; min-width: 220px; }
+.cr-live { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.cr-live-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cr-bar { display: block; height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.cr-bar > span { display: block; height: 100%; border-radius: 99px; background: #22c55e; }
+.cr-bar.warn > span { background: #f59e0b; }
+.cr-bar.bad > span { background: #ef4444; }
+.cr-rates { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip-muted { opacity: 0.55; }
