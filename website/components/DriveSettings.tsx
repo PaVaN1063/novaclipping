@@ -7,7 +7,7 @@ type Source = { key: string; channel: string; category: string | null; owner: 'o
 type FileRow = { name: string; sourceKey: string; state: string; tries: number; error: string | null; at: string; size: number };
 type Status = {
   set: boolean; email: string | null; savedAt: string | null; enabled: boolean; channels: string[]; found: boolean;
-  lastScanAt: string | null; lastError: string | null; lastRunDay: string | null; sources: Source[]; files: FileRow[];
+  lastScanAt: string | null; lastError: string | null; lastRunDay: string | null; pickHour: number; sources: Source[]; files: FileRow[];
 };
 
 const STATE: Record<string, [string, string]> = {
@@ -17,6 +17,7 @@ const STATE: Record<string, [string, string]> = {
   retry: ['chip-warn', 'Will retry'],
   failed: ['chip-danger', 'Failed'],
 };
+const hourName = (h: number) => (h === 0 ? '12 AM (midnight)' : h === 12 ? '12 PM (noon)' : `${h % 12} ${h < 12 ? 'AM' : 'PM'}`);
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 // Google Drive: the robot account's key, the folder tree it found, and what it clipped.
@@ -58,7 +59,7 @@ export default function DriveSettings() {
         <div style={{ flex: 1, minWidth: 220 }}>
           <h2 style={{ fontSize: 18 }}>Google Drive (raw videos)</h2>
           <span className="muted" style={{ fontSize: 14 }}>
-            Every night at 12 AM Nova takes one video from a <b>Raw</b> folder in <b>Nova Clipping → {st?.channels.join(', ') || 'Clipdose'}</b>, clips it (your “My …” folders first), then moves it to <b>Clipped</b>. Its clips fill your backups first.
+            Every day at {hourName(st?.pickHour ?? 0)} (India time) Nova takes one video from a <b>Raw</b> folder in <b>Nova Clipping → {st?.channels.join(', ') || 'Clipdose'}</b>, clips it (your “My …” folders first), then moves it to <b>Clipped</b>. Its clips fill your backups first.
           </span>
         </div>
         <span className={`chip ${chip[0]}`}>{chip[1]}</span>
@@ -86,6 +87,14 @@ export default function DriveSettings() {
         <button type="button" className="btn btn-ghost" disabled={busy || !st?.set} onClick={() => act({ action: 'settings', enabled: !st?.enabled })}>{st?.enabled === false ? 'Turn nightly on' : 'Pause nightly'}</button>
         <button type="button" className="btn btn-ghost" disabled={busy || !st?.set} onClick={remove}>Disconnect</button>
       </div>
+      {st?.set ? (
+        <label className="field" style={{ maxWidth: 320 }}>
+          <span>Start clipping the day’s video at (India time)</span>
+          <select className="select" value={st.pickHour ?? 0} disabled={busy} onChange={(e) => act({ action: 'settings', pickHour: Number(e.target.value) })}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourName(h)}</option>)}
+          </select>
+        </label>
+      ) : null}
 
       {st?.sources.length ? (
         <div className="drive-table">

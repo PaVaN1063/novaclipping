@@ -24,12 +24,13 @@ export async function GET() {
     lastScanAt: dr.lastScanAt,
     lastError: dr.lastError,
     lastRunDay: dr.lastRunDay,
+    pickHour: dr.pickHour ?? 0,
     sources: dr.sources.map(({ key, channel, category, owner, raw, clipped, failed }) => ({ key, channel, category, owner, raw, clipped, failed })),
     files: dr.files.slice(0, 15).map(({ name, sourceKey, state, tries, error, at, size }) => ({ name, sourceKey, state, tries, error, at, size })),
   });
 }
 
-type Body = { action?: 'save' | 'remove' | 'scan' | 'clip-now' | 'settings'; key?: string; enabled?: boolean };
+type Body = { action?: 'save' | 'remove' | 'scan' | 'clip-now' | 'settings'; key?: string; enabled?: boolean; pickHour?: number };
 
 export async function POST(req: Request) {
   if (!(await currentUser())) return unauthorized();
@@ -62,6 +63,10 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, message: await clipOneNow() });
       case 'settings':
         if (typeof b.enabled === 'boolean') await updateDb((d) => { d.drive.enabled = b.enabled!; });
+        if (b.pickHour !== undefined) {
+          if (!Number.isInteger(b.pickHour) || b.pickHour < 0 || b.pickHour > 23) return badRequest('Pick an hour.');
+          await updateDb((d) => { d.drive.pickHour = b.pickHour!; });
+        }
         return NextResponse.json({ ok: true, message: 'Saved.' });
       default:
         return badRequest('Unknown action.');
