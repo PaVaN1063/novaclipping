@@ -36,24 +36,29 @@ type G = { __songBusy?: boolean; __songScanAt?: number };
 const g = globalThis as unknown as G;
 
 // ---------- looks (one per mood) -------------------------------------------------------------
-
+//
+// The song's own video fills the screen; on top of it, layers by mood: a colour grade, a slow
+// zoom, a moving light wash in the mood's colours, film grain or beat bars, a vignette and a
+// soft dark fade behind the lyrics. Lyric fonts are their own (never the normal clip fonts).
 type Look = {
   name: string;
-  bg: 'video' | 'gradient' | 'cover' | 'bars';
-  c0: string; c1: string; // background colours (gradient / bars)
+  c0: string; c1: string; // light-wash colours
+  grade: string; // colour grade for the mood (eq gamma per colour)
+  wash: number; // opacity of the light wash
+  grain: boolean; bars: boolean;
   hi: string; // colour of the sung word (RRGGBB)
   font: string; italic?: boolean; // English letters
   teFont: string; hiFont: string; // Telugu / Hindi letters
   size: number;
 };
 const LOOKS: Record<SongMood, Look> = {
-  love: { name: 'Pink glow · flowing gradient', bg: 'gradient', c0: '0xff5f9e', c1: '0x6a11cb', hi: 'FFD6EC', font: 'Pacifico', teFont: 'Mallanna', hiFont: 'Kalam', size: 76 },
-  sad: { name: 'Blue night · blurred video', bg: 'video', c0: '0x0f2027', c1: '0x2c5364', hi: '9CD3FF', font: 'Playfair Display', italic: true, teFont: 'Noto Sans Telugu', hiFont: 'Noto Sans Devanagari', size: 74 },
-  mass: { name: 'Fire · beat bars', bg: 'bars', c0: '0x1a0000', c1: '0xff4b1f', hi: 'FFD000', font: 'Anton', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 92 },
-  party: { name: 'Neon · beat bars', bg: 'bars', c0: '0x12002e', c1: '0x0072ff', hi: 'FF3CF0', font: 'Poppins', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 84 },
-  melody: { name: 'Soft cover · waveform', bg: 'cover', c0: '0x1d2b64', c1: '0xf8cdda', hi: 'FFE9A8', font: 'Dancing Script', teFont: 'Mallanna', hiFont: 'Kalam', size: 84 },
-  devotional: { name: 'Golden light · gradient', bg: 'gradient', c0: '0xf7971e', c1: '0x8e0e00', hi: 'FFF3B0', font: 'Montserrat', teFont: 'Ramabhadra', hiFont: 'Kalam', size: 78 },
-  happy: { name: 'Sunny · flowing gradient', bg: 'gradient', c0: '0xf9d423', c1: '0xff4e50', hi: 'FFFFFF', font: 'Poppins', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 80 },
+  love: { name: 'Pink glow · grain', c0: '0xff5f9e', c1: '0x6a11cb', grade: 'gamma_r=1.08:gamma_b=1.05', wash: 0.24, grain: true, bars: false, hi: 'FFD6EC', font: 'Pacifico', teFont: 'Mallanna', hiFont: 'Kalam', size: 76 },
+  sad: { name: 'Blue night · grain', c0: '0x0f2027', c1: '0x2c5364', grade: 'gamma_r=0.95:gamma_b=1.12:saturation=0.95', wash: 0.30, grain: true, bars: false, hi: '9CD3FF', font: 'Playfair Display', italic: true, teFont: 'Noto Sans Telugu', hiFont: 'Noto Sans Devanagari', size: 74 },
+  mass: { name: 'Fire · beat bars', c0: '0xff4b1f', c1: '0x1a0000', grade: 'gamma_r=1.12:gamma_g=1.02:gamma_b=0.9', wash: 0.22, grain: false, bars: true, hi: 'FFD000', font: 'Anton', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 92 },
+  party: { name: 'Neon · beat bars', c0: '0xff3cf0', c1: '0x0072ff', grade: 'gamma_r=1.05:gamma_b=1.08', wash: 0.22, grain: false, bars: true, hi: 'FF3CF0', font: 'Poppins', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 84 },
+  melody: { name: 'Soft dream · grain', c0: '0xf8cdda', c1: '0x1d2b64', grade: 'gamma_r=1.03:gamma_b=1.04', wash: 0.20, grain: true, bars: false, hi: 'FFE9A8', font: 'Dancing Script', teFont: 'Mallanna', hiFont: 'Kalam', size: 84 },
+  devotional: { name: 'Golden light', c0: '0xf7971e', c1: '0x8e0e00', grade: 'gamma_r=1.1:gamma_g=1.04:gamma_b=0.9', wash: 0.24, grain: false, bars: false, hi: 'FFF3B0', font: 'Montserrat', teFont: 'Ramabhadra', hiFont: 'Kalam', size: 78 },
+  happy: { name: 'Sunny glow', c0: '0xf9d423', c1: '0xff4e50', grade: 'gamma_r=1.05:gamma_g=1.04', wash: 0.20, grain: false, bars: false, hi: 'FFFFFF', font: 'Poppins', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 80 },
 };
 export const lookFor = (mood: SongMood | null) => LOOKS[mood || 'melody'];
 
@@ -222,24 +227,22 @@ const bgr = (rgb: string) => `&H00${rgb.slice(4, 6)}${rgb.slice(2, 4)}${rgb.slic
 const assText = (s: string) => s.replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
 
 /** Karaoke subtitles: the line being sung (words light up), the next line dimmed below it, the song name on top. */
-export function lyricAss(lines: SongLine[], part: { first: number; last: number; start: number; end: number }, look: Look, script: 'native' | 'roman', language: string, header: string) {
+export function lyricAss(lines: SongLine[], part: { first: number; last: number; start: number; end: number }, look: Look, script: 'native' | 'roman', language: string) {
   const font = script === 'roman' || language === 'en' ? look.font : language === 'te' ? look.teFont : language === 'hi' ? look.hiFont : 'Noto Sans';
   const latin = font === look.font;
   const size = latin ? look.size : Math.round(look.size * 0.9);
-  const y = look.bg === 'video' ? 1180 : look.bg === 'cover' ? 1270 : 900;
+  const y = 1290; // lower part of the screen, over the dark fade (the watermark stays on top)
   const italic = latin && look.italic ? -1 : 0;
   const head = [
     '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', 'ScaledBorderAndShadow: yes', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Cur,${font},${size},${bgr(look.hi)},&H00FFFFFF,&H00101010,&H78000000,-1,${italic},0,0,100,100,0,0,1,4,3,5,80,80,0,1`,
+    `Style: Cur,${font},${size},${bgr(look.hi)},&H00FFFFFF,&H00101010,&H96000000,-1,${italic},0,0,100,100,0,0,1,5,3,5,80,80,0,1`,
     `Style: Next,${font},${Math.round(size * 0.62)},&H8CFFFFFF,&H8CFFFFFF,&H90000000,&H00000000,0,${italic},0,0,100,100,0,0,1,2,0,5,100,100,0,1`,
-    `Style: Head,Montserrat,40,&H30FFFFFF,&H30FFFFFF,&H90000000,&H00000000,-1,0,0,0,100,100,2,0,1,2,0,8,80,80,110,1`,
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
   const ev: string[] = [];
   const len = part.end - part.start;
-  if (header) ev.push(`Dialogue: 0,${ts(0)},${ts(len)},Head,,0,0,0,,${assText(header)}`);
   for (let i = part.first; i <= part.last; i++) {
     const l = lines[i];
     const text = assText(script === 'roman' ? l.roman : l.native);
@@ -264,38 +267,51 @@ export function lyricAss(lines: SongLine[], part: { first: number; last: number;
   return [...head, ...ev].join('\n') + '\n';
 }
 
-/** Render one lyric clip. */
+/** Render one lyric clip: the song video full screen + mood layers + karaoke lyrics. */
 export async function renderLyricClip(o: {
   src: string; hasVideo: boolean; part: { start: number; end: number }; look: Look; ass: string; out: string; work: string;
 }) {
   const { src, part, look, out, work } = o;
   const d = Math.min(MAX_CLIP, part.end - part.start);
-  const assFile = path.join(work, `${path.basename(out, '.mp4')}.ass`);
+  const D = d.toFixed(2);
+  const base = path.basename(out, '.mp4');
+  const assFile = path.join(work, `${base}.ass`);
   await fs.writeFile(assFile, o.ass, 'utf8');
-  const bg = !o.hasVideo && (look.bg === 'video' || look.bg === 'cover') ? 'gradient' : look.bg;
-  const grad = `gradients=s=540x960:c0=${look.c0}:c1=${look.c1}:x0=0:y0=0:x1=540:y1=960:speed=0.015:d=${d.toFixed(2)}:r=30,scale=${W}:${H},vignette=PI/5`;
-  const inputs = ['-ss', part.start.toFixed(2), '-t', d.toFixed(2), '-i', src];
-  let graph: string;
-  if (bg === 'video') {
-    graph = `[0:v]fps=30,scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=10:2,scale=${W}:${H},eq=brightness=-0.28:saturation=1.25,setsar=1[bg];` +
-      `[0:v]fps=30,scale=1000:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:240[v0]`;
-  } else if (bg === 'cover') {
-    const pic = path.join(work, 'cover.jpg');
-    await run('ffmpeg', ['-y', '-ss', (part.start + d / 3).toFixed(2), '-i', src, '-frames:v', '1', '-q:v', '3', pic]).catch(() => run('ffmpeg', ['-y', '-i', src, '-frames:v', '1', '-q:v', '3', pic]));
-    inputs.push('-loop', '1', '-framerate', '30', '-t', d.toFixed(2), '-i', pic);
-    graph = `[1:v]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,scale=${W}:${H},eq=brightness=-0.3:saturation=1.3,setsar=1[bg];` +
-      `[1:v]scale=860:860:force_original_aspect_ratio=increase,crop=860:860,setsar=1[sq];[bg][sq]overlay=(W-w)/2:230[b1];` +
-      `[0:a]asplit[av][ab];[av]showwaves=s=${W - 200}x120:mode=cline:rate=30:colors=0x${look.hi}@0.85,format=rgba,setsar=1[wv];[b1][wv]overlay=100:1110:format=auto:shortest=1[v0]`;
-  } else if (bg === 'bars') {
-    graph = `${grad},setsar=1[g];[0:a]asplit[av][ab];[av]showcqt=s=${W}x460:r=30:bar_v=10:sono_h=0:axis=0,colorkey=black:0.15:0.1,format=rgba,setsar=1[fq];[g][fq]overlay=0:${H - 520}:format=auto:shortest=1[v0]`;
-  } else {
-    graph = `${grad},setsar=1[v0]`;
+  // one picture for the dark fade behind the lyrics, a little at the top, and the vignette
+  const fade = path.join(work, 'fade.png');
+  if (!(await fs.stat(fade).catch(() => null))) {
+    const lower = '0.78*clip((Y/H-0.48)/0.4\\,0\\,1)';
+    const top = '0.35*clip((0.14-Y/H)/0.14\\,0\\,1)';
+    const vig = '0.55*clip((hypot((X/W-0.5)*2\\,(Y/H-0.5)*2)/1.414-0.55)/0.45\\,0\\,1)';
+    await run('ffmpeg', ['-y', '-f', 'lavfi', '-i', `color=black:s=${W}x${H}:d=1,format=rgba,geq=r=0:g=0:b=0:a='255*max(max(${lower}\\,${top})\\,${vig})'`, '-frames:v', '1', fade]);
   }
+  const inputs = ['-ss', part.start.toFixed(2), '-t', D, '-i', src, '-loop', '1', '-framerate', '30', '-t', D, '-i', fade];
+  const wash = `gradients=s=270x480:c0=${look.c0}:c1=${look.c1}:x0=0:y0=0:x1=270:y1=480:speed=0.02:d=${D}:r=30,format=rgba,colorchannelmixer=aa=${look.wash},scale=${W}:${H},format=yuva420p`;
+  const parts: string[] = [];
+  if (o.hasVideo) {
+    // the song video, filling the frame, slowly zooming in, graded for the mood
+    parts.push(`[0:v]fps=30,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},` +
+      `scale=w='${W}*(1+0.06*t/${D})':h=-2:eval=frame,crop=${W}:${H},setsar=1,` +
+      `eq=saturation=1.15:contrast=1.06:brightness=-0.03:${look.grade}[v1]`);
+  } else {
+    parts.push(`gradients=s=540x960:c0=${look.c0}:c1=${look.c1}:x0=0:y0=0:x1=540:y1=960:speed=0.015:d=${D}:r=30,scale=${W}:${H},setsar=1[v1]`);
+  }
+  parts.push(`${wash}[wash];[v1][wash]overlay=0:0:format=yuv420[v2]`);
+  let last = 'v2';
+  let audio = '[0:a]';
+  if (look.bars) {
+    parts.push(`[0:a]asplit[av][ab];[av]showcqt=s=${W}x300:r=30:bar_v=8:sono_h=0:axis=0,colorkey=black:0.15:0.1,format=rgba,colorchannelmixer=aa=0.55,format=yuva420p,setsar=1[fq];[${last}][fq]overlay=0:${H - 300}:format=yuv420:shortest=1[v3]`);
+    last = 'v3';
+    audio = '[ab]';
+  }
+  parts.push(`[1:v]format=yuva420p[fd];[${last}][fd]overlay=0:0:format=yuv420:shortest=1[v4]`);
+  last = 'v4';
+  parts.push(`[${last}]${look.grain ? 'noise=alls=6:allf=t' : 'null'}[v5]`);
   const esc = assFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-  const ain = bg === 'bars' || bg === 'cover' ? '[ab]' : '[0:a]';
-  graph += `;[v0]ass='${esc}',format=yuv420p[vout];${ain}aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, d - 1.2).toFixed(2)}:d=1.2[aout]`;
+  parts.push(`[v5]ass='${esc}',format=yuv420p[vout]`);
+  parts.push(`${audio}aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, d - 1.2).toFixed(2)}:d=1.2[aout]`);
   await run('ffmpeg', [
-    '-y', ...inputs, '-filter_complex', graph, '-map', '[vout]', '-map', '[aout]', '-t', d.toFixed(2),
+    '-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', D,
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-r', '30', '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', out,
   ]);
   await fs.unlink(assFile).catch(() => {});
@@ -342,7 +358,7 @@ async function makeClips(songId: string, only: number[] | null) {
     const versions = versionsFor(song.language, song.languageName);
     const parts = song.parts.filter((p) => !only || only.includes(p.n));
     const total = parts.length * versions.length;
-    await setSong(song.id, { state: 'making', made: 0, total, step: `Making clip 1/${total}` });
+    await setSong(song.id, { state: 'making', made: 0, total, style: look.name, step: `Making clip 1/${total}` });
     const words = await titlesFor(song, parts);
     let made = 0;
     for (let pi = 0; pi < parts.length; pi++) {
@@ -350,8 +366,7 @@ async function makeClips(songId: string, only: number[] | null) {
       for (const v of versions) {
         await setSong(song.id, { step: `Making clip ${made + 1}/${total} · part ${p.n} · ${v.label}` });
         const out = path.join(OUT_DIR, `${song.id}-p${p.n}-${v.version}-${Date.now().toString(36)}.mp4`);
-        const header = song.title ? `${song.title}${song.movie ? ` · ${song.movie}` : ''}` : '';
-        const ass = lyricAss(song.lines, p, look, v.script, (song.language || 'en').toLowerCase(), header);
+        const ass = lyricAss(song.lines, p, look, v.script, (song.language || 'en').toLowerCase());
         await renderLyricClip({ src: song.file!, hasVideo: song.hasVideo, part: p, look, ass, out, work });
         const st = await fs.stat(out);
         const t = words[pi];

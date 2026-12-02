@@ -444,6 +444,17 @@ export async function runStudio() {
   await import('./narrate').then(({ runNarration }) => runNarration()).catch((e) => console.error('[nova-narrate]', e));
 
   // 4e) Once: take "#ad" out of the titles of clips still waiting to post (it stays in the description)
+  // Once: montages and lyric clips that could not get the watermark (they live outside the engine's folder) try again.
+  if (!(await readDb()).wmHereFixed) {
+    const out = path.resolve(STUDIO_OUTPUT);
+    const redo = (await readDb()).library.filter((c) => c.file && c.watermarked === false && !path.resolve(c.file).startsWith(out + path.sep));
+    for (const c of redo) await fs.unlink(c.file + '.wmfail').catch(() => {});
+    await updateDb((d) => {
+      for (const c of d.library) if (redo.some((r) => r.id === c.id)) c.watermarked = undefined;
+      d.wmHereFixed = true;
+    });
+  }
+
   if (!(await readDb()).adTitlesFixed) {
     const { stripAd } = await import('./titles');
     await updateDb((d) => {
