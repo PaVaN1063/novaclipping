@@ -27,6 +27,8 @@ const MIME: Record<string, string> = {
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
   '.mkv': 'video/x-matroska',
   '.m4v': 'video/mp4',
 };

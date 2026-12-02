@@ -356,8 +356,23 @@ export async function runMontages() {
   if (!db.montageSince) { await updateDb((d) => { d.montageSince = new Date().toISOString(); }); db = await readDb(); }
   const since = db.montageSince!;
   // Not while clips are being made (2 CPU cores): wait until nothing is clipping.
+  // Nova restarted (an update) while montages were being made: start that video again (3 tries).
+  const cut = db.jobs.filter((j) => j.montage && ['pending', 'finding', 'rendering'].includes(j.montage.state));
+  if (cut.length) {
+    const half = db.library.filter((c) => c.montage && cut.some((j) => j.id === c.jobId) && !['posted', 'scheduled'].includes(c.status));
+    for (const c of half) if (c.file) await fs.unlink(c.file).catch(() => {});
+    await updateDb((d) => {
+      d.library = d.library.filter((c) => !half.some((h) => h.id === c.id));
+      for (const j of d.jobs) {
+        if (!j.montage || !cut.some((x) => x.id === j.id)) continue;
+        const tries = (j.montage.tries || 0) + 1;
+        j.montage = { ...j.montage, state: tries >= 3 ? 'failed' : 'retry', made: 0, tries, error: tries >= 3 ? 'Stopped 3 times by Nova restarting.' : null, at: new Date().toISOString() };
+      }
+    });
+    db = await readDb();
+  }
   if (db.jobs.some((j) => j.status === 'clipping' || j.status === 'sending')) return;
-  const job = db.jobs.find((j) => j.status === 'done' && !j.montage && j.studioJobId && (j.finishedAt || j.createdAt) >= since);
+  const job = db.jobs.find((j) => j.status === 'done' && (!j.montage || j.montage.state === 'retry') && j.studioJobId && (j.finishedAt || j.createdAt) >= since);
   if (!job) return;
   g.__montaging = true;
   await setState(job.id, { state: 'pending' });

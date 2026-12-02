@@ -455,6 +455,9 @@ export async function runStudio() {
   // 4d) Highlight montages: finished videos with 6+ great moments get 2–5 montages (in the background)
   await import('./montage').then(({ runMontages }) => runMontages()).catch((e) => console.error('[nova-montage]', e));
 
+  // 4f) Songs page: lyric clips from full video songs (one song at a time, in the background)
+  await import('./songs').then(({ runSongs }) => runSongs()).catch((e) => console.error('[nova-songs]', e));
+
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
 

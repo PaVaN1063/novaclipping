@@ -21,7 +21,7 @@ type Job = {
   progress: number; stage: string | null; error: string | null; clipCount: number; createdAt: string;
   startedAt?: string | null; finishedAt?: string | null; firstCreatedAt?: string | null; retries?: number; paused?: boolean; pausedAt?: string | null;
   source: { kind: 'url'; url: string } | { kind: 'file'; fileName: string };
-  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed'; total: number; made: number; moments: number; error: string | null } | null;
+  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed' | 'retry'; total: number; made: number; moments: number; error: string | null } | null;
 };
 type Project = { id: string; name: string; createdAt: string };
 type State = {
@@ -446,7 +446,7 @@ export default function StudioApp() {
                   </span>
                 </div>
               ) : j.status === 'done' ? (
-                j.montage && ['pending', 'finding', 'rendering'].includes(j.montage.state) ? (
+                j.montage && ['pending', 'finding', 'rendering', 'retry'].includes(j.montage.state) ? (
                   <>
                     <span className="progress"><span style={{ width: `${j.montage.state === 'rendering' && j.montage.total ? Math.round((j.montage.made / j.montage.total) * 100) : j.montage.state === 'finding' ? 8 : 2}%` }} /></span>
                     <span className="hint">🎬 {j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>

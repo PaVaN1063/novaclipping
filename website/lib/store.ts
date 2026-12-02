@@ -156,7 +156,7 @@ export type StudioJob = {
   pausedAt?: string | null;
   retries?: number;
   // Highlight montages made from this video after its clips (none when there were too few moments)
-  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed'; total: number; made: number; moments: number; error: string | null; at: string } | null;
+  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed' | 'retry'; total: number; made: number; moments: number; error: string | null; at: string; tries?: number } | null;
 };
 
 // Google Drive: Nova Clipping → <channel> → [category] → [My game / Others] → Raw / Clipped / Failed
@@ -357,6 +357,8 @@ export type LibraryClip = {
   narrationAt?: string | null;
   // A highlight montage (several best moments joined, with effects + sounds) instead of one clip
   montage?: { moments: number; labels: string[] } | null;
+  // A lyric clip from the Songs page: which song, which part (1–4) and which version (te, te-en, hi, hi-en, en…)
+  song?: { songId: string; part: number; version: string; label: string } | null;
 };
 
 export type NarrationStyle = 'auto' | 'story' | 'funny' | 'love' | 'hype' | 'mystery' | 'kids';
@@ -511,6 +513,45 @@ export type Db = {
   helper: { tokenHash: string | null; createdAt: string | null; lastSeenAt: string | null; lastError: string | null; done: number };
   adTitlesFixed?: boolean; // "#ad" was taken out of the titles of clips made before
   montageSince?: string | null; // videos finished after this get montages (older ones are left alone)
+  songs?: Song[];
+  songsDrive?: { lastScanAt: string | null; lastError: string | null };
+};
+
+// ---------- Songs page: lyric clips from full video songs ----------------------------------
+export type SongMood = 'love' | 'sad' | 'mass' | 'party' | 'melody' | 'devotional' | 'happy';
+export const SONG_MOODS: SongMood[] = ['love', 'sad', 'mass', 'party', 'melody', 'devotional', 'happy'];
+/** One sung line: native = the song's own script (Telugu, Hindi…), roman = in English letters (Tinglish, Hinglish). */
+export type SongLine = { start: number; end: number; native: string; roman: string };
+/** One clip-sized part of the song (≤ 60 s): lines first..last. */
+export type SongPart = { n: number; first: number; last: number; start: number; end: number; score: number };
+export type Song = {
+  id: string;
+  name: string; // file name or what you typed
+  from: 'drive' | 'upload';
+  driveFileId: string | null;
+  channel: string | null;
+  uploadId: string | null;
+  file: string | null; // the copy on the VM (kept 7 days for lyric fixes)
+  hasVideo: boolean;
+  duration: number | null;
+  state: 'waiting' | 'downloading' | 'listening' | 'making' | 'done' | 'failed' | 'removed';
+  step: string | null;
+  title: string | null; // the song's name as Gemini heard it
+  movie: string | null;
+  language: string | null; // te, hi, en or another code
+  languageName: string | null;
+  mood: SongMood | null;
+  style: string | null; // the look Nova picked for this mood
+  lines: SongLine[];
+  parts: SongPart[];
+  made: number;
+  total: number;
+  redo: number[]; // parts to make again after you fixed their lyrics
+  tries: number;
+  error: string | null;
+  createdAt: string;
+  doneAt: string | null;
+  at: string;
 };
 
 export const DATA_DIR = path.join(process.cwd(), 'data');
