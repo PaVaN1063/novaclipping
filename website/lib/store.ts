@@ -276,7 +276,49 @@ export type LibraryClip = {
   campaignId?: string | null; // made from a clipping campaign's footage
   paidPromo?: boolean; // sponsored: YouTube's paid-promotion label is turned on
   overlay?: 'pending' | 'done' | 'failed'; // the campaign's required overlay image (none needed: unset)
+  // The posting plan: 'normal' = waits for its hourly slot, 'backup' = kept for days nothing else goes out.
+  line?: 'normal' | 'backup' | null;
+  lineAt?: string | null;
 };
+
+// Daily posting plan (India time): one clip an hour from startHour to endHour on
+// YouTube + Instagram. A few spare clips are kept as backups; when an hour has
+// nothing to post (no new clips, a clipping error) or a post fails, a backup
+// goes out every backupGapHours instead.
+export type PlanSlot = {
+  key: string; // "2026-12-02 09" (India time) or "backup <iso>"
+  at: string;
+  kind: 'normal' | 'backup' | 'empty';
+  libraryId: string | null;
+  postClipId: string | null;
+  title: string | null;
+  result: 'pending' | 'posted' | 'failed' | 'none';
+  note: string | null;
+};
+export type PostPlan = {
+  enabled: boolean;
+  platforms: Platform[];
+  startHour: number; // first slot, e.g. 9 = 9 AM
+  endHour: number; // last slot, e.g. 21 = 9 PM
+  backupMax: number; // backups kept at most
+  backupPerDay: number; // spare clips moved into the backups each day (when there are plenty)
+  backupGapHours: number;
+  minScore: number; // clips under this viral score are not posted by themselves
+  lastSlot: string | null;
+  lastBackupAt: string | null;
+  needBackup: boolean; // a normal post failed: send a backup at the next chance
+  mode: 'normal' | 'backup';
+  modeSince: string | null;
+  mailedDay: string | null; // "backups are going out" email (once a day)
+  slots: PlanSlot[];
+};
+export function defaultPlan(): PostPlan {
+  return {
+    enabled: true, platforms: ['youtube', 'instagram'], startHour: 9, endHour: 21, backupMax: 12, backupPerDay: 3,
+    backupGapHours: 2, minScore: 50, lastSlot: null, lastBackupAt: null, needBackup: false, mode: 'normal', modeSince: null,
+    mailedDay: null, slots: [],
+  };
+}
 
 // Content ideas from the ideas agent (trending research + AI).
 export type IdeaRef = { title: string; url: string; channel: string; views: number | null; publishedAt: string | null };
@@ -347,6 +389,7 @@ export type Db = {
   jobs: StudioJob[];
   library: LibraryClip[];
   studio: StudioPrefs;
+  plan: PostPlan;
   ideas: IdeaRun[];
   agent: AgentPrefs;
   keywords: Keyword[];
@@ -389,6 +432,7 @@ function empty(): Db {
     projects: [],
     jobs: [],
     library: [],
+    plan: defaultPlan(),
     ideas: [],
     keywords: defaultKeywords(),
     novaAi: defaultNovaAi(),
@@ -429,6 +473,7 @@ async function load(): Promise<Db> {
       autopilot: { ...base.autopilot, ...(db.autopilot || {}) },
       prefs: { ...base.prefs, ...(db.prefs || {}) },
       studio: { ...base.studio, ...(db.studio || {}) },
+      plan: { ...base.plan, ...(db.plan || {}) },
       agent: { ...base.agent, ...(db.agent || {}) },
       mailbox: { ...base.mailbox, ...(db.mailbox || {}) },
       ideas: db.ideas || [],

@@ -38,6 +38,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         if (c.status === 'scheduled' || c.status === 'posted' || c.status === 'deleted') return 'This clip can’t be put on hold now.';
         c.status = 'on_hold';
         c.statusAt = now;
+        c.line = null;
         return null;
       case 'approve':
         if (!['confirm', 'approval', 'on_hold'].includes(c.status)) return 'This clip is already approved.';
