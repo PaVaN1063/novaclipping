@@ -156,7 +156,7 @@ export type StudioJob = {
   pausedAt?: string | null;
   retries?: number;
   // Highlight montages made from this video after its clips (none when there were too few moments)
-  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed'; total: number; made: number; moments: number; error: string | null; at: string } | null;
+  montage?: { state: 'pending' | 'finding' | 'rendering' | 'done' | 'skipped' | 'failed' | 'retry'; total: number; made: number; moments: number; error: string | null; at: string; tries?: number } | null;
 };
 
 // Google Drive: Nova Clipping → <channel> → [category] → [My game / Others] → Raw / Clipped / Failed

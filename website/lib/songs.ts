@@ -500,6 +500,24 @@ export async function runSongs() {
       await setSong(s.id, { file: null });
     }
   }
+  // Nova restarted (an update) in the middle of a song: start it again (counts as a try).
+  const cut = songs.filter((s) => ['downloading', 'listening', 'making'].includes(s.state));
+  if (cut.length) {
+    const half = db.library.filter((c) => c.song && cut.some((s) => s.id === c.song!.songId) && !['posted', 'scheduled', 'deleted'].includes(c.status));
+    for (const c of half) if (c.file) await fs.unlink(c.file).catch(() => {});
+    await updateDb((d) => {
+      d.library = d.library.filter((c) => !half.some((h) => h.id === c.id));
+      for (const s of d.songs || []) {
+        if (!cut.some((x) => x.id === s.id)) continue;
+        s.tries += 1;
+        s.state = s.tries >= MAX_TRIES ? 'failed' : 'waiting';
+        s.step = null;
+        s.error = s.tries >= MAX_TRIES ? 'Stopped 3 times by Nova restarting.' : null;
+        s.at = new Date().toISOString();
+      }
+    });
+    return;
+  }
   if (db.jobs.some((j) => j.status === 'clipping' || j.status === 'sending')) return;
   if ((globalThis as { __montaging?: boolean }).__montaging) return;
   const redo = songs.find((s) => s.state === 'done' && s.redo.length && s.file);
