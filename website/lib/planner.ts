@@ -160,7 +160,10 @@ export async function runPlan() {
 
     if (newHour) {
       p.lastSlot = key;
-      const next = lineOf(d, 'normal').filter((c) => postable(c).ok).sort(byLineOrder)[0];
+      // Montages are kept for the evening (7–9 PM, when most people watch); clips go first in the day.
+      const ready = lineOf(d, 'normal').filter((c) => postable(c).ok).sort(byLineOrder);
+      const evening = t.hour >= 19;
+      const next = ready.find((c) => (evening ? !!c.montage : !c.montage)) || ready[0];
       if (next) {
         const err = send(d, next, 'normal', key);
         if (!err) {
@@ -228,7 +231,7 @@ export async function runPlan() {
 export function planView(d: Db) {
   const p = d.plan;
   const t = ist();
-  const pick = (c: LibraryClip) => ({ id: c.id, title: c.title, score: c.viralScore, createdAt: c.createdAt, lineAt: c.lineAt || null, preview: !!c.preview });
+  const pick = (c: LibraryClip) => ({ id: c.id, title: c.title, score: c.viralScore, createdAt: c.createdAt, lineAt: c.lineAt || null, preview: !!c.preview, montage: !!c.montage });
   const normal = lineOf(d, 'normal').sort(byLineOrder);
   const hours: { hour: number; label: string; state: 'done' | 'now' | 'next'; slot: PlanSlot | null }[] = [];
   for (let h = p.startHour; h <= p.endHour; h++) {

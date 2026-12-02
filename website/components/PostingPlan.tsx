@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAsk } from './Ask';
 
 type Slot = { key: string; at: string; kind: 'normal' | 'backup' | 'empty'; title: string | null; result: 'pending' | 'posted' | 'failed' | 'none'; note: string | null };
-type Item = { id: string; title: string; score: number; createdAt: string; lineAt: string | null; preview: boolean };
+type Item = { id: string; title: string; score: number; createdAt: string; lineAt: string | null; preview: boolean; montage?: boolean };
 type Settings = { enabled: boolean; platforms: string[]; startHour: number; endHour: number; backupMax: number; backupPerDay: number; backupGapHours: number; minScore: number };
 type View = {
   settings: Settings;
@@ -160,7 +160,7 @@ export default function PostingPlan() {
               {v.normal.map((c, i) => (
                 <li key={c.id}>
                   <span className="plan-score">{c.score}</span>
-                  <span className="plan-title">{c.title}</span>
+                  <span className="plan-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }}>🎬 Montage</span> : null}{c.title}</span>
                   <span className="plan-acts">
                     {i > 0 ? <button type="button" className="link-btn" disabled={busy} onClick={() => post({ action: 'first', id: c.id })}>Next</button> : <span className="hint">next</span>}
                     <button type="button" className="link-btn" disabled={busy} onClick={() => post({ action: 'to-backup', id: c.id })}>To backups</button>
@@ -178,7 +178,7 @@ export default function PostingPlan() {
               {v.backup.map((c) => (
                 <li key={c.id}>
                   <span className="plan-score">{c.score}</span>
-                  <span className="plan-title">{c.title}</span>
+                  <span className="plan-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }}>🎬 Montage</span> : null}{c.title}</span>
                   <span className="plan-acts">
                     <button type="button" className="link-btn" disabled={busy} onClick={() => post({ action: 'to-line', id: c.id })}>To line</button>
                     <button type="button" className="link-btn" disabled={busy} onClick={() => hold(c)}>Take out</button>

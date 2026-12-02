@@ -10,6 +10,7 @@ type Clip = {
   viralScore: number; status: ClipStatus; statusAt: string; createdAt: string;
   scheduledFor: string | null; postedAt: string | null; postedTo: string[];
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null } | null;
+  montage?: { moments: number; labels: string[] } | null;
 };
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
@@ -292,7 +293,7 @@ export default function LibraryApp() {
                     className={`lib-row${sel.has(c.id) ? ' on' : ''}${c.status === 'deleted' ? ' gone' : ''}`}>
                     <input type="checkbox" aria-label={`Select ${c.title}`} checked={sel.has(c.id)} onChange={() => toggle(c.id)} />
                     <div className="lib-main">
-                      <span className="lib-title">{c.title}</span>
+                      <span className="lib-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }} title={c.montage.labels.join(' → ')}>🎬 Montage</span> : null}{c.title}</span>
                       <span className="lib-meta">
                         <span>{projects.get(c.projectId) || 'No project'}</span>
                         {job ? <span title={sourceName(job)}>From: {sourceName(job).slice(0, 48)}</span> : null}
