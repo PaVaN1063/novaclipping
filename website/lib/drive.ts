@@ -66,7 +66,10 @@ export async function scanDrive(): Promise<DriveSource[]> {
 
 async function walk(folder: DriveItem, parts: string[], out: DriveSource[], depth: number) {
   const kids = await children(folder.id);
-  const subs = kids.filter((k) => isFolder(k) && !SPECIAL.includes(k.name.trim().toLowerCase()));
+  // Songs (Clipdose / Songs) have their own page and maker: the normal nightly pick leaves them alone.
+  const isSongs = (k: DriveItem) => depth === 0 && k.name.trim().toLowerCase() === 'songs';
+  const subs = kids.filter((k) => isFolder(k) && !SPECIAL.includes(k.name.trim().toLowerCase()) && !isSongs(k));
+  if (!subs.length && kids.some((k) => isFolder(k) && isSongs(k))) return;
   if (subs.length && depth < 4) {
     for (const s of subs) await walk(s, [...parts, s.name.trim()], out, depth + 1);
     return;

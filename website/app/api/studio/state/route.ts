@@ -18,7 +18,8 @@ export async function GET() {
   const s = await storage().catch(() => null);
 
   const library = await Promise.all(
-    db.library.map(async (c) => ({
+    // lyric clips live on the Songs page
+    db.library.filter((c) => !c.song).map(async (c) => ({
       id: c.id,
       projectId: c.projectId,
       jobId: c.jobId,

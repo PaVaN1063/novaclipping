@@ -41,6 +41,13 @@ function eligible(d: Db, c: LibraryClip, now: number) {
   // Someone else's video from your Drive (Movies, Others): only once you approved it.
   const job = d.jobs.find((j) => j.id === c.jobId);
   if (job?.drive?.owner === 'others' && !c.safety?.override) return false;
+  if (c.song) {
+    // Lyric clips: only once you approved them, and the two versions of a part (Telugu / Tinglish…) 2+ days apart.
+    if (c.status !== 'ready') return false;
+    const twin = d.library.some((x) => x.id !== c.id && x.song?.songId === c.song!.songId && x.song.part === c.song!.part &&
+      (x.line || x.status === 'scheduled' || (x.postedAt && now - Date.parse(x.postedAt) < 2 * 86_400_000)));
+    if (twin) return false;
+  }
   // Clips you approved yourself join whatever their score; the rest need minScore.
   const approvedByYou = c.status === 'ready' && !c.autoPending && !c.autoPosted && c.viralScore < 85;
   if (!approvedByYou && c.viralScore < p.minScore) return false;
