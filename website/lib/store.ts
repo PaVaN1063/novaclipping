@@ -517,13 +517,14 @@ export type Db = {
   montageSince?: string | null; // videos finished after this get montages (older ones are left alone)
   songs?: Song[];
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
+  songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
 };
 
 // ---------- Songs page: lyric clips from full video songs ----------------------------------
 export type SongMood = 'love' | 'sad' | 'mass' | 'party' | 'melody' | 'devotional' | 'happy';
 export const SONG_MOODS: SongMood[] = ['love', 'sad', 'mass', 'party', 'melody', 'devotional', 'happy'];
 /** One sung line: native = the song's own script (Telugu, Hindi…), roman = in English letters (Tinglish, Hinglish). */
-export type SongLine = { start: number; end: number; native: string; roman: string };
+export type SongLine = { start: number; end: number; native: string; roman: string; section?: 'verse' | 'chorus' | 'hook' | 'bridge' };
 /** One clip-sized part of the song (≤ 60 s): lines first..last. */
 export type SongPart = { n: number; first: number; last: number; start: number; end: number; score: number };
 export type Song = {

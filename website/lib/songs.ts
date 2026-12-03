@@ -7,16 +7,16 @@
 //  3. Nova picks 4 parts of up to 60 s (chorus first), cutting only between lines.
 //  4. Each part is made in every version: Telugu song → Telugu + Tinglish, Hindi song →
 //     Hindi + Hinglish, English song → English. 4 parts × 2 = 8 clips.
-//  5. The look (background, font, colours) follows the mood; lyric clips have their own
-//     fonts and backgrounds, never the ones normal clips use. Words light up as they are sung.
+//  5. Each part gets a bright look from its mood and its own display fonts; the lyrics move
+//     around the screen and stay off faces (see lyric-render.ts). Words light up as they are sung.
 //  6. The clips wait for your OK on the Songs page, then join the posting plan, with the
 //     two versions of a part at least 2 days apart.
-import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { deleteGeminiFile, uploadToGemini } from './ai';
 import { children, download, findRoot, isFolder, isVideo, makeFolder, moveFile, type DriveItem } from './gdrive';
 import { askJson } from './llm';
+import { lookFor, renderLyricClip, run, styleFor } from './lyric-render';
 import { sendMail } from './mail';
 import { APP_URL } from './role';
 import { emptySafety } from './safety';
@@ -29,38 +29,8 @@ const MAX_CLIP = 60;
 const MAX_TRIES = 3;
 const KEEP_SOURCE = 7 * 86_400_000; // the song file stays 7 days so lyric fixes can re-make clips
 const SCAN_EVERY = 30 * 60_000;
-const W = 1080;
-const H = 1920;
-
 type G = { __songBusy?: boolean; __songScanAt?: number };
 const g = globalThis as unknown as G;
-
-// ---------- looks (one per mood) -------------------------------------------------------------
-//
-// The song's own video fills the screen; on top of it, layers by mood: a colour grade, a slow
-// zoom, a moving light wash in the mood's colours, film grain or beat bars, a vignette and a
-// soft dark fade behind the lyrics. Lyric fonts are their own (never the normal clip fonts).
-type Look = {
-  name: string;
-  c0: string; c1: string; // light-wash colours
-  grade: string; // colour grade for the mood (eq gamma per colour)
-  wash: number; // opacity of the light wash
-  grain: boolean; bars: boolean;
-  hi: string; // colour of the sung word (RRGGBB)
-  font: string; italic?: boolean; // English letters
-  teFont: string; hiFont: string; // Telugu / Hindi letters
-  size: number;
-};
-const LOOKS: Record<SongMood, Look> = {
-  love: { name: 'Pink glow · grain', c0: '0xff5f9e', c1: '0x6a11cb', grade: 'gamma_r=1.08:gamma_b=1.05', wash: 0.24, grain: true, bars: false, hi: 'FFD6EC', font: 'Pacifico', teFont: 'Mallanna', hiFont: 'Kalam', size: 76 },
-  sad: { name: 'Blue night · grain', c0: '0x0f2027', c1: '0x2c5364', grade: 'gamma_r=0.95:gamma_b=1.12:saturation=0.95', wash: 0.30, grain: true, bars: false, hi: '9CD3FF', font: 'Playfair Display', italic: true, teFont: 'Noto Sans Telugu', hiFont: 'Noto Sans Devanagari', size: 74 },
-  mass: { name: 'Fire · beat bars', c0: '0xff4b1f', c1: '0x1a0000', grade: 'gamma_r=1.12:gamma_g=1.02:gamma_b=0.9', wash: 0.22, grain: false, bars: true, hi: 'FFD000', font: 'Anton', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 92 },
-  party: { name: 'Neon · beat bars', c0: '0xff3cf0', c1: '0x0072ff', grade: 'gamma_r=1.05:gamma_b=1.08', wash: 0.22, grain: false, bars: true, hi: 'FF3CF0', font: 'Poppins', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 84 },
-  melody: { name: 'Soft dream · grain', c0: '0xf8cdda', c1: '0x1d2b64', grade: 'gamma_r=1.03:gamma_b=1.04', wash: 0.20, grain: true, bars: false, hi: 'FFE9A8', font: 'Dancing Script', teFont: 'Mallanna', hiFont: 'Kalam', size: 84 },
-  devotional: { name: 'Golden light', c0: '0xf7971e', c1: '0x8e0e00', grade: 'gamma_r=1.1:gamma_g=1.04:gamma_b=0.9', wash: 0.24, grain: false, bars: false, hi: 'FFF3B0', font: 'Montserrat', teFont: 'Ramabhadra', hiFont: 'Kalam', size: 78 },
-  happy: { name: 'Sunny glow', c0: '0xf9d423', c1: '0xff4e50', grade: 'gamma_r=1.05:gamma_g=1.04', wash: 0.20, grain: false, bars: false, hi: 'FFFFFF', font: 'Poppins', teFont: 'Ramabhadra', hiFont: 'Yatra One', size: 80 },
-};
-export const lookFor = (mood: SongMood | null) => LOOKS[mood || 'melody'];
 
 /** The versions a song is made in. */
 export function versionsFor(language: string | null, languageName: string | null): { version: string; label: string; script: 'native' | 'roman' }[] {
@@ -73,19 +43,6 @@ export function versionsFor(language: string | null, languageName: string | null
 }
 
 // ---------- small helpers ---------------------------------------------------------------------
-
-function run(cmd: string, args: string[], timeoutMs = 1_200_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const p = spawn('nice', ['-n', '10', cmd, ...args]);
-    let out = '';
-    let err = '';
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (err = (err + d).slice(-3000)));
-    const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
-    p.on('error', (e) => { clearTimeout(t); reject(e); });
-    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(out) : reject(new Error(`${cmd} exited ${code}: ${err.trim().split('\n').slice(-3).join(' ')}`)); });
-  });
-}
 
 export async function probe(file: string) {
   const out = await run('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,disposition:format=duration', '-of', 'json', file], 60_000);
@@ -119,7 +76,7 @@ const lyricSchema = {
       type: 'ARRAY',
       items: {
         type: 'OBJECT',
-        properties: { start: { type: 'NUMBER' }, end: { type: 'NUMBER' }, native: { type: 'STRING' }, roman: { type: 'STRING' } },
+        properties: { start: { type: 'NUMBER' }, end: { type: 'NUMBER' }, native: { type: 'STRING' }, roman: { type: 'STRING' }, section: { type: 'STRING', enum: ['verse', 'chorus', 'hook', 'bridge'] } },
         required: ['start', 'end', 'native', 'roman'],
       },
     },
@@ -145,12 +102,13 @@ async function listen(song: Song, work: string, duration: number) {
       '  Leave out parts that are only music. Keep each line short (at most about 8 words; split longer phrases). A repeated chorus is listed every time it is sung.',
       '  native = the words exactly as sung, in the song’s own script (Telugu script for Telugu, Devanagari for Hindi, English as is).',
       '  roman = the same words in English letters the way people type them on phones (Tinglish / Hinglish), e.g. "nuvvante naaku istam". For English songs roman = native.',
+      '  section = verse, chorus, hook (the catchiest repeated line) or bridge.',
     ].join('\n');
     const r = await askJson<{ title: string; movie?: string; language: string; languageName?: string; mood: SongMood; lines: SongLine[] }>(
       db, prompt, lyricSchema, { video: { uri: f.uri, mimeType: f.mimeType || 'audio/mpeg' }, timeoutMs: 300_000 },
     );
     const lines = (r.data.lines || [])
-      .map((l) => ({ start: Number(l.start), end: Number(l.end), native: String(l.native || '').trim(), roman: String(l.roman || l.native || '').trim() }))
+      .map((l) => ({ start: Number(l.start), end: Number(l.end), native: String(l.native || '').trim(), roman: String(l.roman || l.native || '').trim(), ...(['verse', 'chorus', 'hook', 'bridge'].includes(String(l.section)) ? { section: l.section } : {}) }))
       .filter((l) => l.native && Number.isFinite(l.start) && Number.isFinite(l.end) && l.end > l.start && l.start >= 0 && l.start < duration)
       .map((l) => ({ ...l, end: Math.min(l.end, duration, l.start + 15) }))
       .sort((a, b) => a.start - b.start);
@@ -216,107 +174,6 @@ export function pickParts(lines: SongLine[], duration: number, want = PARTS): So
   });
 }
 
-// ---------- 3. making one clip ---------------------------------------------------------------
-
-const ts = (s: number) => {
-  const cs = Math.max(0, Math.round(s * 100));
-  const h = Math.floor(cs / 360000), m = Math.floor((cs % 360000) / 6000), sec = Math.floor((cs % 6000) / 100), c = cs % 100;
-  return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
-};
-const bgr = (rgb: string) => `&H00${rgb.slice(4, 6)}${rgb.slice(2, 4)}${rgb.slice(0, 2)}`;
-const assText = (s: string) => s.replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
-
-/** Karaoke subtitles: the line being sung (words light up), the next line dimmed below it, the song name on top. */
-export function lyricAss(lines: SongLine[], part: { first: number; last: number; start: number; end: number }, look: Look, script: 'native' | 'roman', language: string) {
-  const font = script === 'roman' || language === 'en' ? look.font : language === 'te' ? look.teFont : language === 'hi' ? look.hiFont : 'Noto Sans';
-  const latin = font === look.font;
-  const size = latin ? look.size : Math.round(look.size * 0.9);
-  const y = 1290; // lower part of the screen, over the dark fade (the watermark stays on top)
-  const italic = latin && look.italic ? -1 : 0;
-  const head = [
-    '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', 'ScaledBorderAndShadow: yes', '',
-    '[V4+ Styles]',
-    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Cur,${font},${size},${bgr(look.hi)},&H00FFFFFF,&H00101010,&H96000000,-1,${italic},0,0,100,100,0,0,1,5,3,5,80,80,0,1`,
-    `Style: Next,${font},${Math.round(size * 0.62)},&H8CFFFFFF,&H8CFFFFFF,&H90000000,&H00000000,0,${italic},0,0,100,100,0,0,1,2,0,5,100,100,0,1`,
-    '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-  ];
-  const ev: string[] = [];
-  const len = part.end - part.start;
-  for (let i = part.first; i <= part.last; i++) {
-    const l = lines[i];
-    const text = assText(script === 'roman' ? l.roman : l.native);
-    if (!text) continue;
-    const next = i < part.last ? lines[i + 1] : null;
-    const t0 = Math.max(0, l.start - part.start - 0.15);
-    const t1 = Math.min(len, next ? Math.min(next.start - part.start - 0.15, l.end - part.start + 1.2) : l.end - part.start + 1.0);
-    if (t1 <= t0 + 0.2) continue;
-    // each word lights up in its share of the line's time (longer words take longer)
-    const words = text.split(' ');
-    const weights = words.map((w) => Array.from(w).length + 1);
-    const sum = weights.reduce((a, b) => a + b, 0);
-    const total = Math.max(10, Math.round((l.end - l.start) * 100));
-    const lead = Math.max(0, Math.round((l.start - part.start - t0) * 100));
-    const k = words.map((w, n) => `{\\kf${Math.max(1, Math.round((weights[n] / sum) * total))}}${w}`).join(' ');
-    ev.push(`Dialogue: 1,${ts(t0)},${ts(t1)},Cur,,0,0,0,,{\\pos(${W / 2},${y})\\fad(140,120)}{\\k${lead}}${k}`);
-    if (next) {
-      const nt = assText(script === 'roman' ? next.roman : next.native);
-      if (nt) ev.push(`Dialogue: 0,${ts(t0)},${ts(t1)},Next,,0,0,0,,{\\pos(${W / 2},${y + Math.round(size * 2.6)})\\fad(140,120)}${nt}`);
-    }
-  }
-  return [...head, ...ev].join('\n') + '\n';
-}
-
-/** Render one lyric clip: the song video full screen + mood layers + karaoke lyrics. */
-export async function renderLyricClip(o: {
-  src: string; hasVideo: boolean; part: { start: number; end: number }; look: Look; ass: string; out: string; work: string;
-}) {
-  const { src, part, look, out, work } = o;
-  const d = Math.min(MAX_CLIP, part.end - part.start);
-  const D = d.toFixed(2);
-  const base = path.basename(out, '.mp4');
-  const assFile = path.join(work, `${base}.ass`);
-  await fs.writeFile(assFile, o.ass, 'utf8');
-  // one picture for the dark fade behind the lyrics, a little at the top, and the vignette
-  const fade = path.join(work, 'fade.png');
-  if (!(await fs.stat(fade).catch(() => null))) {
-    const lower = '0.78*clip((Y/H-0.48)/0.4\\,0\\,1)';
-    const top = '0.35*clip((0.14-Y/H)/0.14\\,0\\,1)';
-    const vig = '0.55*clip((hypot((X/W-0.5)*2\\,(Y/H-0.5)*2)/1.414-0.55)/0.45\\,0\\,1)';
-    await run('ffmpeg', ['-y', '-f', 'lavfi', '-i', `color=black:s=${W}x${H}:d=1,format=rgba,geq=r=0:g=0:b=0:a='255*max(max(${lower}\\,${top})\\,${vig})'`, '-frames:v', '1', fade]);
-  }
-  const inputs = ['-ss', part.start.toFixed(2), '-t', D, '-i', src, '-loop', '1', '-framerate', '30', '-t', D, '-i', fade];
-  const wash = `gradients=s=270x480:c0=${look.c0}:c1=${look.c1}:x0=0:y0=0:x1=270:y1=480:speed=0.02:d=${D}:r=30,format=rgba,colorchannelmixer=aa=${look.wash},scale=${W}:${H},format=yuva420p`;
-  const parts: string[] = [];
-  if (o.hasVideo) {
-    // the song video, filling the frame, slowly zooming in, graded for the mood
-    parts.push(`[0:v]fps=30,scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},` +
-      `scale=w='${W}*(1+0.06*t/${D})':h=-2:eval=frame,crop=${W}:${H},setsar=1,` +
-      `eq=saturation=1.15:contrast=1.06:brightness=-0.03:${look.grade}[v1]`);
-  } else {
-    parts.push(`gradients=s=540x960:c0=${look.c0}:c1=${look.c1}:x0=0:y0=0:x1=540:y1=960:speed=0.015:d=${D}:r=30,scale=${W}:${H},setsar=1[v1]`);
-  }
-  parts.push(`${wash}[wash];[v1][wash]overlay=0:0:format=yuv420[v2]`);
-  let last = 'v2';
-  let audio = '[0:a]';
-  if (look.bars) {
-    parts.push(`[0:a]asplit[av][ab];[av]showcqt=s=${W}x300:r=30:bar_v=8:sono_h=0:axis=0,colorkey=black:0.15:0.1,format=rgba,colorchannelmixer=aa=0.55,format=yuva420p,setsar=1[fq];[${last}][fq]overlay=0:${H - 300}:format=yuv420:shortest=1[v3]`);
-    last = 'v3';
-    audio = '[ab]';
-  }
-  parts.push(`[1:v]format=yuva420p[fd];[${last}][fd]overlay=0:0:format=yuv420:shortest=1[v4]`);
-  last = 'v4';
-  parts.push(`[${last}]${look.grain ? 'noise=alls=6:allf=t' : 'null'}[v5]`);
-  const esc = assFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-  parts.push(`[v5]ass='${esc}',format=yuv420p[vout]`);
-  parts.push(`${audio}aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, d - 1.2).toFixed(2)}:d=1.2[aout]`);
-  await run('ffmpeg', [
-    '-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', D,
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-r', '30', '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', out,
-  ]);
-  await fs.unlink(assFile).catch(() => {});
-}
-
 // ---------- titles ---------------------------------------------------------------------------
 
 async function titlesFor(song: Song, parts: SongPart[]) {
@@ -325,7 +182,7 @@ async function titlesFor(song: Song, parts: SongPart[]) {
   const prompt = [
     `Lyric video Shorts of the song “${song.title || song.name}”${song.movie ? ` from ${song.movie}` : ''} (${song.languageName || song.language}, mood: ${song.mood}).`,
     ...parts.map((p) => `Part ${p.n}: “${song.lines.slice(p.first, p.last + 1).map((l) => l.roman).join(' / ').slice(0, 220)}”`),
-    'For EACH part, in ENGLISH only: a title of 35–60 characters with the song name and a feeling hook (e.g. "Nuvvunte Chalu Lyrics 🎵 This Line Hits Different"), at most one emoji, no hashtags;',
+    'For EACH part, in ENGLISH only: a title of 35–60 characters with the song name and a feeling hook (e.g. "Nuvvunte Chalu Lyrics 🎵 This Line Hits Different"), at most one emoji, no hashtags, no brackets and no language name;',
     'a 1–2 sentence description ending with "Follow for daily lyric edits!"; and 5–7 hashtags without spaces including #lyrics, #shorts and the language songs tag (e.g. #telugusongs).',
   ].join('\n');
   try {
@@ -351,14 +208,13 @@ async function makeClips(songId: string, only: number[] | null) {
       const heard = await listen(song, work, info.duration);
       const parts = pickParts(heard.lines, info.duration);
       if (!parts.length) throw new Error('No part of the song was long enough for a clip.');
-      await setSong(song.id, { ...heard, style: lookFor(heard.mood).name, parts });
+      await setSong(song.id, { ...heard, style: styleFor(heard.mood), parts });
       song = (await readDb()).songs!.find((s) => s.id === songId)!;
     }
-    const look = lookFor(song.mood);
     const versions = versionsFor(song.language, song.languageName);
     const parts = song.parts.filter((p) => !only || only.includes(p.n));
     const total = parts.length * versions.length;
-    await setSong(song.id, { state: 'making', made: 0, total, style: look.name, step: `Making clip 1/${total}` });
+    await setSong(song.id, { state: 'making', made: 0, total, style: styleFor(song.mood), step: `Making clip 1/${total}` });
     const words = await titlesFor(song, parts);
     let made = 0;
     for (let pi = 0; pi < parts.length; pi++) {
@@ -366,12 +222,16 @@ async function makeClips(songId: string, only: number[] | null) {
       for (const v of versions) {
         await setSong(song.id, { step: `Making clip ${made + 1}/${total} · part ${p.n} · ${v.label}` });
         const out = path.join(OUT_DIR, `${song.id}-p${p.n}-${v.version}-${Date.now().toString(36)}.mp4`);
-        const ass = lyricAss(song.lines, p, look, v.script, (song.language || 'en').toLowerCase());
-        await renderLyricClip({ src: song.file!, hasVideo: song.hasVideo, part: p, look, ass, out, work });
+        const look = lookFor(song.mood, p.n);
+        await renderLyricClip({
+          src: song.file!, hasVideo: song.hasVideo, part: p, lines: song.lines, look, script: v.script,
+          language: (song.language || 'en').toLowerCase(), seed: `${song.id}-${p.n}-${v.version}`, out, work,
+        });
         const st = await fs.stat(out);
         const t = words[pi];
         const base = (t?.title || `${song.title || song.name} Lyrics 🎵`).replace(/#[\p{L}\p{N}_]+/gu, '').trim();
-        const title = versions.length > 1 ? `${base} (${v.label})` : base;
+        // no language in brackets: drop any "(Telugu)" style text the title came with
+        const title = base.replace(/\s*[(\[][^()\[\]]*[)\]]/g, '').replace(/\s{2,}/g, ' ').trim() || base;
         await updateDb((d) => {
           // a lyric fix replaces the old clip of this part + version (unless it was already posted)
           for (const old of d.library) {
@@ -395,6 +255,12 @@ async function makeClips(songId: string, only: number[] | null) {
             narration: 'skipped',
             song: { songId: song!.id, part: p.n, version: v.version, label: v.label },
           };
+          // "Post as soon as it's made" (Songs page switch): the first version of a part goes out once its
+          // watermark is on; the other version is approved and follows through the plan, 2+ days later.
+          if (d.songsAutoPost) {
+            if (versions.indexOf(v) === 0) clip.autoPending = true;
+            else clip.status = 'ready';
+          }
           d.library.push(clip);
         });
         made++;

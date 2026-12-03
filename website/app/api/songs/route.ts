@@ -46,16 +46,21 @@ export async function GET() {
     ok: true, songs, clips,
     drive: { connected: !!db.secrets.drive.privateKey, lastScanAt: db.songsDrive?.lastScanAt || null, lastError: db.songsDrive?.lastError || null },
     gemini: !!db.secrets.gemini.apiKey,
+    autoPost: !!db.songsAutoPost,
   });
 }
 
-type Body = { action?: 'add' | 'scan'; uploadId?: string; name?: string };
+type Body = { action?: 'add' | 'scan' | 'autopost'; uploadId?: string; name?: string; on?: boolean };
 
-// Add an uploaded song, or look in Drive (Songs / Raw) now.
+// Add an uploaded song, look in Drive (Songs / Raw) now, or turn "post as soon as it's made" on or off.
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user || user.user === 'studio') return unauthorized();
   const body = (await req.json().catch(() => null)) as Body | null;
+  if (body?.action === 'autopost') {
+    await updateDb((d) => { d.songsAutoPost = !!body.on; });
+    return NextResponse.json({ ok: true });
+  }
   if (body?.action === 'scan') {
     await scanSongDrive(true);
     const db = await readDb();
