@@ -884,3 +884,12 @@ a.sch-tile:hover { border-color: var(--accent); background: var(--accent-soft); 
 .cc-folder > summary { padding: 12px 14px; }
 .cc-folder > summary .cc-title { font-size: 15px; }
 .cc-folder .cc-ep { background: var(--surface-2); }
+
+/* Clean Cuts: show thumbnails */
+.cc-thumb { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border, rgba(128,128,128,.25)); border-radius: 12px; }
+.cc-thumb-pair { display: flex; flex-wrap: wrap; gap: 12px; }
+.cc-thumb-pair figure { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.cc-thumb-pair img, .cc-thumb-pick { width: 140px; max-width: 42vw; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; display: block; }
+.cc-thumb-pick { max-width: 60vw; }
+.cc-thumb .sg-actions { flex-wrap: wrap; }
+.cc-thumb .btn { min-height: 44px; }
