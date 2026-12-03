@@ -362,7 +362,7 @@ export type LibraryClip = {
   // A highlight montage (several best moments joined, with effects + sounds) instead of one clip
   montage?: { moments: number; labels: string[] } | null;
   // A lyric clip from the Songs page: which song, which part (1–4) and which version (te, te-en, hi, hi-en, en…)
-  song?: { songId: string; part: number; version: string; label: string } | null;
+  song?: { songId: string; part: number; version: string; label: string; platforms?: Platform[] } | null; // platforms: this clip's own choice
 };
 
 export type NarrationStyle = 'auto' | 'story' | 'funny' | 'love' | 'hype' | 'mystery' | 'kids';
@@ -521,6 +521,7 @@ export type Db = {
   songs?: Song[];
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
   songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
+  songsPlatforms?: Platform[]; // Songs page: where lyric clips go unless a clip has its own choice (Instagram only by default)
 };
 
 // ---------- Songs page: lyric clips from full video songs ----------------------------------
@@ -548,7 +549,6 @@ export type Song = {
   languageName: string | null;
   mood: SongMood | null;
   style: string | null; // the look Nova picked for this mood
-  platforms?: Platform[]; // where its clips go (Instagram only unless you add YouTube)
   lines: SongLine[];
   parts: SongPart[];
   made: number;
@@ -562,10 +562,10 @@ export type Song = {
   at: string;
 };
 
-/** Where a song's clips go: Instagram only, unless you turned YouTube on for that song. */
-export function songPlatforms(d: Db, songId: string): Platform[] {
-  const s = (d.songs || []).find((x) => x.id === songId);
-  return s?.platforms ? s.platforms.filter((p) => PLATFORM_IDS.includes(p)) : ['instagram'];
+/** Where a lyric clip goes: its own choice, else the Songs page choice (Instagram only by default). */
+export function songPlatforms(d: Db, c: LibraryClip): Platform[] {
+  const p = c.song?.platforms ?? d.songsPlatforms ?? ['instagram'];
+  return p.filter((x) => PLATFORM_IDS.includes(x));
 }
 
 export const DATA_DIR = path.join(process.cwd(), 'data');

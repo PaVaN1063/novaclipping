@@ -328,7 +328,7 @@ export function newSong(o: { name: string; from: Song['from']; driveFileId?: str
   return {
     id: newId(), name: o.name.replace(/\.[a-z0-9]{2,4}$/i, '').slice(0, 120), from: o.from, driveFileId: o.driveFileId || null, channel: o.channel || null,
     uploadId: o.uploadId || null, file: o.file || null, hasVideo: true, duration: null, state: 'waiting', step: null, title: null, movie: null,
-    language: null, languageName: null, mood: null, style: null, platforms: ['instagram'], lines: [], parts: [], made: 0, total: 0, redo: [], tries: 0, error: null,
+    language: null, languageName: null, mood: null, style: null, lines: [], parts: [], made: 0, total: 0, redo: [], tries: 0, error: null,
     createdAt: now, doneAt: null, at: now,
   };
 }
@@ -387,7 +387,7 @@ export function tidySongClips(d: Db): boolean {
       changed = true;
     }
     if (c.postClipId) {
-      const allowed = songPlatforms(d, c.song.songId);
+      const allowed = songPlatforms(d, c);
       const before = d.posts.length;
       d.posts = d.posts.filter((p) => p.clipId !== c.postClipId || allowed.includes(p.platform) || !['queued', 'waiting_file', 'needs_connection', 'held'].includes(p.status));
       if (d.posts.length !== before) changed = true;
