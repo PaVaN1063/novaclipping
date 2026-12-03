@@ -214,7 +214,7 @@ export default function StudioApp() {
     .filter((c) => (kind === 'all' ? true : kind === 'montages' ? !!c.montage : !c.montage))
     .sort((a, b) => (tab === 'all' ? b.createdAt.localeCompare(a.createdAt) : b.currentScore - a.currentScore));
   const shownBytes = shown.reduce((n, c) => n + (c.size || 0), 0);
-  const deletable = (c: Clip) => ['posted', 'on_hold', 'ready', 'approval', 'confirm'].includes(c.status);
+  const deletable = (c: Clip) => ['posted', 'on_hold', 'ready', 'approval', 'confirm', 'scheduled'].includes(c.status);
   const pname = (id: string) => projects.find((p) => p.id === id)?.name || 'Project';
 
   async function addProject() {
@@ -275,10 +275,11 @@ export default function StudioApp() {
   }
 
   async function bulkDelete(ids: string[]) {
-    if (!ids.length || !(await ask({ title: `Delete ${ids.length} clip${ids.length > 1 ? 's' : ''} from the VM?`, text: 'Their video files are deleted. A record of each stays under “Deleted”.', ok: 'Delete', danger: true }))) return;
+    if (!ids.length || !(await ask({ title: `Delete ${ids.length} clip${ids.length > 1 ? 's' : ''} from the VM?`, text: 'Their video files are deleted, and scheduled ones won’t be posted. A record of each stays under “Deleted”.', ok: 'Delete', danger: true }))) return;
     try {
       await api('/api/library/bulk', { action: 'delete', ids });
       setPicked(new Set());
+      setSel(new Set());
       toast('Deleted from the VM.', 'ok');
       await load();
     } catch (e) { toast((e as Error).message, 'warn'); }
@@ -488,7 +489,7 @@ export default function StudioApp() {
           </div>
         ) : null}
 
-        {tab === 'all' && shown.length ? (
+        {shown.length ? (
           <div className="st-allbar">
             <span className="hint">{shown.length} clips on the VM · {(shownBytes / GB).toFixed(2)} GB · newest first. Watch, download or delete any of them. Source videos and every status: <Link href="/library">Library</Link>.</span>
             <span style={{ display: 'flex', gap: 8 }}>
@@ -514,7 +515,7 @@ export default function StudioApp() {
                   </div>
                 ) : null}
                 <div className="st-body">
-                  {tab === 'all' && deletable(c) ? (
+                  {deletable(c) ? (
                     <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <input type="checkbox" checked={sel.has(c.id)} onChange={(e) => setSel((p) => { const n = new Set(p); if (e.target.checked) n.add(c.id); else n.delete(c.id); return n; })} />
                       Select · {c.status === 'posted' ? 'posted' : c.status.replace('_', ' ')} · {((c.size || 0) / 1024 ** 2).toFixed(1)} MB

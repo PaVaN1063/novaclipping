@@ -29,7 +29,9 @@ const MAX_CLIP = 60;
 const MAX_TRIES = 3;
 const KEEP_SOURCE = 7 * 86_400_000; // the song file stays 7 days so lyric fixes can re-make clips
 const SCAN_EVERY = 30 * 60_000;
-type G = { __songBusy?: boolean; __songScanAt?: number };
+// Songs made at the same time (also while the Studio clips: song renders run at low priority).
+const SONG_PARALLEL = Math.max(1, Math.min(4, Number(process.env.SONG_PARALLEL) || 3));
+type G = { __songRunning?: Set<string>; __songBooted?: boolean; __songTick?: boolean; __songScanAt?: number };
 const g = globalThis as unknown as G;
 
 /** The versions a song is made in. */
@@ -396,9 +398,23 @@ export function tidySongClips(d: Db): boolean {
   return changed;
 }
 
-/** Runs every worker tick: one song at a time, only while normal clipping is idle. */
+/** Songs being made right now (the Songs page shows why the others wait). */
+export const songsRunning = () => Array.from(g.__songRunning || []);
+export const SONGS_AT_ONCE = SONG_PARALLEL;
+
+/** Runs every worker tick: up to SONG_PARALLEL songs at once, whether or not the Studio is clipping. */
 export async function runSongs() {
-  if (g.__songBusy) return;
+  if (g.__songTick) return;
+  g.__songTick = true;
+  try {
+    await songTick();
+  } finally {
+    g.__songTick = false;
+  }
+}
+
+async function songTick() {
+  const running = (g.__songRunning ||= new Set<string>());
   if (tidySongClips(structuredClone(await readDb()))) await updateDb(tidySongClips);
   void scanSongDrive().catch(() => {});
   const db = await readDb();
@@ -411,7 +427,10 @@ export async function runSongs() {
     }
   }
   // Nova restarted (an update) in the middle of a song: start it again (counts as a try).
-  const cut = songs.filter((s) => ['downloading', 'listening', 'making'].includes(s.state));
+  // Only right after a start: later, songs in these states are the ones running now.
+  const booting = !g.__songBooted;
+  g.__songBooted = true;
+  const cut = booting ? songs.filter((s) => ['downloading', 'listening', 'making'].includes(s.state)) : [];
   if (cut.length) {
     const half = db.library.filter((c) => c.song && cut.some((s) => s.id === c.song!.songId) && !['posted', 'scheduled', 'deleted'].includes(c.status));
     for (const c of half) if (c.file) await fs.unlink(c.file).catch(() => {});
@@ -428,16 +447,19 @@ export async function runSongs() {
     });
     return;
   }
-  if (db.jobs.some((j) => j.status === 'clipping' || j.status === 'sending')) return;
-  if ((globalThis as { __montaging?: boolean }).__montaging) return;
-  const redo = songs.find((s) => s.state === 'done' && s.redo.length && s.file);
-  const next = redo || songs
-    .filter((s) => s.state === 'waiting' || (s.state === 'failed' && s.tries < MAX_TRIES && Date.now() - Date.parse(s.at) > 30 * 60_000))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-  if (!next) return;
-  g.__songBusy = true;
-  const job = redo
-    ? makeClips(redo.id, redo.redo).catch(async (e) => setSong(redo.id, { state: 'done', step: null, redo: [], error: `Lyric fix failed: ${e instanceof Error ? e.message : e}` }))
-    : processSong(next);
-  void job.finally(() => { g.__songBusy = false; });
+  // Start songs until SONG_PARALLEL are running (lyric fixes first, then the oldest waiting songs).
+  while (running.size < SONG_PARALLEL) {
+    const now = (await readDb()).songs || [];
+    const redo = now.find((s) => s.state === 'done' && s.redo.length && s.file && !running.has(s.id));
+    const next = redo || now
+      .filter((s) => !running.has(s.id) && (s.state === 'waiting' || (s.state === 'failed' && s.tries < MAX_TRIES && Date.now() - Date.parse(s.at) > 30 * 60_000)))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    if (!next) return;
+    running.add(next.id);
+    if (!redo) await setSong(next.id, { state: 'downloading', step: 'Starting…' }); // claimed: the next pass picks another song
+    const job = redo
+      ? makeClips(redo.id, redo.redo).catch(async (e) => setSong(redo.id, { state: 'done', step: null, redo: [], error: `Lyric fix failed: ${e instanceof Error ? e.message : e}` }))
+      : processSong(next);
+    void job.finally(() => { running.delete(next.id); });
+  }
 }
