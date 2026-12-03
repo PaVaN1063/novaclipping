@@ -32,13 +32,13 @@ export async function GET() {
     id: s.id, name: s.name, from: s.from, channel: s.channel, state: s.state, step: s.step, title: s.title, movie: s.movie,
     language: s.language, languageName: s.languageName, mood: s.mood, style: s.style, lines: s.lines, parts: s.parts,
     made: s.made, total: s.total, redo: s.redo, tries: s.tries, error: s.error, createdAt: s.createdAt, doneAt: s.doneAt,
-    canFix: !!s.file, duration: s.duration, platforms: s.platforms || ['instagram'],
+    canFix: !!s.file, duration: s.duration,
   }));
   const clips = await Promise.all(
     db.library.filter((c) => c.song && c.status !== 'deleted').map(async (c) => ({
       id: c.id, title: c.title, description: c.description, hashtags: c.hashtags, duration: c.duration, status: c.status,
       createdAt: c.createdAt, scheduledFor: c.scheduledFor, postedAt: c.postedAt, postedTo: c.postedTo, line: !!c.line,
-      watermarked: c.watermarked ?? null, song: c.song!,
+      watermarked: c.watermarked ?? null, song: c.song!, platforms: c.song!.platforms ?? null,
       safety: c.safety ? { status: c.safety.status, score: c.safety.score, verdict: c.safety.verdict, copyright: c.safety.copyright, guidelines: c.safety.guidelines, reasons: c.safety.reasons, platforms: c.safety.platforms || null, heard: c.safety.heard || null } : null,
       preview: c.preview ? await directLink(`/api/library/${c.id}/preview`) : null,
     })),
@@ -48,16 +48,34 @@ export async function GET() {
     drive: { connected: !!db.secrets.drive.privateKey, lastScanAt: db.songsDrive?.lastScanAt || null, lastError: db.songsDrive?.lastError || null },
     gemini: !!db.secrets.gemini.apiKey,
     autoPost: !!db.songsAutoPost,
+    platforms: db.songsPlatforms ?? ['instagram'],
   });
 }
 
-type Body = { action?: 'add' | 'scan' | 'autopost'; uploadId?: string; name?: string; on?: boolean };
+type Body = { action?: 'add' | 'scan' | 'autopost' | 'platforms' | 'clipPlatforms'; uploadId?: string; name?: string; on?: boolean; platforms?: string[]; clipId?: string };
 
 // Add an uploaded song, look in Drive (Songs / Raw) now, or turn "post as soon as it's made" on or off.
 export async function POST(req: Request) {
   const user = await currentUser();
   if (!user || user.user === 'studio') return unauthorized();
   const body = (await req.json().catch(() => null)) as Body | null;
+  const pick = (x?: string[]) => (['instagram', 'youtube'] as const).filter((p) => x?.includes(p));
+  if (body?.action === 'platforms') {
+    // where lyric clips go, for every clip without its own choice
+    await updateDb((d) => { d.songsPlatforms = pick(body.platforms); });
+    return NextResponse.json({ ok: true });
+  }
+  if (body?.action === 'clipPlatforms') {
+    // one clip's own choice; an empty list (null) goes back to the page-wide choice
+    const err = await updateDb((d) => {
+      const c = d.library.find((x) => x.id === body.clipId && x.song);
+      if (!c?.song) return 'Clip not found.';
+      if (['posted', 'scheduled'].includes(c.status)) return 'This clip is already scheduled or posted.';
+      c.song.platforms = body.platforms ? pick(body.platforms) : undefined;
+      return null;
+    });
+    return err ? badRequest(err) : NextResponse.json({ ok: true });
+  }
   if (body?.action === 'autopost') {
     await updateDb((d) => { d.songsAutoPost = !!body.on; });
     return NextResponse.json({ ok: true });

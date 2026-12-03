@@ -12,7 +12,6 @@ type Song = {
   step: string | null; why: string | null; title: string | null; movie: string | null; language: string | null; languageName: string | null;
   mood: string | null; style: string | null; lines: Line[]; parts: Part[]; made: number; total: number; redo: number[];
   tries: number; error: string | null; createdAt: string; startedAt: string | null; doneAt: string | null; canFix: boolean; duration: number | null;
-  platforms: string[];
 };
 type Risk = { risk: 'low' | 'medium' | 'high'; effect: string };
 type Check = {
@@ -24,8 +23,9 @@ type Clip = {
   postedTo: string[]; line: boolean; watermarked: boolean | null; preview: string | null;
   song: { songId: string; part: number; version: string; label: string };
   safety: Check | null;
+  platforms: string[] | null; // this clip's own choice (null = the page's)
 };
-type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean };
+type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean; platforms: string[] };
 
 // India time, 12-hour clock, same as Studio: "Wed, 2 Dec, 5:22 pm"
 const fmt = (iso: string | null | undefined) =>
@@ -121,6 +121,7 @@ export default function SongsApp() {
   const [tab, setTab] = useState('needs');
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; hashtags: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [when, setWhen] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try { setS(await api<State & { ok: boolean }>('/api/songs')); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -165,15 +166,41 @@ export default function SongsApp() {
     setEdits((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => !k.startsWith(`${x.id}:`))));
   }
 
+  /** Where this clip goes: its own choice, else the choice at the top of the page. */
+  const clipWhere = (c: Clip) => ((c.platforms ?? s?.platforms ?? ['instagram']).filter((p) => p === 'youtube' || p === 'instagram')) as ('youtube' | 'instagram')[];
+  const names = (ps: string[]) => ps.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ');
+
   async function postNow(c: Clip) {
-    const song = s?.songs.find((x) => x.id === c.song.songId);
-    const where = (song?.platforms || ['instagram']).filter((p) => p === 'youtube' || p === 'instagram') as ('youtube' | 'instagram')[];
-    if (!where.length) { setErr('Pick Instagram or YouTube for this song first (in the song card above).'); return; }
+    const where = clipWhere(c);
+    if (!where.length) { setErr('Pick Instagram or YouTube for this clip first.'); return; }
+    const at = when[c.id] ? new Date(when[c.id]) : null;
+    if (at && (isNaN(at.getTime()) || at.getTime() < Date.now() + 60_000)) { setErr('Pick a time in the future.'); return; }
     const risks = where.map((p) => { const r = c.safety?.platforms?.[p]; return `${p === 'youtube' ? 'YouTube' : 'Instagram'}: ${r ? `${RISK[r.risk]} — ${r.effect}` : 'not checked'}`; }).join('\n');
-    if (!(await ask({ title: `Post to ${where.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ')}?`, text: `“${c.title}” goes out within about 5 minutes.\n\n${risks}`, ok: 'Post now', danger: where.some((p) => c.safety?.platforms?.[p]?.risk === 'high') }))) return;
+    const goes = at ? `goes out ${fmt(at.toISOString())}` : 'goes out within about 5 minutes';
+    if (!(await ask({ title: `${at ? 'Schedule' : 'Post'} to ${names(where)}?`, text: `“${c.title}” ${goes}.\n\n${risks}`, ok: at ? 'Schedule' : 'Post now', danger: where.some((p) => c.safety?.platforms?.[p]?.risk === 'high') }))) return;
     try {
-      await api(`/api/library/${c.id}`, { action: 'post', force: true });
-      setMsg('Queued — it goes out within minutes (5 minutes after the previous post).');
+      await api(`/api/library/${c.id}`, { action: 'post', force: true, at: at ? at.toISOString() : null });
+      setMsg(at ? `Scheduled — it goes out ${fmt(at.toISOString())}.` : 'Queued — it goes out within minutes (5 minutes after the previous post).');
+      setWhen((w) => { const n = { ...w }; delete n[c.id]; return n; });
+      await load();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function setPagePlatform(p: 'youtube' | 'instagram', on: boolean) {
+    const cur = s?.platforms || ['instagram'];
+    const next = on ? Array.from(new Set([...cur, p])) : cur.filter((y) => y !== p);
+    try {
+      await api('/api/songs', { action: 'platforms', platforms: next });
+      setMsg(next.length ? `Lyric clips go to ${names(next)} (unless a clip has its own choice).` : 'Lyric clips won’t be posted anywhere until you pick a platform.');
+      await load();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function setClipPlatform(c: Clip, p: 'youtube' | 'instagram', on: boolean) {
+    const cur = clipWhere(c);
+    const next = on ? Array.from(new Set([...cur, p])) : cur.filter((y) => y !== p);
+    try {
+      await api('/api/songs', { action: 'clipPlatforms', clipId: c.id, platforms: next });
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
@@ -184,11 +211,6 @@ export default function SongsApp() {
       setMsg(on ? 'New lyric clips now post as soon as they are made.' : 'New lyric clips wait for your OK again.');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-  }
-
-  async function setPlatforms(x: Song, p: 'youtube' | 'instagram', on: boolean) {
-    const next = on ? Array.from(new Set([...x.platforms, p])) : x.platforms.filter((y) => y !== p);
-    await songAct(x.id, { action: 'platforms', platforms: next }, next.length ? `“${x.title || x.name}” clips go to ${next.map((y) => (y === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ')}.` : `“${x.title || x.name}” clips won’t be posted anywhere until you pick a platform.`);
   }
 
   async function clipAct(c: Clip, action: 'approve' | 'delete' | 'hold') {
@@ -230,6 +252,26 @@ export default function SongsApp() {
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
       {msg ? <div className="banner" role="status">{msg}</div> : null}
       {s && !s.gemini ? <div className="banner banner-warn">Add your Gemini key in <Link href="/settings#ai">Settings</Link> — Nova uses it to write the lyrics.</div> : null}
+
+      {s ? (
+        <section className="card" style={{ gap: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center', fontSize: 15 }}>
+            <b>Post lyric clips to:</b>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="checkbox" checked={s.platforms.includes('instagram')} onChange={(e) => setPagePlatform('instagram', e.target.checked)} /> Instagram
+            </label>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="checkbox" checked={s.platforms.includes('youtube')} onChange={(e) => setPagePlatform('youtube', e.target.checked)} /> YouTube
+            </label>
+          </div>
+          <span className="hint" style={{ margin: 0 }}>For every lyric clip. You can change it for one clip on the clip itself.</span>
+          <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 15 }}>
+            <input type="checkbox" checked={!!s.autoPost} onChange={(e) => setAutoPost(e.target.checked)} />
+            Post new lyric clips as soon as they are made
+            <span className="hint" style={{ margin: 0 }}>(one version of each part, once its copyright check is done)</span>
+          </label>
+        </section>
+      ) : null}
 
       <section className="card" style={{ gap: 14 }}>
         <div className="seg" role="radiogroup" style={{ alignSelf: 'flex-start' }}>
@@ -312,16 +354,6 @@ export default function SongsApp() {
 
                 <SongTimes x={x} />
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', fontSize: 14 }}>
-                  <span className="hint" style={{ margin: 0 }}>Post its clips to:</span>
-                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input type="checkbox" checked={x.platforms.includes('instagram')} onChange={(e) => setPlatforms(x, 'instagram', e.target.checked)} /> Instagram
-                  </label>
-                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input type="checkbox" checked={x.platforms.includes('youtube')} onChange={(e) => setPlatforms(x, 'youtube', e.target.checked)} /> YouTube
-                  </label>
-                </div>
-
                 {x.state === 'done' || x.state === 'waiting' ? (
                   <div className="st-actions">
                     {x.state === 'done' ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} onClick={() => { setSongFilter(x.id); setTab('needs'); document.getElementById('song-clips')?.scrollIntoView({ behavior: 'smooth' }); }}>Show its clips</button> : null}
@@ -371,13 +403,6 @@ export default function SongsApp() {
       ) : null}
 
       <section className="card" style={{ gap: 14 }} id="song-clips">
-        {s ? (
-          <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 15 }}>
-            <input type="checkbox" checked={!!s.autoPost} onChange={(e) => setAutoPost(e.target.checked)} />
-            Post new lyric clips as soon as they are made
-            <span className="hint" style={{ margin: 0 }}>(one version of each part right away; the other version follows 2 days later)</span>
-          </label>
-        ) : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
           <div className="st-tabs" role="tablist">
             {TABS.map((t) => (
@@ -438,7 +463,19 @@ export default function SongsApp() {
                   {c.status !== 'posted' && c.status !== 'scheduled' ? (
                     <div className="st-actions">
                       {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) ? (
-                        <button type="button" className="btn btn-primary" disabled={c.watermarked !== true || c.safety?.status !== 'done'} title={c.watermarked !== true ? 'Available once the watermark is on' : c.safety?.status !== 'done' ? 'Available once the copyright check is done' : undefined} onClick={() => postNow(c)}>Post now</button>
+                        <>
+                          <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}>
+                            <input type="checkbox" checked={clipWhere(c).includes('instagram')} onChange={(e) => setClipPlatform(c, 'instagram', e.target.checked)} /> Instagram
+                          </label>
+                          <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}>
+                            <input type="checkbox" checked={clipWhere(c).includes('youtube')} onChange={(e) => setClipPlatform(c, 'youtube', e.target.checked)} /> YouTube
+                          </label>
+                          <input className="input" type="datetime-local" style={{ minHeight: 36, fontSize: 13, maxWidth: 210 }} value={when[c.id] || ''}
+                            onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Pick a date and time to schedule, or leave empty to post within minutes" aria-label="Schedule time" />
+                        </>
+                      ) : null}
+                      {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) ? (
+                        <button type="button" className="btn btn-primary" disabled={c.watermarked !== true || c.safety?.status !== 'done'} title={c.watermarked !== true ? 'Available once the watermark is on' : c.safety?.status !== 'done' ? 'Available once the copyright check is done' : undefined} onClick={() => postNow(c)}>{when[c.id] ? 'Schedule' : 'Post now'}</button>
                       ) : null}
                       <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'delete')}>Delete</button>
                     </div>

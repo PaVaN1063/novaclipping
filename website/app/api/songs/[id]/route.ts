@@ -4,10 +4,9 @@ import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { readDb, updateDb } from '@/lib/store';
 import { deleteClipFiles } from '@/lib/studio-engine';
 
-type Body = { action?: 'retry' | 'remove' | 'lyrics' | 'platforms'; part?: number; lines?: { i: number; native?: string; roman?: string }[]; platforms?: string[] };
+type Body = { action?: 'retry' | 'remove' | 'lyrics'; part?: number; lines?: { i: number; native?: string; roman?: string }[] };
 
-// One song: try again, remove it (and its clips that are not posted), fix lyrics of a part (its clips are made again),
-// or choose where its clips are posted.
+// One song: try again, remove it (and its clips that are not posted), or fix lyrics of a part (its clips are made again).
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await currentUser();
   if (!user || user.user === 'studio') return unauthorized();
@@ -29,11 +28,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const err = await updateDb((d) => {
     const s = d.songs?.find((x) => x.id === id);
     if (!s) return 'Song not found.';
-    if (body?.action === 'platforms') {
-      // where this song's clips go (Instagram only by default)
-      s.platforms = (['instagram', 'youtube'] as const).filter((p) => body.platforms?.includes(p));
-      return null;
-    }
     if (body?.action === 'retry') {
       if (s.state !== 'failed') return 'Only a failed song can be tried again.';
       if (!s.file && s.from !== 'drive') return 'The song file is gone — upload it again.';
