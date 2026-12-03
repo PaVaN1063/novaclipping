@@ -540,7 +540,13 @@ export async function deleteClipFiles(ids: string[]) {
     const iso = new Date().toISOString();
     for (const c of d.library) {
       if (!ids.includes(c.id) || c.status === 'deleted') continue;
-      if (c.status === 'scheduled') continue; // protected until it goes out
+      if (c.status === 'scheduled') {
+        // cancel its posts that haven't gone out; one being sent right now keeps the clip
+        const posts = c.postClipId ? d.posts.filter((p) => p.clipId === c.postClipId) : [];
+        if (posts.some((p) => p.status === 'working')) continue;
+        if (c.postClipId) d.posts = d.posts.filter((p) => p.clipId !== c.postClipId || p.status === 'done' || p.status === 'failed');
+        c.line = null;
+      }
       if (c.file) files.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1'));
       if (c.preview && c.preview !== c.file) files.push(c.preview);
       c.file = null;
