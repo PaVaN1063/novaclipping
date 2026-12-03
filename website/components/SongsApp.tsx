@@ -14,7 +14,7 @@ type Song = {
   tries: number; error: string | null; createdAt: string; startedAt: string | null; doneAt: string | null; canFix: boolean; duration: number | null;
 };
 type Clip = {
-  id: string; title: string; duration: number | null; status: string; createdAt: string; scheduledFor: string | null; postedAt: string | null;
+  id: string; title: string; description: string; hashtags: string[]; duration: number | null; status: string; createdAt: string; scheduledFor: string | null; postedAt: string | null;
   postedTo: string[]; line: boolean; watermarked: boolean | null; preview: string | null;
   song: { songId: string; part: number; version: string; label: string };
 };
@@ -112,6 +112,8 @@ export default function SongsApp() {
   const [edits, setEdits] = useState<Record<string, { native?: string; roman?: string }>>({});
   const [songFilter, setSongFilter] = useState('all');
   const [tab, setTab] = useState('needs');
+  const [editing, setEditing] = useState<{ id: string; title: string; description: string; hashtags: string } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     try { setS(await api<State & { ok: boolean }>('/api/songs')); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -163,6 +165,17 @@ export default function SongsApp() {
       setMsg(action === 'approve' ? 'Approved — it joins the posting plan (the other version of this part waits 2 days).' : action === 'hold' ? 'Put on hold.' : 'Deleted.');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function saveEdit() {
+    if (!editing) return;
+    if (!editing.title.trim()) { setErr('The title can’t be empty.'); return; }
+    setSaving(true); setErr('');
+    try {
+      await api(`/api/library/${editing.id}`, { action: 'edit', title: editing.title, description: editing.description, hashtags: editing.hashtags });
+      setEditing(null); setMsg('Saved — the clip posts with your new title.');
+      await load();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
   }
 
   const songName = (id: string) => { const x = s?.songs.find((y) => y.id === id); return x ? x.title || x.name : 'Removed song'; };
@@ -339,13 +352,37 @@ export default function SongsApp() {
                   <span className="song-badge">🎵 {c.song.label} · Part {c.song.part}</span>
                 </div>
                 <div className="st-body">
-                  <span className="st-title">{c.title}</span>
+                  {editing?.id === c.id ? (
+                    <div className="clip-edit">
+                      <label className="hint" htmlFor={`t-${c.id}`}>Title <span style={{ float: 'right' }}>{editing.title.length}/100</span></label>
+                      <input id={`t-${c.id}`} className="input" value={editing.title} maxLength={100} autoFocus
+                        onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                        onKeyDown={(e) => { if (e.key === 'Enter') void saveEdit(); if (e.key === 'Escape') setEditing(null); }} />
+                      <label className="hint" htmlFor={`d-${c.id}`}>Description</label>
+                      <textarea id={`d-${c.id}`} className="input" rows={3} value={editing.description} maxLength={2000}
+                        onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
+                      <label className="hint" htmlFor={`h-${c.id}`}>Hashtags (space between)</label>
+                      <input id={`h-${c.id}`} className="input" value={editing.hashtags}
+                        onChange={(e) => setEditing({ ...editing, hashtags: e.target.value })} />
+                      <div className="st-actions">
+                        <button type="button" className="btn btn-primary" disabled={saving} onClick={saveEdit}>{saving ? 'Saving…' : 'Save'}</button>
+                        <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="st-title">{c.title}</span>
+                  )}
                   <span className="hint">{songName(c.song.songId)}{c.duration ? ` · ${Math.round(c.duration)} s` : ''} · {
                     c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.line ? 'In the posting plan' : c.status === 'ready' ? 'Approved — waiting for a slot' : `Made ${fmt(c.createdAt)}`}</span>
                   <div className="st-actions">
                     {c.watermarked === true ? <span className="chip chip-ok">Watermark ✓</span> : c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : <span className="chip chip-warn">Adding watermark…</span>}
                     {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {p === 'youtube' ? 'YouTube' : 'Instagram'}</span>)}
                   </div>
+                  {c.status !== 'posted' && editing?.id !== c.id ? (
+                    <div className="st-actions">
+                      <button type="button" className="btn btn-ghost" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
+                    </div>
+                  ) : null}
                   {c.status !== 'posted' && c.status !== 'scheduled' ? (
                     <div className="st-actions">
                       {['approval', 'confirm', 'on_hold'].includes(c.status) ? <button type="button" className="btn btn-primary" onClick={() => clipAct(c, 'approve')}>Approve</button> : null}
