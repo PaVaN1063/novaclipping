@@ -222,6 +222,7 @@ export function quickSlot(db: Db): number {
 export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at?: number | null): string | null {
   // lyric clips go only where you chose (the clip's own choice, else the Songs page's; Instagram by default)
   if (lib.song) platforms = songPlatforms(db, lib);
+  if (lib.episode) platforms = ['instagram']; // Clean Cuts episodes: Instagram only
   const usable = platforms.filter((p) => publishers[p].isConnected(db));
   if (!usable.length || !lib.file || !postable(lib).ok) return null;
   const when = at ?? quickSlot(db);
@@ -472,6 +473,9 @@ export async function runStudio() {
   // 4f) Songs page: lyric clips from full video songs (one song at a time, in the background)
   await import('./songs').then(({ runSongs }) => runSongs()).catch((e) => console.error('[nova-songs]', e));
 
+  // 4g) Clean Cuts: series episodes cut into parts while the VM is idle; weekend posting
+  await import('./series').then(({ runSeries }) => runSeries()).catch((e) => console.error('[nova-series]', e));
+
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
 
@@ -515,7 +519,7 @@ export async function runStudio() {
       }
       // Not posted within 7 days: on hold (kept, never auto-deleted).
       // (Clips in the posting plan's line follow its own rules: backups are kept 30 days.)
-      if ((c.status === 'confirm' || c.status === 'approval' || c.status === 'ready') && !c.line && now - Date.parse(c.createdAt) > 7 * DAY) {
+      if ((c.status === 'confirm' || c.status === 'approval' || c.status === 'ready') && !c.line && !c.episode && now - Date.parse(c.createdAt) > 7 * DAY) {
         c.status = 'on_hold';
         c.statusAt = iso;
       }
@@ -772,6 +776,21 @@ async function safetyOne() {
     if (result!.status !== 'done' && !gaveUpChecking) return; // tries again later
     const verdict = gaveUpChecking ? 'warn' : result!.verdict;
     if (x.status === 'scheduled' || x.status === 'posted') return;
+    if (x.episode) {
+      // Clean Cuts parts: only posted on the weekend days, and only when Instagram is low risk.
+      if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; x.line = null; }
+      const r = x.safety?.platforms?.instagram?.risk;
+      const s = d.series;
+      if ((verdict === 'fail' || (r && r !== 'low')) && s && !s.mailed.includes(x.id)) {
+        s.mailed = [...s.mailed, x.id].slice(-500);
+        const show = d.shows?.find((y) => y.id === x.episode!.showId)?.name || 'a show';
+        void sendMail({
+          subject: `Clean Cuts: copyright risk on ${show}`,
+          text: `“${x.title}” may get a copyright claim on Instagram (${r || 'blocked'}): ${x.safety?.platforms?.instagram?.effect || x.safety?.reasons?.[0] || ''}\n\nIt won't be posted by itself. Check it on the Clean Cuts page:\n${APP_URL}/clean-cuts`,
+        }).catch(() => {});
+      }
+      return;
+    }
     if (x.song) {
       // Song clips: the check tells you what posting would do; they wait for your Post now,
       // or go out by themselves (Songs page switch) unless the check says they would be blocked.

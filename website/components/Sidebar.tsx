@@ -31,10 +31,17 @@ const IconMusic = () => (
   </svg>
 );
 
+const IconFilm = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" />
+  </svg>
+);
+
 const links: { href: string; label: string; icon: ReactNode }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: <IconGrid /> },
   { href: '/nova-ai', label: 'Nova AI', icon: <IconSpark /> },
   { href: '/studio', label: 'Studio', icon: <IconScissors /> },
+  { href: '/clean-cuts', label: 'Clean Cuts', icon: <IconFilm /> },
   { href: '/songs', label: 'Songs', icon: <IconMusic /> },
   { href: '/library', label: 'Library', icon: <IconLibrary /> },
   { href: '/upload', label: 'Upload', icon: <IconUpload /> },
