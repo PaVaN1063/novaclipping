@@ -521,6 +521,7 @@ export type Db = {
   songs?: Song[];
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
   songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
+  songsAutoRisk?: 'low' | 'medium'; // auto-post only when the check expects at most this: low = no claim, medium = a claim but not a block
   songsPlatforms?: Platform[]; // Songs page: where lyric clips go unless a clip has its own choice (Instagram only by default)
 };
 

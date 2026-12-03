@@ -784,3 +784,22 @@ a.ins-stat:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0
 .sg-actions .btn { min-height: 40px; font-size: 14px; border-radius: 10px; }
 .sg-actions .btn-primary { flex: 1; }
 .sg-actions .btn-ghost { padding: 0 12px; }
+.plat::before { content: '+'; width: auto; height: auto; border: 0; border-radius: 0; font-size: 14px; line-height: 1; }
+.plat[aria-pressed='true']::before { content: '✓'; background: none; }
+.sg-row .sg-mini { flex-basis: 100%; }
+.sg-wide { width: 100%; }
+.sg-wide button { flex: 1; min-height: 40px; }
+.sg-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.sg-save .hint { margin-right: auto; }
+.sg-save .btn { min-height: 40px; padding: 0 18px; border-radius: 10px; }
+.sg-save.sm { padding-top: 0; border-top: 0; justify-content: flex-start; }
+.sg-save.sm .btn { min-height: 34px; padding: 0 14px; font-size: 13px; }
+@media (max-width: 640px) {
+  .sg-settings { grid-template-columns: 1fr; }
+  .sg-wide button { font-size: 12px; padding: 0 6px; }
+  .sg-save .hint { flex-basis: 100%; }
+  .sg-save:not(.sm) .btn { flex: 1; }
+  .st-grid { grid-template-columns: 1fr; }
+  .st-video { max-height: 70vh; }
+  .sg-actions .btn { min-height: 44px; }
+}
