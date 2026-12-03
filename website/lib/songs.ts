@@ -176,6 +176,62 @@ export function pickParts(lines: SongLine[], duration: number, want = PARTS): So
   });
 }
 
+// ---------- 2b. checking each part's timing against its own audio ---------------------------
+
+/**
+ * Gemini times lines against the WHOLE song, which drifts, and it can put lyrics on a music-only
+ * stretch. So each part is listened to again on its own (a short clip is timed far more exactly):
+ * every line gets its real start and end, and a line that is not actually sung there is left out.
+ * Anything unclear keeps the first timing.
+ */
+async function retimePart(song: Song, p: SongPart, work: string): Promise<SongLine[]> {
+  const all = song.lines.map((l) => ({ ...l }));
+  try {
+    const db = await readDb();
+    const key = db.secrets.gemini.apiKey;
+    if (!key) return all;
+    const d = p.end - p.start;
+    const audio = path.join(work, `retime-${p.n}.mp3`);
+    await run('ffmpeg', ['-y', '-ss', p.start.toFixed(2), '-t', d.toFixed(2), '-i', song.file!, '-vn', '-ac', '1', '-ar', '22050', '-b:a', '64k', audio]);
+    const f = await uploadToGemini(key, audio, `song-${song.id}-p${p.n}.mp3`);
+    try {
+      const mine = song.lines.slice(p.first, p.last + 1);
+      const schema = { type: 'OBJECT', properties: { lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { i: { type: 'INTEGER' }, sung: { type: 'BOOLEAN' }, start: { type: 'NUMBER' }, end: { type: 'NUMBER' } }, required: ['i', 'sung', 'start', 'end'] } } }, required: ['lines'] };
+      const prompt = [
+        `This audio is a ${d.toFixed(1)} second piece of a song. Time 0 is the very start of this audio.`,
+        'Below are the lines that should be sung in it, numbered. Listen carefully and for EACH line return:',
+        '- sung: true only if a singer really sings that line here; false if that moment is only music (instrumental, humming without words, beats) or the words are not there.',
+        '- start and end: seconds from the start of THIS audio, precise to 0.1 s (start = when the first word begins, end = when the last word ends).',
+        'Do not move a line onto music, do not invent lines, keep the order. The lines:',
+        ...mine.map((l, i) => `${i}: ${l.native}`),
+      ].join('\n');
+      const r = await askJson<{ lines: { i: number; sung: boolean; start: number; end: number }[] }>(db, prompt, schema, { video: { uri: f.uri, mimeType: f.mimeType || 'audio/mpeg' }, timeoutMs: 180_000 });
+      const got = new Map<number, { sung: boolean; start: number; end: number }>();
+      for (const x of r.data.lines || []) if (Number.isInteger(x.i) && x.i >= 0 && x.i < mine.length) got.set(x.i, x);
+      const ok = Array.from(got.values()).filter((x) => x.sung && Number.isFinite(x.start) && Number.isFinite(x.end) && x.start >= -0.5 && x.end > x.start && x.end <= d + 1.5);
+      // not enough usable answers (or most lines "not sung"): do not trust it, keep the first timing
+      if (got.size < mine.length * 0.7 || ok.length < mine.length * 0.5) return all;
+      let last = 0;
+      mine.forEach((l, i) => {
+        const x = got.get(i);
+        const at = all[p.first + i];
+        if (!x || !x.sung || !ok.includes(x)) { at.native = ''; at.roman = ''; return; } // music only: no lyric on screen
+        const s = Math.max(last, Math.max(0, x.start));
+        at.start = p.start + s;
+        at.end = p.start + Math.max(s + 0.3, Math.min(d, x.end));
+        last = at.end;
+      });
+      return all;
+    } finally {
+      void Promise.resolve(deleteGeminiFile(key, f.name)).catch(() => {});
+      await fs.unlink(audio).catch(() => {});
+    }
+  } catch (e) {
+    console.error('[nova-songs] retime part', p.n, e instanceof Error ? e.message : e);
+    return all;
+  }
+}
+
 // ---------- titles ---------------------------------------------------------------------------
 
 async function titlesFor(song: Song, parts: SongPart[]) {
@@ -226,12 +282,14 @@ async function makeClips(songId: string, only: number[] | null) {
     let made = 0;
     for (let pi = 0; pi < parts.length; pi++) {
       const p = parts[pi];
+      await setSong(song.id, { step: `Checking the timing of part ${p.n}…` });
+      const timed = await retimePart(song, p, work); // lyrics matched to what is really sung in this part
       for (const v of versions) {
         await setSong(song.id, { step: `Making clip ${made + 1}/${total} · part ${p.n} · ${v.label}` });
         const out = path.join(OUT_DIR, `${song.id}-p${p.n}-${v.version}-${Date.now().toString(36)}.mp4`);
         const look = lookFor(song.mood, p.n);
         await renderLyricClip({
-          src: song.file!, hasVideo: song.hasVideo, part: p, lines: song.lines, look, script: v.script,
+          src: song.file!, hasVideo: song.hasVideo, part: p, lines: timed, look, script: v.script,
           language: (song.language || 'en').toLowerCase(), seed: `${song.id}-${p.n}-${v.version}`, out, work,
         });
         const st = await fs.stat(out);
@@ -346,16 +404,30 @@ export async function scanSongDrive(force = false) {
   if (!force && g.__songScanAt && Date.now() - g.__songScanAt < SCAN_EVERY) return;
   g.__songScanAt = Date.now();
   try {
-    const known = new Set((db.songs || []).filter((s) => s.driveFileId).map((s) => s.driveFileId!));
+    // A Drive file is "known" while Nova is still working on it or has not moved it out of Raw yet.
+    // Once it was moved to Clipped / Failed and shows up in Raw again (you put it back), it is a new song:
+    // the file keeps its Drive ID, so the ID alone must not block it.
+    const left = (s: Song) => !!s.movedAt || (s.state === 'done' && !!s.doneAt && Date.now() - Date.parse(s.doneAt) > 10 * 60_000) || (s.state === 'failed' && s.tries >= MAX_TRIES);
+    const blocked = new Set<string>();
+    const back = new Set<string>();
+    for (const s of db.songs || []) {
+      if (!s.driveFileId) continue;
+      if (left(s) && ['done', 'failed'].includes(s.state)) back.add(s.driveFileId); else blocked.add(s.driveFileId);
+    }
+    const known = blocked;
+    const readded = new Set<string>();
     const add: Song[] = [];
     for (const f of await songFolders()) {
       const vids = (await children(f.rawId)).filter((x: DriveItem) => isVideo(x) || /\.(mp3|m4a|wav|aac)$/i.test(x.name));
       for (const v of vids.sort((a, b) => (a.createdTime || '').localeCompare(b.createdTime || ''))) {
         if (known.has(v.id)) continue;
+        if (back.has(v.id)) readded.add(v.id);
         add.push(newSong({ name: v.name, from: 'drive', driveFileId: v.id, channel: f.channel }));
       }
     }
     await updateDb((d) => {
+      // the earlier records of a file that came back no longer count as "moved", so it isn't added twice
+      for (const s of d.songs || []) if (s.driveFileId && readded.has(s.driveFileId)) s.movedAt = null;
       d.songs = [...add, ...(d.songs || [])].slice(0, 200);
       d.songsDrive = { lastScanAt: new Date().toISOString(), lastError: null };
     });
@@ -379,7 +451,8 @@ async function moveDriveFile(song: Song, to: 'clipped' | 'failed') {
   if (!song.driveFileId) return;
   const f = (await songFolders().catch(() => [])).find((x) => x.channel === song.channel);
   if (!f) return;
-  await moveFile(song.driveFileId, f.rawId, to === 'clipped' ? f.clippedId : f.failedId).catch((e) => console.error('[nova-songs] move', e));
+  const moved = await moveFile(song.driveFileId, f.rawId, to === 'clipped' ? f.clippedId : f.failedId).then(() => true, (e) => { console.error('[nova-songs] move', e); return false; });
+  if (moved) await setSong(song.id, { movedAt: new Date().toISOString() });
 }
 
 async function processSong(song: Song) {
