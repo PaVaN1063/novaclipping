@@ -3,7 +3,7 @@ import path from 'path';
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { directLink } from '@/lib/links';
-import { newSong, scanSongDrive } from '@/lib/songs';
+import { newSong, scanSongDrive, SONGS_AT_ONCE, songsRunning } from '@/lib/songs';
 import { readDb, STORAGE_DIR, updateDb } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
@@ -13,18 +13,14 @@ export async function GET() {
   const user = await currentUser();
   if (!user || user.user === 'studio') return unauthorized();
   const db = await readDb();
-  // Why a song is still waiting (songs run one at a time, only when normal clipping is idle).
-  const clipping = db.jobs.find((j) => j.status === 'clipping' || j.status === 'sending');
-  const montaging = db.jobs.find((j) => j.montage && ['pending', 'finding', 'rendering'].includes(j.montage.state));
-  const active = (db.songs || []).find((s) => ['downloading', 'listening', 'making'].includes(s.state) || (s.state === 'done' && s.redo?.length));
+  // Why a song is still waiting (up to SONGS_AT_ONCE songs are made at once, also while the Studio clips).
+  const running = songsRunning();
   const queue = (db.songs || []).filter((s) => s.state === 'waiting').sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((s) => s.id);
   const t = (x: string | null | undefined) => (x || 'a video').slice(0, 60);
   const why = (id: string) => {
     const n = queue.indexOf(id) + 1;
     const pos = n > 1 ? ` (#${n} in line)` : '';
-    if (active && active.id !== id) return `Waiting for the song “${t(active.title || active.name)}” to finish${pos}`;
-    if (clipping) return `Waiting — Studio is clipping “${t(clipping.sourceTitle)}” (songs start when it is free)${pos}`;
-    if (montaging) return `Waiting — montages of “${t(montaging.sourceTitle)}” are being made (the song starts right after)${pos}`;
+    if (running.length >= SONGS_AT_ONCE) return `Waiting — ${running.length} songs are being made at once; this one starts when one finishes${pos}`;
     return n > 1 ? `Waiting${pos}` : 'Starting within a minute…';
   };
   const songs = (db.songs || []).filter((s) => s.state !== 'removed').map((s) => ({
