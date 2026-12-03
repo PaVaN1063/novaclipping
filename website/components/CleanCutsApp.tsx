@@ -17,6 +17,7 @@ type Part = {
   safety: { status: string; score: number | null; verdict: string | null; reasons: string[]; instagram: { risk: 'low' | 'medium' | 'high'; effect: string } | null; owner: string | null } | null;
   preview: string | null;
 };
+type Thumb = { showId: string; state: 'none' | 'pending' | 'approved' | 'rejected'; hasBase: boolean; decidedBy: 'you' | 'auto' | null; base: string | null; sample: string | null; autoAt: string | null };
 type State = { why: string | null; settings: Settings; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null; channels: string[] }; shows: Show[]; episodes: Episode[]; parts: Part[] };
 
 async function api<T = { ok: boolean; error?: string }>(url: string, body?: unknown): Promise<T> {
@@ -24,6 +25,19 @@ async function api<T = { ok: boolean; error?: string }>(url: string, body?: unkn
   const j = (await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }))) as T & { ok?: boolean; error?: string };
   if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
+}
+
+// Shrink the picked picture in the browser (phones send big photos): JPEG, at most 1600 px on the long side.
+async function shrinkImage(f: File): Promise<string> {
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('That file is not a picture.')); i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.9);
+  } finally { URL.revokeObjectURL(url); }
 }
 
 const fmt = (iso: string | null | undefined) =>
@@ -42,12 +56,31 @@ export default function CleanCutsApp() {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Settings | null>(null);
+  const [thumbs, setThumbs] = useState<Thumb[]>([]);
+  const [autoHours, setAutoHours] = useState(6);
+  const [pick, setPick] = useState<{ showId: string; image: string } | null>(null); // a chosen picture, not saved yet
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; hashtags: string } | null>(null);
 
   const load = useCallback(async () => {
     try { setS(await api<State & { ok: boolean }>('/api/series')); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  const loadThumbs = useCallback(async () => {
+    try { const j = await api<{ ok: boolean; thumbs: Thumb[]; autoHours: number }>('/api/series/thumbs'); setThumbs(j.thumbs); setAutoHours(j.autoHours); } catch { /* the page still works without thumbnails */ }
+  }, []);
+  useEffect(() => { void load(); void loadThumbs(); }, [load, loadThumbs]);
+
+  async function choosePicture(showId: string, f: File | undefined) {
+    if (!f) return;
+    try { setPick({ showId, image: await shrinkImage(f) }); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+  async function thumbAct(body: { action: 'upload' | 'approve' | 'retry' | 'reject'; showId: string; image?: string }, ok: string) {
+    setBusy(true);
+    try { await api('/api/series/thumbs', body); setMsg(ok); setPick(null); await loadThumbs(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+  async function rejectThumb(show: Show) {
+    if (!(await ask({ title: 'Reject this thumbnail?', text: 'Only the thumbnail Nova made is deleted. Your base picture stays. Parts of this show are posted without a cover until you try again.', ok: 'Reject' }))) return;
+    await thumbAct({ action: 'reject', showId: show.id }, 'Thumbnail rejected and deleted. Your base picture is kept.');
+  }
   const working = !!s?.episodes.some((e) => ['downloading', 'finding', 'cutting'].includes(e.state));
   useEffect(() => { const t = setInterval(load, working ? 5000 : 20000); return () => clearInterval(t); }, [load, working]);
 
@@ -222,6 +255,8 @@ export default function CleanCutsApp() {
       {s?.shows.map((show) => {
         const eps = episodesOf(show.id);
         const done = eps.filter((e) => e.state === 'done').length;
+        const th = thumbs.find((x) => x.showId === show.id);
+        const picked = pick?.showId === show.id ? pick.image : null;
         return (
           <details key={show.id} className="cc-acc cc-show" open={s.shows.length === 1}>
             <summary>
@@ -230,6 +265,46 @@ export default function CleanCutsApp() {
             </summary>
             <div className="cc-inner">
               <span className="hint">Drive: {show.path}</span>
+              <div className="cc-thumb">
+                <b>Thumbnail</b>
+                <span className="hint">One base picture for the whole show (make it in Canva or anywhere). Nova writes “Episode N Part M” on it and uses it as the Instagram Reel cover.</span>
+                {th?.state === 'pending' ? (
+                  <>
+                    <div className="cc-thumb-pair">
+                      {th.base ? <figure><img src={th.base} alt="Base picture" /><figcaption className="hint">Your base picture</figcaption></figure> : null}
+                      {th.sample ? <figure><img src={th.sample} alt="Sample thumbnail" /><figcaption className="hint">Sample: Episode 1 Part 1</figcaption></figure> : null}
+                    </div>
+                    <span className="hint">Do you like this design? Every part of {show.name} will use it, only the numbers change. {th.autoAt ? `No answer by ${fmt(th.autoAt)} (${autoHours} hours) = approved automatically.` : ''} Parts of this show wait until it is decided.</span>
+                    <div className="sg-actions">
+                      <button type="button" className="btn btn-primary" disabled={busy} onClick={() => thumbAct({ action: 'approve', showId: show.id }, 'Thumbnail approved. It is used for every part of this show.')}>Approve</button>
+                      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => thumbAct({ action: 'retry', showId: show.id }, 'Made another look. Check it below.')}>Try again</button>
+                      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => rejectThumb(show)}>Reject</button>
+                    </div>
+                  </>
+                ) : th?.state === 'approved' ? (
+                  <div className="cc-thumb-pair">
+                    {th.sample ? <figure><img src={th.sample} alt="Approved thumbnail" /><figcaption className="hint">Approved{th.decidedBy === 'auto' ? ' automatically' : ''} · used for every part</figcaption></figure> : null}
+                  </div>
+                ) : th?.state === 'rejected' ? (
+                  <div className="sg-row">
+                    <span className="hint">Rejected: parts post without a cover. Your base picture is kept.</span>
+                    <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => thumbAct({ action: 'retry', showId: show.id }, 'Made a new thumbnail. Check it below.')}>Make a new one</button>
+                  </div>
+                ) : <span className="hint">No thumbnail yet: parts post with Instagram’s own cover.</span>}
+                {picked ? <img className="cc-thumb-pick" src={picked} alt="Chosen picture" /> : null}
+                <div className="sg-actions">
+                  <label className="btn btn-ghost" style={{ cursor: 'pointer' }}>
+                    {th?.hasBase ? 'Choose a different base picture' : 'Choose base picture'}
+                    <input type="file" accept="image/*" hidden onChange={(ev) => { void choosePicture(show.id, ev.target.files?.[0]); ev.target.value = ''; }} />
+                  </label>
+                  {picked ? (
+                    <>
+                      <button type="button" className="btn btn-primary" disabled={busy} onClick={() => thumbAct({ action: 'upload', showId: show.id, image: picked }, 'Saved. Check the sample and Approve it.')}>Save picture</button>
+                      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setPick(null)}>Cancel</button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
               {eps.length ? Array.from(new Set(eps.map((e) => e.folder))).map((folder) => {
                 const inFolder = eps.filter((e) => e.folder === folder);
                 const folderDone = inFolder.filter((e) => e.state === 'done').length;
