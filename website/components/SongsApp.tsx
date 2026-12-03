@@ -254,22 +254,25 @@ export default function SongsApp() {
       {s && !s.gemini ? <div className="banner banner-warn">Add your Gemini key in <Link href="/settings#ai">Settings</Link> — Nova uses it to write the lyrics.</div> : null}
 
       {s ? (
-        <section className="card" style={{ gap: 10 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center', fontSize: 15 }}>
-            <b>Post lyric clips to:</b>
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="checkbox" checked={s.platforms.includes('instagram')} onChange={(e) => setPagePlatform('instagram', e.target.checked)} /> Instagram
-            </label>
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="checkbox" checked={s.platforms.includes('youtube')} onChange={(e) => setPagePlatform('youtube', e.target.checked)} /> YouTube
-            </label>
+        <section className="card">
+          <div className="sg-settings">
+            <div className="sg-setting">
+              <span className="sg-label">Post lyric clips to</span>
+              <div className="sg-toggles">
+                <button type="button" className="toggle-btn ig" aria-pressed={s.platforms.includes('instagram')} onClick={() => setPagePlatform('instagram', !s.platforms.includes('instagram'))}>Instagram</button>
+                <button type="button" className="toggle-btn yt" aria-pressed={s.platforms.includes('youtube')} onClick={() => setPagePlatform('youtube', !s.platforms.includes('youtube'))}>YouTube</button>
+              </div>
+              <span className="hint">Every clip uses this unless you change it on the clip.</span>
+            </div>
+            <div className="sg-setting">
+              <span className="sg-label">Auto-post</span>
+              <button type="button" role="switch" className="sg-switch" aria-checked={!!s.autoPost} onClick={() => setAutoPost(!s.autoPost)}>
+                Post new clips as soon as they are ready
+                <span className="knob" aria-hidden />
+              </button>
+              <span className="hint">One version of each part, once its copyright check says it won’t be blocked.</span>
+            </div>
           </div>
-          <span className="hint" style={{ margin: 0 }}>For every lyric clip. You can change it for one clip on the clip itself.</span>
-          <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 15 }}>
-            <input type="checkbox" checked={!!s.autoPost} onChange={(e) => setAutoPost(e.target.checked)} />
-            Post new lyric clips as soon as they are made
-            <span className="hint" style={{ margin: 0 }}>(one version of each part, once its copyright check is done)</span>
-          </label>
         </section>
       ) : null}
 
@@ -450,34 +453,46 @@ export default function SongsApp() {
                   <span className="hint">{songName(c.song.songId)}{c.duration ? ` · ${Math.round(c.duration)} s` : ''} · {
                     c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.line ? 'In the posting plan' : `Made ${fmt(c.createdAt)}`}</span>
                   <div className="st-actions">
-                    {c.watermarked === true ? <span className="chip chip-ok">Watermark ✓</span> : c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : <span className="chip chip-warn">Adding watermark…</span>}
+                    {c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : c.watermarked !== true ? <span className="chip chip-warn">Adding watermark…</span> : null}
                     {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {p === 'youtube' ? 'YouTube' : 'Instagram'}</span>)}
                     <CheckChip c={c} />
                   </div>
                   <CheckInfo c={c} />
-                  {c.status !== 'posted' && editing?.id !== c.id ? (
-                    <div className="st-actions">
+                  {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) && editing?.id !== c.id ? (() => {
+                    const ready = c.watermarked === true && c.safety?.status === 'done';
+                    const picking = when[c.id] !== undefined;
+                    const where = clipWhere(c);
+                    return (
+                      <div className="sg-section">
+                        <div className="sg-row">
+                          <span className="sg-mini">Post to</span>
+                          <button type="button" className="plat ig" aria-pressed={where.includes('instagram')} onClick={() => setClipPlatform(c, 'instagram', !where.includes('instagram'))}>Instagram</button>
+                          <button type="button" className="plat yt" aria-pressed={where.includes('youtube')} onClick={() => setClipPlatform(c, 'youtube', !where.includes('youtube'))}>YouTube</button>
+                        </div>
+                        <div className="sg-row">
+                          <span className="sg-mini">When</span>
+                          <div className="sg-when" role="radiogroup" aria-label="When to post">
+                            <button type="button" role="radio" aria-checked={!picking} onClick={() => setWhen((w) => { const n = { ...w }; delete n[c.id]; return n; })}>Now</button>
+                            <button type="button" role="radio" aria-checked={picking} onClick={() => setWhen((w) => ({ ...w, [c.id]: w[c.id] ?? '' }))}>Pick a time</button>
+                          </div>
+                        </div>
+                        {picking ? (
+                          <input className="input" type="datetime-local" style={{ minHeight: 38, fontSize: 14 }} value={when[c.id] || ''}
+                            onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} aria-label="Date and time to post" />
+                        ) : null}
+                        <div className="sg-actions">
+                          <button type="button" className="btn btn-primary" disabled={!ready || !where.length || (picking && !when[c.id])}
+                            title={c.watermarked !== true ? 'Ready once the watermark is on' : c.safety?.status !== 'done' ? 'Ready once the copyright check is done' : !where.length ? 'Pick Instagram or YouTube' : undefined}
+                            onClick={() => postNow(c)}>{!ready ? 'Getting ready…' : picking ? 'Schedule' : 'Post now'}</button>
+                          <button type="button" className="btn btn-ghost" aria-label="Edit title and description" title="Edit" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
+                          <button type="button" className="btn btn-ghost" aria-label="Delete clip" title="Delete" onClick={() => clipAct(c, 'delete')}>🗑</button>
+                        </div>
+                      </div>
+                    );
+                  })() : null}
+                  {c.status === 'scheduled' && editing?.id !== c.id ? (
+                    <div className="sg-actions">
                       <button type="button" className="btn btn-ghost" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
-                    </div>
-                  ) : null}
-                  {c.status !== 'posted' && c.status !== 'scheduled' ? (
-                    <div className="st-actions">
-                      {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) ? (
-                        <>
-                          <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}>
-                            <input type="checkbox" checked={clipWhere(c).includes('instagram')} onChange={(e) => setClipPlatform(c, 'instagram', e.target.checked)} /> Instagram
-                          </label>
-                          <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}>
-                            <input type="checkbox" checked={clipWhere(c).includes('youtube')} onChange={(e) => setClipPlatform(c, 'youtube', e.target.checked)} /> YouTube
-                          </label>
-                          <input className="input" type="datetime-local" style={{ minHeight: 36, fontSize: 13, maxWidth: 210 }} value={when[c.id] || ''}
-                            onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Pick a date and time to schedule, or leave empty to post within minutes" aria-label="Schedule time" />
-                        </>
-                      ) : null}
-                      {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) ? (
-                        <button type="button" className="btn btn-primary" disabled={c.watermarked !== true || c.safety?.status !== 'done'} title={c.watermarked !== true ? 'Available once the watermark is on' : c.safety?.status !== 'done' ? 'Available once the copyright check is done' : undefined} onClick={() => postNow(c)}>{when[c.id] ? 'Schedule' : 'Post now'}</button>
-                      ) : null}
-                      <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'delete')}>Delete</button>
                     </div>
                   ) : null}
                 </div>
@@ -506,13 +521,17 @@ function CheckInfo({ c }: { c: Clip }) {
   const k = c.safety;
   if (!k || k.status !== 'done') return null;
   const rows = (['instagram', 'youtube'] as const).filter((p) => k.platforms?.[p]);
+  const LVL = { low: 'Low risk', medium: 'Claim likely', high: 'Likely blocked' } as const;
   return (
-    <div className="hint" style={{ display: 'flex', flexDirection: 'column', gap: 4, margin: 0 }}>
-      {k.heard ? <span>Song heard: <b>{k.heard}</b></span> : null}
+    <div className="sg-risk">
+      {k.heard ? <span className="why">🎵 {k.heard}</span> : null}
       {rows.map((p) => (
-        <span key={p}><b>{p === 'youtube' ? 'YouTube' : 'Instagram'}:</b> {RISK[k.platforms![p]!.risk]} — {k.platforms![p]!.effect}</span>
+        <div key={p} className="r">
+          <b>{p === 'youtube' ? 'YouTube' : 'Instagram'}</b>
+          <span><span className={`lvl ${k.platforms![p]!.risk}`}>{LVL[k.platforms![p]!.risk]}</span> {k.platforms![p]!.effect}</span>
+        </div>
       ))}
-      {k.reasons.length ? <span>{k.reasons.slice(0, 3).join(' · ')}</span> : null}
+      {k.reasons.length ? <span className="why">{k.reasons.slice(0, 3).join(' · ')}</span> : null}
     </div>
   );
 }
