@@ -110,7 +110,7 @@ function push(p: PostPlan, s: Omit<PlanSlot, 'at'>) {
 function send(d: Db, c: LibraryClip, kind: 'normal' | 'backup', key: string): string | null {
   const platforms = d.plan.platforms.length ? d.plan.platforms : d.studio.platforms;
   const at = scheduleClip(d, c, platforms, Date.now() + 30_000);
-  if (!at) return c.song ? 'Pick Instagram or YouTube for this song, and connect it in Settings.' : 'Connect YouTube or Instagram in Settings.';
+  if (!at) return c.song ? 'Pick Instagram or YouTube for this clip, and connect it in Settings.' : 'Connect YouTube or Instagram in Settings.';
   c.autoPosted = true;
   push(d.plan, { key, kind, libraryId: c.id, postClipId: c.postClipId, title: c.title, result: 'pending', note: null });
   return null;
