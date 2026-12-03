@@ -15,6 +15,7 @@ import { startStatus, type Platform } from './platforms';
 import { sendMail } from './mail';
 import { APP_URL } from './role';
 import {
+  songPlatforms,
   STORAGE_DIR,
   emptyAi,
   newId,
@@ -219,6 +220,8 @@ export function quickSlot(db: Db): number {
 
 /** Put a library clip into the posting queue (YouTube / Instagram). Returns the time. */
 export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at?: number | null): string | null {
+  // song clips go only where you chose for that song (Instagram only by default)
+  if (lib.song) platforms = songPlatforms(db, lib.song.songId);
   const usable = platforms.filter((p) => publishers[p].isConnected(db));
   if (!usable.length || !lib.file || !postable(lib).ok) return null;
   const when = at ?? quickSlot(db);
@@ -687,11 +690,6 @@ async function watermarkOneOld() {
     if (!x) return;
     x.watermarked = r === 'done';
     if (r === 'done') { x.size = st?.size || x.size; x.preview = null; } // preview is made again, with the watermark
-    // Songs page "post as soon as it's made": the clip goes out now that it carries the watermark.
-    if (r === 'done' && x.song && x.autoPending && ['approval', 'ready'].includes(x.status)) {
-      x.autoPending = false;
-      if (!postNow(d, x)) x.autoPosted = true;
-    }
     else if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = new Date().toISOString(); }
   });
   if (r === 'done' && oldPreview) await fs.unlink(oldPreview).catch(() => {});
@@ -730,6 +728,7 @@ export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: num
     if (!(opts.force && ok.canOverride)) return ok.reason;
     if (c.safety) c.safety.override = true;
   }
+  if (c.song && !songPlatforms(d, c.song.songId).length) return 'Pick Instagram or YouTube for this song first.';
   return scheduleClip(d, c, opts.platforms?.length ? opts.platforms : d.studio.platforms, opts.at ?? null) ? null : 'Connect YouTube or Instagram in Settings first.';
 }
 
@@ -767,6 +766,17 @@ async function safetyOne() {
     if (result!.status !== 'done' && !gaveUpChecking) return; // tries again later
     const verdict = gaveUpChecking ? 'warn' : result!.verdict;
     if (x.status === 'scheduled' || x.status === 'posted') return;
+    if (x.song) {
+      // Song clips: the check tells you what posting would do; they wait for your Post now,
+      // or go out by themselves (Songs page switch) unless the check says they would be blocked.
+      if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; x.line = null; }
+      if (x.autoPending) {
+        x.autoPending = false;
+        const blocked = verdict === 'fail' || songPlatforms(d, x.song.songId).some((p) => x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk === 'high');
+        if (!blocked && !postNow(d, x, { force: true })) x.autoPosted = true;
+      }
+      return;
+    }
     if (verdict === 'fail') {
       x.status = 'on_hold'; x.statusAt = iso; x.autoPending = false;
     } else if (verdict === 'warn') {
