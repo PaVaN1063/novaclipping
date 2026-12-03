@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { directLink } from '@/lib/links';
 import { postableEpisode, scanSeries, seriesState, unscheduleEpisodes } from '@/lib/series';
+import { songsRunning } from '@/lib/songs';
 import { readDb, updateDb } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
@@ -22,11 +23,23 @@ export async function GET() {
       preview: c.preview ? await directLink(`/api/library/${c.id}/preview`) : null,
     })),
   );
+  // why the next episode hasn't started (Clean Cuts only works while the VM is idle)
+  const making = (db.episodes || []).some((e) => ['downloading', 'finding', 'cutting'].includes(e.state));
+  const waiting = (db.episodes || []).filter((e) => e.state === 'waiting').length;
+  const job = db.jobs.find((j) => j.status === 'clipping' || j.status === 'sending');
+  const songs = songsRunning().length;
+  const why = making || !waiting ? null
+    : !s.clipping ? 'Clipping is paused — press the switch to start taking episodes.'
+    : job ? `Waiting for the Studio to finish clipping “${(job.sourceTitle || 'a video').slice(0, 60)}”.`
+    : songs ? `Waiting for ${songs} song${songs > 1 ? 's' : ''} to finish — episodes start when Songs is idle.`
+    : (globalThis as { __montaging?: boolean }).__montaging ? 'Waiting for the montages to finish.'
+    : 'Starting within a minute…';
   return NextResponse.json({
     ok: true,
+    why,
     settings: { clipping: s.clipping, posting: s.posting, startFrom: s.startFrom, days: s.days, perDay: s.perDay, startHour: s.startHour, endHour: s.endHour },
     drive: { connected: !!db.secrets.drive.privateKey, lastScanAt: s.lastScanAt, lastError: s.lastError, channels: db.drive.channels },
-    shows: (db.shows || []).map((x) => ({ id: x.id, name: x.name, channel: x.channel })),
+    shows: (db.shows || []).map((x) => ({ id: x.id, name: x.name, channel: x.channel, path: `Nova Clipping › ${x.channel} › Series › ${x.name} › Raw` })),
     episodes: (db.episodes || []).map((e) => ({
       id: e.id, showId: e.showId, name: e.name, folder: e.folder, number: e.number, state: e.state, step: e.step, error: e.error, tries: e.tries,
       duration: e.duration, removed: e.removed, parts: e.parts, createdAt: e.createdAt, startedAt: e.startedAt, doneAt: e.doneAt,
