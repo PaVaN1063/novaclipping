@@ -12,6 +12,7 @@ type Body = {
   force?: boolean; // "Post anyway" after a safety warning
   title?: string;
   description?: string;
+  hashtags?: string[] | string;
 };
 
 // One clip: post / schedule it, approve, hold, delete its files, remove its record, or edit its text.
@@ -60,10 +61,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         c.line = null;
         return null;
       }
-      case 'edit':
-        if (body?.title !== undefined) c.title = String(body.title).trim().slice(0, 100) || c.title;
+      case 'edit': {
+        if (c.status === 'posted' || c.status === 'deleted') return 'This clip is already posted — its text can’t change here.';
+        if (body?.title !== undefined) c.title = String(body.title).replace(/\s+/g, ' ').trim().slice(0, 100) || c.title;
         if (body?.description !== undefined) c.description = String(body.description).slice(0, 2000);
+        if (body?.hashtags !== undefined) {
+          const raw = Array.isArray(body.hashtags) ? body.hashtags.join(' ') : String(body.hashtags);
+          const tags = raw.split(/[\s,]+/).map((h) => h.replace(/^#+/, '').replace(/[^\p{L}\p{N}_]/gu, '')).filter(Boolean).map((h) => `#${h}`);
+          c.hashtags = Array.from(new Set(tags)).slice(0, 15);
+        }
         return null;
+      }
       case 'post': {
         const platforms = (body?.platforms?.length ? body.platforms : d.studio.platforms).filter(isPlatform) as Platform[];
         let at: number | null = null;
