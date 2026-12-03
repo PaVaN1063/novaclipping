@@ -16,6 +16,16 @@ import { scheduleClip } from './studio-engine';
 import { readDb, updateDb, type Db, type LibraryClip, type PlanSlot, type PostPlan } from './store';
 
 const DAY = 86_400_000;
+
+/** A Clean Cuts posting day (Fri–Sun by default, from its start date, while weekend posting is on). */
+export function seriesDay(d: Db, at = new Date()) {
+  const s = d.series;
+  if (!s?.posting) return false;
+  const t = ist(at);
+  if (t.day < s.startFrom) return false;
+  const dow = new Date(`${t.day}T12:00:00Z`).getUTCDay();
+  return s.days.includes(dow);
+}
 const LINE_MAX_AGE = 7 * DAY; // normal clips: same 7-day rule as before
 const BACKUP_MAX_AGE = 30 * DAY;
 
@@ -36,6 +46,7 @@ export const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}
 function eligible(d: Db, c: LibraryClip, now: number) {
   const p = d.plan;
   if (c.line || !c.file) return false;
+  if (c.episode) return false; // Clean Cuts parts have their own weekend schedule
   if (!['ready', 'confirm', 'approval'].includes(c.status)) return false;
   if (now - Date.parse(c.createdAt) > LINE_MAX_AGE) return false;
   // Someone else's video from your Drive (Movies, Others): only once you approved it.
@@ -161,6 +172,8 @@ export async function runPlan() {
     follow(d);
     assign(d, now);
     if (t.hour < p.startHour || t.hour > p.endHour) return null;
+    // Clean Cuts weekend days: only episodes go out (gaming clips and songs wait for the weekdays)
+    if (seriesDay(d, new Date(now))) return null;
 
     const key = `${t.day} ${hh(t.hour)}`;
     const newHour = p.lastSlot !== key && t.minute < 50;
