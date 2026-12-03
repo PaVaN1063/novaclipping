@@ -687,6 +687,11 @@ async function watermarkOneOld() {
     if (!x) return;
     x.watermarked = r === 'done';
     if (r === 'done') { x.size = st?.size || x.size; x.preview = null; } // preview is made again, with the watermark
+    // Songs page "post as soon as it's made": the clip goes out now that it carries the watermark.
+    if (r === 'done' && x.song && x.autoPending && ['approval', 'ready'].includes(x.status)) {
+      x.autoPending = false;
+      if (!postNow(d, x)) x.autoPosted = true;
+    }
     else if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = new Date().toISOString(); }
   });
   if (r === 'done' && oldPreview) await fs.unlink(oldPreview).catch(() => {});
