@@ -44,11 +44,12 @@ export async function GET() {
     drive: { connected: !!db.secrets.drive.privateKey, lastScanAt: db.songsDrive?.lastScanAt || null, lastError: db.songsDrive?.lastError || null },
     gemini: !!db.secrets.gemini.apiKey,
     autoPost: !!db.songsAutoPost,
+    autoRisk: db.songsAutoRisk === 'medium' ? 'medium' : 'low',
     platforms: db.songsPlatforms ?? ['instagram'],
   });
 }
 
-type Body = { action?: 'add' | 'scan' | 'autopost' | 'platforms' | 'clipPlatforms'; uploadId?: string; name?: string; on?: boolean; platforms?: string[]; clipId?: string };
+type Body = { action?: 'add' | 'scan' | 'autopost' | 'platforms' | 'clipPlatforms' | 'settings'; uploadId?: string; name?: string; on?: boolean; platforms?: string[]; clipId?: string; autoRisk?: string };
 
 // Add an uploaded song, look in Drive (Songs / Raw) now, or turn "post as soon as it's made" on or off.
 export async function POST(req: Request) {
@@ -56,6 +57,15 @@ export async function POST(req: Request) {
   if (!user || user.user === 'studio') return unauthorized();
   const body = (await req.json().catch(() => null)) as Body | null;
   const pick = (x?: string[]) => (['instagram', 'youtube'] as const).filter((p) => x?.includes(p));
+  if (body?.action === 'settings') {
+    // the Songs page posting settings, saved together with its Save button
+    await updateDb((d) => {
+      d.songsPlatforms = pick(body.platforms);
+      d.songsAutoPost = !!body.on;
+      d.songsAutoRisk = body.autoRisk === 'medium' ? 'medium' : 'low';
+    });
+    return NextResponse.json({ ok: true });
+  }
   if (body?.action === 'platforms') {
     // where lyric clips go, for every clip without its own choice
     await updateDb((d) => { d.songsPlatforms = pick(body.platforms); });

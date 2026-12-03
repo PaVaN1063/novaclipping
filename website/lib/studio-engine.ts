@@ -778,7 +778,9 @@ async function safetyOne() {
       if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; x.line = null; }
       if (x.autoPending) {
         x.autoPending = false;
-        const blocked = verdict === 'fail' || songPlatforms(d, x).some((p) => x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk === 'high');
+        // only when every chosen platform is at or under the risk you allowed (Songs page; low unless you chose more)
+        const allow = d.songsAutoRisk === 'medium' ? ['low', 'medium'] : ['low'];
+        const blocked = verdict === 'fail' || songPlatforms(d, x).some((p) => !allow.includes(x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk || 'high'));
         if (!blocked && !postNow(d, x, { force: true })) x.autoPosted = true;
       }
       return;
