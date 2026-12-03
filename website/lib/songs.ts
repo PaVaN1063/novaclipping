@@ -203,6 +203,7 @@ async function makeClips(songId: string, only: number[] | null) {
   const work = path.join(SONG_DIR, `.work-${song.id}`);
   await fs.mkdir(work, { recursive: true });
   await fs.mkdir(OUT_DIR, { recursive: true });
+  let rendering = false;
   try {
     const info = await probe(song.file);
     if (!song.lines.length) {
@@ -216,6 +217,10 @@ async function makeClips(songId: string, only: number[] | null) {
     const versions = versionsFor(song.language, song.languageName);
     const parts = song.parts.filter((p) => !only || only.includes(p.n));
     const total = parts.length * versions.length;
+    // Rendering is the slow part: one song at a time, oldest first, so earlier songs finish
+    // instead of every song crawling along together. The others wait here in the queue.
+    await renderTurn(song);
+    rendering = true;
     await setSong(song.id, { state: 'making', made: 0, total, style: styleFor(song.mood), step: `Making clip 1/${total}` });
     const words = await titlesFor(song, parts);
     let made = 0;
@@ -268,7 +273,42 @@ async function makeClips(songId: string, only: number[] | null) {
     }
     await setSong(song.id, { state: 'done', step: null, error: null, doneAt: new Date().toISOString(), redo: [] });
   } finally {
+    if (rendering) renderDone(songId);
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// ---------- the render queue (one song renders at a time, oldest first) ------------------------
+
+type Waiter = { id: string; createdAt: string; go: () => void };
+type RG = { __songRendering?: string | null; __songRenderQueue?: Waiter[] };
+const rq = globalThis as unknown as RG;
+
+async function renderTurn(song: Song) {
+  if (!rq.__songRendering) { rq.__songRendering = song.id; return; }
+  const queue = (rq.__songRenderQueue ||= []);
+  await new Promise<void>((go) => {
+    queue.push({ id: song.id, createdAt: song.createdAt, go });
+    queue.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    void showQueue();
+  });
+}
+
+function renderDone(id: string) {
+  if (rq.__songRendering !== id) return;
+  const next = (rq.__songRenderQueue || []).shift();
+  rq.__songRendering = next ? next.id : null;
+  if (next) next.go();
+  void showQueue();
+}
+
+/** "Waiting to render (#2) — “Song A” is rendering" on the Songs page for every song in the queue. */
+async function showQueue() {
+  const db = await readDb();
+  const now = (db.songs || []).find((s) => s.id === rq.__songRendering);
+  const name = now ? `“${(now.title || now.name).slice(0, 50)}”` : 'another song';
+  for (const [i, w] of (rq.__songRenderQueue || []).entries()) {
+    await setSong(w.id, { state: 'making', step: `Lyrics ready — in the render queue (#${i + 1}). ${name} is rendering first.` });
   }
 }
 
