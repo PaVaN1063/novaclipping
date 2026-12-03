@@ -569,7 +569,16 @@ export type Song = {
 };
 
 // ---------- Clean Cuts: series episodes → parts of up to 15 min, posted on the weekend ------------
-export type SeriesShow = { id: string; name: string; channel: string; folderId: string; rawId: string; clippedId: string; failedId: string; createdAt: string };
+export type SeriesShow = { id: string; name: string; channel: string; folderId: string; rawId: string; clippedId: string; failedId: string; createdAt: string; thumb?: ShowThumb };
+// The show's thumbnail: one base picture; Nova writes "Episode N Part M" on it (see lib/thumbs.ts).
+export type ShowThumb = {
+  state: 'none' | 'pending' | 'approved' | 'rejected'; // pending = waiting for your Approve / Try again / Reject
+  base: boolean; // a base picture is uploaded
+  variant: number; // which look (Try again changes it)
+  askedAt: string | null; // when you were asked (no answer in time = approved)
+  baseAt: string | null;
+  decidedBy: 'you' | 'auto' | null;
+};
 export type SeriesEpisode = {
   id: string;
   showId: string;
