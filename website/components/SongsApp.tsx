@@ -18,7 +18,7 @@ type Clip = {
   postedTo: string[]; line: boolean; watermarked: boolean | null; preview: string | null;
   song: { songId: string; part: number; version: string; label: string };
 };
-type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean };
+type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean };
 
 // India time, 12-hour clock, same as Studio: "Wed, 2 Dec, 5:22 pm"
 const fmt = (iso: string | null | undefined) =>
@@ -156,6 +156,23 @@ export default function SongsApp() {
     if (!lines.length) { setMsg('Nothing changed in this part.'); return; }
     await songAct(x.id, { action: 'lyrics', part: p.n, lines }, `Part ${p.n} will be made again with your lyrics.`);
     setEdits((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => !k.startsWith(`${x.id}:`))));
+  }
+
+  async function postNow(c: Clip) {
+    if (!(await ask({ title: 'Post this clip now?', text: `“${c.title}” goes out within about 5 minutes on your connected channels.`, ok: 'Post now' }))) return;
+    try {
+      await api(`/api/library/${c.id}`, { action: 'post' });
+      setMsg('Queued — it goes out within minutes (5 minutes after the previous post).');
+      await load();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function setAutoPost(on: boolean) {
+    try {
+      await api('/api/songs', { action: 'autopost', on });
+      setMsg(on ? 'New lyric clips now post as soon as they are made.' : 'New lyric clips wait for your OK again.');
+      await load();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
 
   async function clipAct(c: Clip, action: 'approve' | 'delete' | 'hold') {
@@ -328,6 +345,13 @@ export default function SongsApp() {
       ) : null}
 
       <section className="card" style={{ gap: 14 }} id="song-clips">
+        {s ? (
+          <label style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 15 }}>
+            <input type="checkbox" checked={!!s.autoPost} onChange={(e) => setAutoPost(e.target.checked)} />
+            Post new lyric clips as soon as they are made
+            <span className="hint" style={{ margin: 0 }}>(one version of each part right away; the other version follows 2 days later)</span>
+          </label>
+        ) : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
           <div className="st-tabs" role="tablist">
             {TABS.map((t) => (
@@ -385,7 +409,10 @@ export default function SongsApp() {
                   ) : null}
                   {c.status !== 'posted' && c.status !== 'scheduled' ? (
                     <div className="st-actions">
-                      {['approval', 'confirm', 'on_hold'].includes(c.status) ? <button type="button" className="btn btn-primary" onClick={() => clipAct(c, 'approve')}>Approve</button> : null}
+                      {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) ? (
+                        <button type="button" className="btn btn-primary" disabled={c.watermarked !== true} title={c.watermarked !== true ? 'Available once the watermark is on' : undefined} onClick={() => postNow(c)}>Post now</button>
+                      ) : null}
+                      {['approval', 'confirm', 'on_hold'].includes(c.status) ? <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'approve')}>Approve</button> : null}
                       {c.status === 'ready' ? <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'hold')}>Hold</button> : null}
                       <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'delete')}>Delete</button>
                     </div>

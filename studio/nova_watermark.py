@@ -149,7 +149,7 @@ def burn_text(src: str, dst: str, text: str, position: str, size: float, opacity
              f"[0:v][wm]overlay={x}:{y}:format=auto,format=yuv420p[v]")
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", src, "-i", png,
            "-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-c:v", "libx264", "-preset", "faster", "-crf", "18",
            "-c:a", "copy", "-movflags", "+faststart", dst]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
     if r.returncode != 0 or not os.path.exists(dst):
