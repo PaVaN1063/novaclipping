@@ -47,7 +47,7 @@ export function AskProvider({ children }: { children: ReactNode }) {
             <motion.div role="dialog" aria-modal="true" aria-labelledby="ask-title" className="ask"
               initial={{ opacity: 0, y: 16, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.98 }} transition={{ type: 'spring', stiffness: 420, damping: 32 }}>
               <h2 id="ask-title">{p.title}</h2>
-              {p.text ? <p>{p.text}</p> : null}
+              {p.text ? <p style={{ whiteSpace: 'pre-line' }}>{p.text}</p> : null}
               {p.input ? (
                 <input ref={inRef} className="input" value={val} placeholder={p.input.placeholder} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && close(true)} />
               ) : null}

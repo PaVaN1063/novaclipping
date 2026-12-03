@@ -125,6 +125,7 @@ Be strict about real risks but don't invent problems.`;
 
 /** Check one clip. Returns the finished Safety. */
 export async function checkClip(db: Db, c: LibraryClip): Promise<Safety> {
+  if (c.song) return checkSongClip(db, c);
   const job = db.jobs.find((j) => j.id === c.jobId);
   const src = await sourceCheck(db, job);
   const spoken = await clipText(c);
@@ -174,5 +175,105 @@ export async function checkClip(db: Db, c: LibraryClip): Promise<Safety> {
     checkedAt: new Date().toISOString(),
     tries,
     override: c.safety?.override,
+  };
+}
+
+// ---------- song clips ------------------------------------------------------------------------
+
+type AiSongSafety = {
+  song: string;
+  guidelines: number;
+  copyright: number;
+  youtubeRisk: 'low' | 'medium' | 'high';
+  youtubeEffect: string;
+  instagramRisk: 'low' | 'medium' | 'high';
+  instagramEffect: string;
+  reasons: string[];
+};
+const songSchema = {
+  type: 'OBJECT',
+  properties: {
+    song: { type: 'STRING' },
+    guidelines: { type: 'INTEGER' },
+    copyright: { type: 'INTEGER' },
+    youtubeRisk: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+    youtubeEffect: { type: 'STRING' },
+    instagramRisk: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+    instagramEffect: { type: 'STRING' },
+    reasons: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['song', 'guidelines', 'copyright', 'youtubeRisk', 'youtubeEffect', 'instagramRisk', 'instagramEffect', 'reasons'],
+};
+
+/**
+ * A lyric clip plays a real film or album song, so the question is not "is it copyrighted" (it is)
+ * but what posting it would do: a Content ID claim (ads money to the label), the Short blocked in
+ * some countries or everywhere, or on Instagram the audio muted or the Reel taken down.
+ */
+async function checkSongClip(db: Db, c: LibraryClip): Promise<Safety> {
+  const song = (db.songs || []).find((s) => s.id === c.song!.songId);
+  const tries = (c.safety?.tries || 0) + 1;
+  const about = [
+    `Song (as Nova heard it): ${song?.title || song?.name || 'unknown'}${song?.movie ? ` from ${song.movie}` : ''}; file name “${song?.name || ''}”; language ${song?.languageName || song?.language || 'unknown'}.`,
+    `Clip title: ${c.title}`,
+    `Description: ${c.description || '(none)'}`,
+    `Hashtags: ${c.hashtags.join(' ') || '(none)'}`,
+  ].join('\n');
+  const ask = (watching: boolean) => `You check a lyric video Short before it is posted. It plays a real song from a film or album with its lyrics on screen, over the song's own music video, by a channel that does not own the song.
+${watching ? 'Watch and listen to the whole clip.' : 'You cannot see the clip; judge from the text below.'}
+
+${about}
+
+Return:
+- song: the song you recognise (name, film/album, music label if you know it), or "not sure".
+- guidelines: 0–100 (100 = safe) for YouTube / Instagram community guidelines (violence, sexual content, hate, misleading title, spam).
+- copyright: 0–100 (100 = no copyright risk). A label's song with its official video is high risk; be honest.
+- youtubeRisk and youtubeEffect: what posting this Short on YouTube most likely does, in one plain sentence. Big Indian labels (T-Series, Aditya Music, Saregama, Lahari, Sony Music, Mango Music, Zee Music, Think Music…) use Content ID: usually a claim (the ads money goes to the label, the Short stays up), sometimes blocked in some countries or worldwide; repeated full-song uploads can bring a copyright strike. high = likely blocked or a strike, medium = claim likely, low = unlikely to be claimed.
+- instagramRisk and instagramEffect: the same for an Instagram Reel (Rights Manager: the audio can be muted, the Reel's reach limited, or the Reel taken down; short lyric clips of film songs are very common on Reels).
+- reasons: up to 4 short points behind the scores.
+Be realistic: don't invent problems, don't hide real ones.`;
+
+  const key = db.secrets.gemini.apiKey;
+  let video: { uri: string; mimeType: string; name: string } | null = null;
+  let ai = {} as AiSongSafety;
+  let by = '';
+  try {
+    if (key && c.file) {
+      try {
+        const f = await uploadToGemini(key, c.file, `${c.title}.mp4`);
+        video = { uri: f.uri, mimeType: f.mimeType || 'video/mp4', name: f.name };
+      } catch {
+        video = null;
+      }
+    }
+    const res = await askJson<AiSongSafety>(db, ask(!!video), songSchema, { video, groqPrompt: ask(false) });
+    ai = res.data;
+    by = res.by + (video ? ' (watched the clip)' : ' (from text)');
+  } finally {
+    if (key && video) deleteGeminiFile(key, video.name);
+  }
+  const clamp = (n: unknown) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+  const risk = (r: unknown): 'low' | 'medium' | 'high' => (r === 'low' || r === 'medium' || r === 'high' ? r : 'medium');
+  const guidelines = clamp(ai.guidelines);
+  const copyright = clamp(ai.copyright);
+  const score = Math.min(guidelines, copyright);
+  return {
+    status: 'done',
+    score,
+    verdict: verdictFor(score),
+    guidelines,
+    copyright,
+    reasons: (ai.reasons || []).map((r) => String(r).slice(0, 200)).slice(0, 4),
+    source: 'unknown',
+    sourceNote: 'A film or album song from its own music video — the label owns it.',
+    by,
+    checkedAt: new Date().toISOString(),
+    tries,
+    override: c.safety?.override,
+    platforms: {
+      youtube: { risk: risk(ai.youtubeRisk), effect: String(ai.youtubeEffect || '').slice(0, 240) },
+      instagram: { risk: risk(ai.instagramRisk), effect: String(ai.instagramEffect || '').slice(0, 240) },
+    },
+    heard: ai.song && !/not sure/i.test(ai.song) ? String(ai.song).slice(0, 120) : null,
   };
 }

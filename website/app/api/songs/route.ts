@@ -32,13 +32,14 @@ export async function GET() {
     id: s.id, name: s.name, from: s.from, channel: s.channel, state: s.state, step: s.step, title: s.title, movie: s.movie,
     language: s.language, languageName: s.languageName, mood: s.mood, style: s.style, lines: s.lines, parts: s.parts,
     made: s.made, total: s.total, redo: s.redo, tries: s.tries, error: s.error, createdAt: s.createdAt, doneAt: s.doneAt,
-    canFix: !!s.file, duration: s.duration,
+    canFix: !!s.file, duration: s.duration, platforms: s.platforms || ['instagram'],
   }));
   const clips = await Promise.all(
     db.library.filter((c) => c.song && c.status !== 'deleted').map(async (c) => ({
       id: c.id, title: c.title, description: c.description, hashtags: c.hashtags, duration: c.duration, status: c.status,
       createdAt: c.createdAt, scheduledFor: c.scheduledFor, postedAt: c.postedAt, postedTo: c.postedTo, line: !!c.line,
       watermarked: c.watermarked ?? null, song: c.song!,
+      safety: c.safety ? { status: c.safety.status, score: c.safety.score, verdict: c.safety.verdict, copyright: c.safety.copyright, guidelines: c.safety.guidelines, reasons: c.safety.reasons, platforms: c.safety.platforms || null, heard: c.safety.heard || null } : null,
       preview: c.preview ? await directLink(`/api/library/${c.id}/preview`) : null,
     })),
   );

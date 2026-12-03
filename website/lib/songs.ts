@@ -20,7 +20,7 @@ import { lookFor, renderLyricClip, run, styleFor } from './lyric-render';
 import { sendMail } from './mail';
 import { APP_URL } from './role';
 import { emptySafety } from './safety';
-import { newId, readDb, SONG_MOODS, STORAGE_DIR, updateDb, type Db, type LibraryClip, type Song, type SongLine, type SongMood, type SongPart } from './store';
+import { newId, readDb, SONG_MOODS, songPlatforms, STORAGE_DIR, updateDb, type Db, type LibraryClip, type Song, type SongLine, type SongMood, type SongPart } from './store';
 
 const SONG_DIR = path.join(STORAGE_DIR, 'songs');
 const OUT_DIR = path.join(SONG_DIR, 'clips');
@@ -93,9 +93,9 @@ async function listen(song: Song, work: string, duration: number) {
   const f = await uploadToGemini(key, audio, `song-${song.id}.mp3`);
   try {
     const prompt = [
-      `Listen to this whole song (${Math.round(duration)} seconds).`,
+      `Listen to this whole song (${Math.round(duration)} seconds). Its file is named “${song.name}” — file names usually carry the real song and film name.`,
       'Return:',
-      '- title: the song’s name if you recognise it, otherwise a short name from its hook line. movie: the film or album if you know it, else empty.',
+      '- title: the song’s real name. Use the name in the file name when it names the song; otherwise the name you are SURE of; if unsure, a short name from its hook line. Never guess a different famous song. No language or brackets in it. movie: the film or album if the file name says it or you are sure, else empty.',
       '- language: te (Telugu), hi (Hindi), en (English) or another 2-letter code; languageName: the language in English.',
       `- mood: one of ${SONG_MOODS.join(', ')} (mass = high-energy hero song; melody = soft and calm).`,
       '- lines: EVERY sung line in order. start and end in seconds from the start of the audio, precise to 0.1 s (start = when the first word begins, end = when the last word ends).',
@@ -231,7 +231,7 @@ async function makeClips(songId: string, only: number[] | null) {
         const t = words[pi];
         const base = (t?.title || `${song.title || song.name} Lyrics 🎵`).replace(/#[\p{L}\p{N}_]+/gu, '').trim();
         // no language in brackets: drop any "(Telugu)" style text the title came with
-        const title = base.replace(/\s*[(\[][^()\[\]]*[)\]]/g, '').replace(/\s{2,}/g, ' ').trim() || base;
+        const title = noBrackets(base);
         await updateDb((d) => {
           // a lyric fix replaces the old clip of this part + version (unless it was already posted)
           for (const old of d.library) {
@@ -250,17 +250,14 @@ async function makeClips(songId: string, only: number[] | null) {
             viralScore: Math.max(60, 82 - (p.n - 1) * 4),
             status: 'approval', statusAt: new Date().toISOString(), createdAt: new Date().toISOString(), scheduledFor: null, postedAt: null,
             postedTo: [], postClipId: null, autoPosted: false,
-            // You decided to post songs and handle claims yourself: every song clip waits for your OK instead of the copyright check.
-            safety: { ...emptySafety(), status: 'done', verdict: 'warn', reasons: ['Song clip — the label may claim it. It posts only after your OK.'], override: true, checkedAt: new Date().toISOString() },
+            // the copyright and guidelines check runs once the watermark is on (Songs page shows what posting would do)
+            safety: emptySafety(),
             narration: 'skipped',
             song: { songId: song!.id, part: p.n, version: v.version, label: v.label },
           };
-          // "Post as soon as it's made" (Songs page switch): the first version of a part goes out once its
-          // watermark is on; the other version is approved and follows through the plan, 2+ days later.
-          if (d.songsAutoPost) {
-            if (versions.indexOf(v) === 0) clip.autoPending = true;
-            else clip.status = 'ready';
-          }
+          // "Post as soon as it's made" (Songs page switch): the first version of a part goes out once it is
+          // checked; the other version (same lyrics, other letters) waits for you, so the same song isn't posted twice.
+          if (d.songsAutoPost && versions.indexOf(v) === 0) clip.autoPending = true;
           d.library.push(clip);
         });
         made++;
@@ -331,7 +328,7 @@ export function newSong(o: { name: string; from: Song['from']; driveFileId?: str
   return {
     id: newId(), name: o.name.replace(/\.[a-z0-9]{2,4}$/i, '').slice(0, 120), from: o.from, driveFileId: o.driveFileId || null, channel: o.channel || null,
     uploadId: o.uploadId || null, file: o.file || null, hasVideo: true, duration: null, state: 'waiting', step: null, title: null, movie: null,
-    language: null, languageName: null, mood: null, style: null, lines: [], parts: [], made: 0, total: 0, redo: [], tries: 0, error: null,
+    language: null, languageName: null, mood: null, style: null, platforms: ['instagram'], lines: [], parts: [], made: 0, total: 0, redo: [], tries: 0, error: null,
     createdAt: now, doneAt: null, at: now,
   };
 }
@@ -369,9 +366,40 @@ async function processSong(song: Song) {
   }
 }
 
+export const noBrackets = (t: string) => t.replace(/\s*[(\[][^()\[\]]*[)\]]/g, '').replace(/\s{2,}/g, ' ').trim() || t;
+
+/**
+ * Song clips made before these rules: titles lose "(Telugu)" style text, and posts still waiting
+ * to go to a platform the song is not chosen for (YouTube is off by default) are taken out.
+ * Returns true when it changed something.
+ */
+export function tidySongClips(d: Db): boolean {
+  let changed = false;
+  for (const c of d.library) {
+    if (!c.song || ['posted', 'deleted'].includes(c.status)) continue;
+    const q = c.postClipId ? d.clips.find((x) => x.id === c.postClipId) : null;
+    const t = noBrackets(c.title);
+    if (t !== c.title) { c.title = t; if (q) q.title = t; changed = true; }
+    // made before song clips were checked: check them now (copyright + what posting would do)
+    if (c.status !== 'scheduled' && c.safety?.status === 'done' && !c.safety.platforms) {
+      c.safety = emptySafety();
+      if (c.status === 'ready' && !c.line) { c.status = 'approval'; c.statusAt = new Date().toISOString(); }
+      changed = true;
+    }
+    if (c.postClipId) {
+      const allowed = songPlatforms(d, c.song.songId);
+      const before = d.posts.length;
+      d.posts = d.posts.filter((p) => p.clipId !== c.postClipId || allowed.includes(p.platform) || !['queued', 'waiting_file', 'needs_connection', 'held'].includes(p.status));
+      if (d.posts.length !== before) changed = true;
+    }
+  }
+  return changed;
+}
+
 /** Runs every worker tick: one song at a time, only while normal clipping is idle. */
 export async function runSongs() {
   if (g.__songBusy) return;
+  if (tidySongClips(structuredClone(await readDb()))) await updateDb(tidySongClips);
   void scanSongDrive().catch(() => {});
   const db = await readDb();
   const songs = db.songs || [];
