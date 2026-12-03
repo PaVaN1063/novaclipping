@@ -25,7 +25,7 @@ type Clip = {
   safety: Check | null;
   platforms: string[] | null; // this clip's own choice (null = the page's)
 };
-type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean; platforms: string[] };
+type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; platforms: string[] };
 
 // India time, 12-hour clock, same as Studio: "Wed, 2 Dec, 5:22 pm"
 const fmt = (iso: string | null | undefined) =>
@@ -122,6 +122,9 @@ export default function SongsApp() {
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; hashtags: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [when, setWhen] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<{ platforms: string[]; on: boolean; risk: 'low' | 'medium' } | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [clipDraft, setClipDraft] = useState<Record<string, string[]>>({});
 
   const load = useCallback(async () => {
     try { setS(await api<State & { ok: boolean }>('/api/songs')); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -168,9 +171,11 @@ export default function SongsApp() {
 
   /** Where this clip goes: its own choice, else the choice at the top of the page. */
   const clipWhere = (c: Clip) => ((c.platforms ?? s?.platforms ?? ['instagram']).filter((p) => p === 'youtube' || p === 'instagram')) as ('youtube' | 'instagram')[];
+  const clipShown = (c: Clip) => (clipDraft[c.id] ?? clipWhere(c)) as ('youtube' | 'instagram')[];
   const names = (ps: string[]) => ps.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ');
 
   async function postNow(c: Clip) {
+    if (clipDraft[c.id]) { setErr('Save or cancel the platform change on this clip first.'); return; }
     const where = clipWhere(c);
     if (!where.length) { setErr('Pick Instagram or YouTube for this clip first.'); return; }
     const at = when[c.id] ? new Date(when[c.id]) : null;
@@ -186,29 +191,31 @@ export default function SongsApp() {
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
 
-  async function setPagePlatform(p: 'youtube' | 'instagram', on: boolean) {
-    const cur = s?.platforms || ['instagram'];
-    const next = on ? Array.from(new Set([...cur, p])) : cur.filter((y) => y !== p);
+  // Posting settings: changes wait in a draft until you press Save.
+  const saved = { platforms: s?.platforms || ['instagram'], on: !!s?.autoPost, risk: (s?.autoRisk || 'low') as 'low' | 'medium' };
+  const cur = draft || saved;
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+  const dirty = !!draft && (!same(draft.platforms, saved.platforms) || draft.on !== saved.on || draft.risk !== saved.risk);
+  const flip = (list: string[], p: string) => (list.includes(p) ? list.filter((y) => y !== p) : [...list, p]);
+
+  async function saveSettings() {
+    if (!draft) return;
+    setSavingSettings(true);
     try {
-      await api('/api/songs', { action: 'platforms', platforms: next });
-      setMsg(next.length ? `Lyric clips go to ${names(next)} (unless a clip has its own choice).` : 'Lyric clips won’t be posted anywhere until you pick a platform.');
+      await api('/api/songs', { action: 'settings', platforms: draft.platforms, on: draft.on, autoRisk: draft.risk });
+      setMsg(`Saved. Lyric clips go to ${draft.platforms.length ? names(draft.platforms) : 'nowhere (pick a platform)'}; auto-post is ${draft.on ? 'on' : 'off'}.`);
+      setDraft(null);
       await load();
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setSavingSettings(false); }
   }
 
-  async function setClipPlatform(c: Clip, p: 'youtube' | 'instagram', on: boolean) {
-    const cur = clipWhere(c);
-    const next = on ? Array.from(new Set([...cur, p])) : cur.filter((y) => y !== p);
+  async function saveClipPlatforms(c: Clip) {
+    const next = clipDraft[c.id];
+    if (!next) return;
     try {
       await api('/api/songs', { action: 'clipPlatforms', clipId: c.id, platforms: next });
-      await load();
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-  }
-
-  async function setAutoPost(on: boolean) {
-    try {
-      await api('/api/songs', { action: 'autopost', on });
-      setMsg(on ? 'New lyric clips now post as soon as they are made.' : 'New lyric clips wait for your OK again.');
+      setClipDraft((m) => { const n = { ...m }; delete n[c.id]; return n; });
+      setMsg(`Saved — this clip goes to ${next.length ? names(next) : 'nowhere (pick a platform)'}.`);
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
@@ -259,20 +266,33 @@ export default function SongsApp() {
             <div className="sg-setting">
               <span className="sg-label">Post lyric clips to</span>
               <div className="sg-toggles">
-                <button type="button" className="toggle-btn ig" aria-pressed={s.platforms.includes('instagram')} onClick={() => setPagePlatform('instagram', !s.platforms.includes('instagram'))}>Instagram</button>
-                <button type="button" className="toggle-btn yt" aria-pressed={s.platforms.includes('youtube')} onClick={() => setPagePlatform('youtube', !s.platforms.includes('youtube'))}>YouTube</button>
+                <button type="button" className="toggle-btn ig" aria-pressed={cur.platforms.includes('instagram')} onClick={() => setDraft({ ...cur, platforms: flip(cur.platforms, 'instagram') })}>Instagram</button>
+                <button type="button" className="toggle-btn yt" aria-pressed={cur.platforms.includes('youtube')} onClick={() => setDraft({ ...cur, platforms: flip(cur.platforms, 'youtube') })}>YouTube</button>
               </div>
               <span className="hint">Every clip uses this unless you change it on the clip.</span>
             </div>
             <div className="sg-setting">
-              <span className="sg-label">Auto-post</span>
-              <button type="button" role="switch" className="sg-switch" aria-checked={!!s.autoPost} onClick={() => setAutoPost(!s.autoPost)}>
-                Post new clips as soon as they are ready
-                <span className="knob" aria-hidden />
-              </button>
-              <span className="hint">One version of each part, once its copyright check says it won’t be blocked.</span>
+              <span className="sg-label">Auto-post new clips</span>
+              <div className="sg-when sg-wide" role="radiogroup" aria-label="Auto-post">
+                <button type="button" role="radio" aria-checked={!cur.on} onClick={() => setDraft({ ...cur, on: false })}>Off — I post</button>
+                <button type="button" role="radio" aria-checked={cur.on && cur.risk === 'low'} onClick={() => setDraft({ ...cur, on: true, risk: 'low' })}>Only safe</button>
+                <button type="button" role="radio" aria-checked={cur.on && cur.risk === 'medium'} onClick={() => setDraft({ ...cur, on: true, risk: 'medium' })}>Safe + claims</button>
+              </div>
+              <span className="hint">
+                {!cur.on ? 'Nothing posts by itself. Every clip waits for your Post now or Schedule.'
+                  : cur.risk === 'low' ? 'Posts a clip only when the copyright check says Low risk on every platform you chose. Everything else waits for you.'
+                  : 'Also posts when a claim is likely (the label may take the ad money, the video stays up). Clips likely to be blocked always wait for you.'}
+                {cur.on ? ' One version of each part; the other version waits for you.' : ''}
+              </span>
             </div>
           </div>
+          {dirty ? (
+            <div className="sg-save">
+              <span className="hint">You have unsaved changes.</span>
+              <button type="button" className="btn btn-ghost" disabled={savingSettings} onClick={() => setDraft(null)}>Cancel</button>
+              <button type="button" className="btn btn-primary" disabled={savingSettings} onClick={saveSettings}>{savingSettings ? 'Saving…' : 'Save'}</button>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -461,14 +481,21 @@ export default function SongsApp() {
                   {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) && editing?.id !== c.id ? (() => {
                     const ready = c.watermarked === true && c.safety?.status === 'done';
                     const picking = when[c.id] !== undefined;
-                    const where = clipWhere(c);
+                    const where = clipShown(c);
+                    const changed = !!clipDraft[c.id] && !same(clipDraft[c.id], clipWhere(c));
                     return (
                       <div className="sg-section">
                         <div className="sg-row">
                           <span className="sg-mini">Post to</span>
-                          <button type="button" className="plat ig" aria-pressed={where.includes('instagram')} onClick={() => setClipPlatform(c, 'instagram', !where.includes('instagram'))}>Instagram</button>
-                          <button type="button" className="plat yt" aria-pressed={where.includes('youtube')} onClick={() => setClipPlatform(c, 'youtube', !where.includes('youtube'))}>YouTube</button>
+                          <button type="button" className="plat ig" aria-pressed={where.includes('instagram')} onClick={() => setClipDraft((m) => ({ ...m, [c.id]: flip(where, 'instagram') }))}>Instagram</button>
+                          <button type="button" className="plat yt" aria-pressed={where.includes('youtube')} onClick={() => setClipDraft((m) => ({ ...m, [c.id]: flip(where, 'youtube') }))}>YouTube</button>
                         </div>
+                        {changed ? (
+                          <div className="sg-save sm">
+                            <button type="button" className="btn btn-ghost" onClick={() => setClipDraft((m) => { const n = { ...m }; delete n[c.id]; return n; })}>Cancel</button>
+                            <button type="button" className="btn btn-primary" onClick={() => saveClipPlatforms(c)}>Save</button>
+                          </div>
+                        ) : null}
                         <div className="sg-row">
                           <span className="sg-mini">When</span>
                           <div className="sg-when" role="radiogroup" aria-label="When to post">
@@ -481,8 +508,8 @@ export default function SongsApp() {
                             onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} aria-label="Date and time to post" />
                         ) : null}
                         <div className="sg-actions">
-                          <button type="button" className="btn btn-primary" disabled={!ready || !where.length || (picking && !when[c.id])}
-                            title={c.watermarked !== true ? 'Ready once the watermark is on' : c.safety?.status !== 'done' ? 'Ready once the copyright check is done' : !where.length ? 'Pick Instagram or YouTube' : undefined}
+                          <button type="button" className="btn btn-primary" disabled={!ready || !where.length || changed || (picking && !when[c.id])}
+                            title={changed ? 'Save the platform change first' : c.watermarked !== true ? 'Ready once the watermark is on' : c.safety?.status !== 'done' ? 'Ready once the copyright check is done' : !where.length ? 'Pick Instagram or YouTube' : undefined}
                             onClick={() => postNow(c)}>{!ready ? 'Getting ready…' : picking ? 'Schedule' : 'Post now'}</button>
                           <button type="button" className="btn btn-ghost" aria-label="Edit title and description" title="Edit" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
                           <button type="button" className="btn btn-ghost" aria-label="Delete clip" title="Delete" onClick={() => clipAct(c, 'delete')}>🗑</button>
