@@ -68,19 +68,21 @@ const LOOKS: Record<string, Look> = {
   },
   vivid: {
     id: 'vivid', name: 'Vivid Pop', grade: "eq=brightness=0.04:contrast=1.07:saturation=1.35,curves=all='0/0.03 0.5/0.54 1/1'",
-    bloom: 0.18, leak: ['0xff5ec4', '0x00d2ff', 0.1], bg: ['0xff5ec4', '0x00d2ff', '0xffe259'], hi: '00F0FF', glow: 'FF3CAC', edge: '2B0A3D', fx: ['punch', 'flash', 'sweep', 'pulse'], fonts: 'bold',
+    bloom: 0.18, leak: ['0xff5ec4', '0xffb347', 0.1], bg: ['0xff5ec4', '0xff9f43', '0xffe259'], hi: 'FFF04D', glow: 'FF3CAC', edge: '2B0A3D', fx: ['punch', 'flash', 'sweep', 'pulse'], fonts: 'bold',
   },
   neon: {
     id: 'neon', name: 'Neon Party', grade: "eq=brightness=0.035:contrast=1.08:saturation=1.45,colorbalance=rh=0.03:bh=0.06",
-    bloom: 0.22, leak: ['0xff00e6', '0x00e1ff', 0.12], bg: ['0xff00e6', '0x00e1ff', '0x7a5cff'], hi: 'FF4FF8', glow: '00E5FF', edge: '1B0033', fx: ['flash', 'pulse', 'sweep', 'punch'], fonts: 'bold',
+    bloom: 0.22, leak: ['0xff00e6', '0xffb300', 0.12], bg: ['0xff00e6', '0xff8a00', '0x7a5cff'], hi: 'FFF04D', glow: 'FFB300', edge: '1B0033', fx: ['flash', 'pulse', 'sweep', 'punch'], fonts: 'bold',
   },
   pastel: {
     id: 'pastel', name: 'Pastel Dream', grade: "curves=all='0/0.07 0.5/0.57 1/0.99',colorbalance=rh=0.04:gh=0.01:bh=0.05,eq=saturation=1.08",
     bloom: 0.2, leak: ['0xffc3e1', '0xffe6c7', 0.14], bg: ['0xffc3e1', '0xc9b6ff', '0xffe6c7'], hi: 'FF8FC7', glow: 'FFD1E8', edge: '5A2A4A', fx: ['sweep', 'punch'], fonts: 'soft',
   },
-  sky: {
-    id: 'sky', name: 'Sky Blue', grade: "curves=all='0/0.06 0.5/0.56 1/1',colorbalance=rs=-0.02:bs=0.05:bm=0.04:bh=0.02,eq=saturation=1.05:brightness=0.02",
-    bloom: 0.16, leak: ['0xa8e6ff', '0xffffff', 0.12], bg: ['0xa8e6ff', '0x6fb1fc', '0xe0f7ff'], hi: '9FE8FF', glow: 'D6F4FF', edge: '0F3557', fx: ['sweep', 'punch'], fonts: 'soft',
+  // HDR Pop: deep, rich contrast with bright lifted shadows, strong clarity and vibrance, warm highlights and a soft
+  // glow, so the picture looks like an HDR photo. No blue cast (the old Sky Blue look was taken out).
+  hdr: {
+    id: 'hdr', name: 'HDR Pop', grade: "curves=all='0/0.04 0.18/0.22 0.5/0.57 0.82/0.86 1/1',eq=contrast=1.1:saturation=1.2:brightness=0.02,colorbalance=rh=0.025:gh=0.01:bh=-0.015",
+    bloom: 0.2, leak: ['0xfff0c8', '0xffb3d9', 0.1], bg: ['0xff9a8b', '0xffd86b', '0xff6ec4'], hi: 'FFE45C', glow: 'FFE3B0', edge: '3A1030', fx: ['punch', 'flash', 'sweep', 'pulse'], fonts: 'bold',
   },
   sunshine: {
     id: 'sunshine', name: 'Sunshine Leaks', grade: "curves=all='0/0.05 0.5/0.57 1/1',eq=saturation=1.2:brightness=0.03,colorbalance=rh=0.03:gh=0.02:bh=-0.01",
@@ -92,13 +94,17 @@ const LOOKS: Record<string, Look> = {
   },
 };
 
+// HDR feel for all looks except the soft pastel one: local contrast ("clarity") and vibrance, then the look's own colours.
+const HDR_CLARITY = ',unsharp=13:13:0.4:13:13:0,vibrance=intensity=0.4';
+for (const l of Object.values(LOOKS)) if (l.id !== 'pastel') l.grade += HDR_CLARITY;
+
 // Each part of a song gets the next look of its mood, so the 4 parts never look the same.
 const MOOD_LOOKS: Record<SongMood, string[]> = {
   mass: ['vivid', 'neon', 'clean', 'sunshine'],
   party: ['neon', 'vivid', 'sunshine', 'clean'],
-  love: ['pastel', 'sunshine', 'sky', 'clean'],
-  melody: ['pastel', 'sky', 'clean', 'sunshine'],
-  sad: ['sky', 'pastel', 'clean', 'sky'],
+  love: ['pastel', 'sunshine', 'hdr', 'clean'],
+  melody: ['pastel', 'hdr', 'clean', 'sunshine'],
+  sad: ['hdr', 'pastel', 'clean', 'hdr'],
   devotional: ['golden', 'sunshine', 'clean', 'golden'],
   happy: ['sunshine', 'vivid', 'pastel', 'clean'],
 };
@@ -365,7 +371,8 @@ function planLyrics(o: {
     if (!text) return;
     const next = o.lines[i + 1];
     const t0 = Math.max(0, l.start - o.part.start - 0.15);
-    const t1 = Math.min(len, next ? Math.min(next.start - o.part.start - 0.15, l.end - o.part.start + 1.2) : l.end - o.part.start + 1.0);
+    // a lyric leaves soon after it is sung: nothing stays on screen over music-only stretches
+    const t1 = Math.min(len, next ? Math.min(next.start - o.part.start - 0.15, l.end - o.part.start + 0.5) : l.end - o.part.start + 0.5);
     if (t1 <= t0 + 0.2) return;
     const chorus = isChorus(l);
     const font = chorus ? fonts.accent : fonts.main;

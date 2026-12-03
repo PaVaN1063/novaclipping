@@ -565,6 +565,7 @@ export type Song = {
   createdAt: string;
   startedAt?: string | null; // when Nova started on it (this try)
   doneAt: string | null;
+  movedAt?: string | null; // its Drive file was moved out of Raw (to Clipped or Failed); back in Raw = a new song
   at: string;
 };
 
