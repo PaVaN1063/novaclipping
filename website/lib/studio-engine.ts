@@ -220,8 +220,8 @@ export function quickSlot(db: Db): number {
 
 /** Put a library clip into the posting queue (YouTube / Instagram). Returns the time. */
 export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at?: number | null): string | null {
-  // song clips go only where you chose for that song (Instagram only by default)
-  if (lib.song) platforms = songPlatforms(db, lib.song.songId);
+  // lyric clips go only where you chose (the clip's own choice, else the Songs page's; Instagram by default)
+  if (lib.song) platforms = songPlatforms(db, lib);
   const usable = platforms.filter((p) => publishers[p].isConnected(db));
   if (!usable.length || !lib.file || !postable(lib).ok) return null;
   const when = at ?? quickSlot(db);
@@ -728,7 +728,7 @@ export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: num
     if (!(opts.force && ok.canOverride)) return ok.reason;
     if (c.safety) c.safety.override = true;
   }
-  if (c.song && !songPlatforms(d, c.song.songId).length) return 'Pick Instagram or YouTube for this song first.';
+  if (c.song && !songPlatforms(d, c).length) return 'Pick Instagram or YouTube for this clip first.';
   return scheduleClip(d, c, opts.platforms?.length ? opts.platforms : d.studio.platforms, opts.at ?? null) ? null : 'Connect YouTube or Instagram in Settings first.';
 }
 
@@ -772,7 +772,7 @@ async function safetyOne() {
       if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; x.line = null; }
       if (x.autoPending) {
         x.autoPending = false;
-        const blocked = verdict === 'fail' || songPlatforms(d, x.song.songId).some((p) => x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk === 'high');
+        const blocked = verdict === 'fail' || songPlatforms(d, x).some((p) => x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk === 'high');
         if (!blocked && !postNow(d, x, { force: true })) x.autoPosted = true;
       }
       return;
