@@ -97,6 +97,7 @@ export default function LibraryApp() {
   const [withClips, setWithClips] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [hl, setHl] = useState<string | null>(null); // a clip opened from the Schedule (?clip=<id>)
 
   const load = useCallback(async () => {
     try {
@@ -107,6 +108,19 @@ export default function LibraryApp() {
     } catch (e) { setErr((e as Error).message); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // Opened from the Schedule: show that clip, scroll to it and light it up for a few seconds.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('clip');
+    if (!id) return;
+    setView('clips'); setFilter('all'); setQ(''); setHl(id);
+    const t = setTimeout(() => setHl(null), 6000);
+    return () => clearTimeout(t);
+  }, []);
+  useEffect(() => {
+    if (!hl || !s) return;
+    const t = setTimeout(() => document.getElementById(`clip-${hl}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+    return () => clearTimeout(t);
+  }, [hl, s]);
   // Keep running jobs' progress fresh.
   const running = !!s?.jobs.some((j) => j.status === 'sending' || j.status === 'clipping');
   useEffect(() => {
@@ -290,7 +304,7 @@ export default function LibraryApp() {
                 const job = jobs.get(c.jobId);
                 return (
                   <motion.div key={c.id} layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.2 }}
-                    className={`lib-row${sel.has(c.id) ? ' on' : ''}${c.status === 'deleted' ? ' gone' : ''}`}>
+                    id={`clip-${c.id}`} className={`lib-row${sel.has(c.id) ? ' on' : ''}${c.status === 'deleted' ? ' gone' : ''}${hl === c.id ? ' hl' : ''}`}>
                     <input type="checkbox" aria-label={`Select ${c.title}`} checked={sel.has(c.id)} onChange={() => toggle(c.id)} />
                     <div className="lib-main">
                       <span className="lib-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }} title={c.montage.labels.join(' → ')}>🎬 Montage</span> : null}{c.title}</span>

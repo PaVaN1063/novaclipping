@@ -827,3 +827,60 @@ a.ins-stat:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0
   .cc-plan { grid-template-columns: 1fr; }
   .cc-acc > summary { flex-wrap: wrap; }
 }
+
+/* ---------- Schedule: day / week / month ---------- */
+.sch-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sch-nav { display: flex; gap: 8px; align-items: center; }
+.sch-tab { display: inline-flex; align-items: center; min-height: 32px; padding: 0 14px; border-radius: 8px; color: var(--muted); font: 600 13px var(--font-inter), sans-serif; text-decoration: none; }
+.sch-tab.on { background: var(--surface-2); color: var(--heading); }
+.week .day { min-height: 420px; }
+a.day-head { text-decoration: none; color: inherit; }
+a.day-head:hover { background: var(--surface-2); }
+.sch-count { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); }
+.day-posts { gap: 6px; padding: 8px; }
+.sch-tile { display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-radius: 9px; background: var(--surface-2); border: 1px solid transparent; text-decoration: none; color: inherit; transition: border-color .15s, background .15s; }
+a.sch-tile:hover { border-color: var(--accent); background: var(--accent-soft); }
+.sch-tile.failed { border-color: var(--danger); }
+.sch-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sch-time { font-size: 11px; font-weight: 700; color: var(--soft); }
+.sch-icons { display: inline-flex; gap: 3px; }
+.sch-ico { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--surface); color: var(--muted); }
+.sch-ico.yt { color: var(--yt); background: var(--yt-soft); }
+.sch-ico.ig { color: var(--ig); background: var(--ig-soft); }
+.sch-ico.bad { outline: 2px solid var(--danger); }
+.sch-title { font-size: 12px; line-height: 1.3; color: var(--heading); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sch-tile.mini { padding: 4px 6px; gap: 2px; }
+.sch-tile.mini .sch-title { -webkit-line-clamp: 1; font-size: 11px; }
+.sch-tile.mini .sch-ico { width: 16px; height: 16px; border-radius: 4px; }
+.sch-tile.big { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; }
+.sch-tile.big .sch-top { flex-direction: column; align-items: flex-start; min-width: 74px; }
+.sch-tile.big .sch-time { font-size: 15px; color: var(--heading); }
+.sch-tile.big .sch-ico { width: 24px; height: 24px; }
+.sch-tile.big .sch-title { flex: 1 1 240px; font-size: 15px; -webkit-line-clamp: 3; }
+.sch-states { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+.sch-day { gap: 8px; }
+.sch-month { min-width: 760px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.sch-dow { padding: 10px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); }
+.sch-cell { min-height: 120px; padding: 6px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.sch-cell:nth-child(7n + 7) { border-right: 0; }
+.sch-cell.other { opacity: .45; }
+.sch-cell.today { background: var(--active); }
+.sch-cell-head { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--heading); text-decoration: none; font-size: 13px; }
+.sch-more { text-decoration: none; }
+@media (max-width: 640px) {
+  .sch-controls { width: 100%; justify-content: space-between; }
+  .sch-tile.big .sch-top { flex-direction: row; min-width: 0; width: 100%; }
+}
+
+/* Clean Cuts: posting days as filled pills */
+.day-pill { min-width: 52px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-2); background: transparent; color: var(--muted); font: 600 13px var(--font-inter), sans-serif; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.day-pill[aria-pressed='true'] { background: var(--ok); border-color: var(--ok); color: #06210f; }
+.day-pill:hover { border-color: var(--ok); }
+
+/* Library: the clip opened from the Schedule */
+.lib-row.hl { outline: 2px solid var(--accent); background: var(--accent-soft); transition: background .6s; }
+
+.cc-folder { background: var(--surface); border-radius: 14px; }
+.cc-folder > summary { padding: 12px 14px; }
+.cc-folder > summary .cc-title { font-size: 15px; }
+.cc-folder .cc-ep { background: var(--surface-2); }
