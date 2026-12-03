@@ -306,6 +306,9 @@ export type Safety = {
   checkedAt: string | null;
   tries: number;
   override?: boolean; // you chose "Post anyway" on a warning
+  // song clips: what posting it would likely do on each platform (copyright claims)
+  platforms?: Partial<Record<'youtube' | 'instagram', { risk: 'low' | 'medium' | 'high'; effect: string }>>;
+  heard?: string | null; // the song the check recognised
 };
 
 // Where a finished clip stands.
@@ -545,6 +548,7 @@ export type Song = {
   languageName: string | null;
   mood: SongMood | null;
   style: string | null; // the look Nova picked for this mood
+  platforms?: Platform[]; // where its clips go (Instagram only unless you add YouTube)
   lines: SongLine[];
   parts: SongPart[];
   made: number;
@@ -557,6 +561,12 @@ export type Song = {
   doneAt: string | null;
   at: string;
 };
+
+/** Where a song's clips go: Instagram only, unless you turned YouTube on for that song. */
+export function songPlatforms(d: Db, songId: string): Platform[] {
+  const s = (d.songs || []).find((x) => x.id === songId);
+  return s?.platforms ? s.platforms.filter((p) => PLATFORM_IDS.includes(p)) : ['instagram'];
+}
 
 export const DATA_DIR = path.join(process.cwd(), 'data');
 export const STORAGE_DIR = path.join(process.cwd(), 'storage', 'clips');

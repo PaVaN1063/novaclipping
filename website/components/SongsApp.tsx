@@ -12,11 +12,18 @@ type Song = {
   step: string | null; why: string | null; title: string | null; movie: string | null; language: string | null; languageName: string | null;
   mood: string | null; style: string | null; lines: Line[]; parts: Part[]; made: number; total: number; redo: number[];
   tries: number; error: string | null; createdAt: string; startedAt: string | null; doneAt: string | null; canFix: boolean; duration: number | null;
+  platforms: string[];
+};
+type Risk = { risk: 'low' | 'medium' | 'high'; effect: string };
+type Check = {
+  status: 'pending' | 'checking' | 'done' | 'failed'; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; copyright: number | null; guidelines: number | null;
+  reasons: string[]; platforms: { youtube?: Risk; instagram?: Risk } | null; heard: string | null;
 };
 type Clip = {
   id: string; title: string; description: string; hashtags: string[]; duration: number | null; status: string; createdAt: string; scheduledFor: string | null; postedAt: string | null;
   postedTo: string[]; line: boolean; watermarked: boolean | null; preview: string | null;
   song: { songId: string; part: number; version: string; label: string };
+  safety: Check | null;
 };
 type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean };
 
@@ -34,7 +41,7 @@ const BUSY: SongState[] = ['downloading', 'listening', 'making'];
 
 const TABS: { key: string; label: string; statuses: string[] }[] = [
   { key: 'needs', label: 'Needs you', statuses: ['approval', 'confirm'] },
-  { key: 'ready', label: 'Approved', statuses: ['ready'] },
+  { key: 'ready', label: 'Approved earlier', statuses: ['ready'] },
   { key: 'scheduled', label: 'Scheduled', statuses: ['scheduled'] },
   { key: 'posted', label: 'Posted', statuses: ['posted'] },
   { key: 'hold', label: 'On hold', statuses: ['on_hold'] },
@@ -159,9 +166,13 @@ export default function SongsApp() {
   }
 
   async function postNow(c: Clip) {
-    if (!(await ask({ title: 'Post this clip now?', text: `“${c.title}” goes out within about 5 minutes on your connected channels.`, ok: 'Post now' }))) return;
+    const song = s?.songs.find((x) => x.id === c.song.songId);
+    const where = (song?.platforms || ['instagram']).filter((p) => p === 'youtube' || p === 'instagram') as ('youtube' | 'instagram')[];
+    if (!where.length) { setErr('Pick Instagram or YouTube for this song first (in the song card above).'); return; }
+    const risks = where.map((p) => { const r = c.safety?.platforms?.[p]; return `${p === 'youtube' ? 'YouTube' : 'Instagram'}: ${r ? `${RISK[r.risk]} — ${r.effect}` : 'not checked'}`; }).join('\n');
+    if (!(await ask({ title: `Post to ${where.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ')}?`, text: `“${c.title}” goes out within about 5 minutes.\n\n${risks}`, ok: 'Post now', danger: where.some((p) => c.safety?.platforms?.[p]?.risk === 'high') }))) return;
     try {
-      await api(`/api/library/${c.id}`, { action: 'post' });
+      await api(`/api/library/${c.id}`, { action: 'post', force: true });
       setMsg('Queued — it goes out within minutes (5 minutes after the previous post).');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -173,6 +184,11 @@ export default function SongsApp() {
       setMsg(on ? 'New lyric clips now post as soon as they are made.' : 'New lyric clips wait for your OK again.');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  async function setPlatforms(x: Song, p: 'youtube' | 'instagram', on: boolean) {
+    const next = on ? Array.from(new Set([...x.platforms, p])) : x.platforms.filter((y) => y !== p);
+    await songAct(x.id, { action: 'platforms', platforms: next }, next.length ? `“${x.title || x.name}” clips go to ${next.map((y) => (y === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ')}.` : `“${x.title || x.name}” clips won’t be posted anywhere until you pick a platform.`);
   }
 
   async function clipAct(c: Clip, action: 'approve' | 'delete' | 'hold') {
@@ -296,6 +312,16 @@ export default function SongsApp() {
 
                 <SongTimes x={x} />
 
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', fontSize: 14 }}>
+                  <span className="hint" style={{ margin: 0 }}>Post its clips to:</span>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="checkbox" checked={x.platforms.includes('instagram')} onChange={(e) => setPlatforms(x, 'instagram', e.target.checked)} /> Instagram
+                  </label>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="checkbox" checked={x.platforms.includes('youtube')} onChange={(e) => setPlatforms(x, 'youtube', e.target.checked)} /> YouTube
+                  </label>
+                </div>
+
                 {x.state === 'done' || x.state === 'waiting' ? (
                   <div className="st-actions">
                     {x.state === 'done' ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} onClick={() => { setSongFilter(x.id); setTab('needs'); document.getElementById('song-clips')?.scrollIntoView({ behavior: 'smooth' }); }}>Show its clips</button> : null}
@@ -397,11 +423,13 @@ export default function SongsApp() {
                     <span className="st-title">{c.title}</span>
                   )}
                   <span className="hint">{songName(c.song.songId)}{c.duration ? ` · ${Math.round(c.duration)} s` : ''} · {
-                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.line ? 'In the posting plan' : c.status === 'ready' ? 'Approved — waiting for a slot' : `Made ${fmt(c.createdAt)}`}</span>
+                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.line ? 'In the posting plan' : `Made ${fmt(c.createdAt)}`}</span>
                   <div className="st-actions">
                     {c.watermarked === true ? <span className="chip chip-ok">Watermark ✓</span> : c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : <span className="chip chip-warn">Adding watermark…</span>}
                     {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {p === 'youtube' ? 'YouTube' : 'Instagram'}</span>)}
+                    <CheckChip c={c} />
                   </div>
+                  <CheckInfo c={c} />
                   {c.status !== 'posted' && editing?.id !== c.id ? (
                     <div className="st-actions">
                       <button type="button" className="btn btn-ghost" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
@@ -410,10 +438,8 @@ export default function SongsApp() {
                   {c.status !== 'posted' && c.status !== 'scheduled' ? (
                     <div className="st-actions">
                       {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) ? (
-                        <button type="button" className="btn btn-primary" disabled={c.watermarked !== true} title={c.watermarked !== true ? 'Available once the watermark is on' : undefined} onClick={() => postNow(c)}>Post now</button>
+                        <button type="button" className="btn btn-primary" disabled={c.watermarked !== true || c.safety?.status !== 'done'} title={c.watermarked !== true ? 'Available once the watermark is on' : c.safety?.status !== 'done' ? 'Available once the copyright check is done' : undefined} onClick={() => postNow(c)}>Post now</button>
                       ) : null}
-                      {['approval', 'confirm', 'on_hold'].includes(c.status) ? <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'approve')}>Approve</button> : null}
-                      {c.status === 'ready' ? <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'hold')}>Hold</button> : null}
                       <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'delete')}>Delete</button>
                     </div>
                   ) : null}
@@ -424,5 +450,32 @@ export default function SongsApp() {
         )}
       </section>
     </>
+  );
+}
+
+const RISK: Record<'low' | 'medium' | 'high', string> = { low: '🟢 Low risk', medium: '🟠 Claim likely', high: '🔴 Likely blocked' };
+
+/** The copyright / guidelines check of a song clip, as a chip. */
+function CheckChip({ c }: { c: Clip }) {
+  const k = c.safety;
+  if (!k || k.status === 'pending' || k.status === 'checking') return <span className="chip chip-warn">{c.watermarked === true ? 'Checking copyright…' : 'Copyright check after the watermark'}</span>;
+  if (k.status === 'failed') return <span className="chip chip-warn">Check failed — trying again</span>;
+  const cls = k.verdict === 'pass' ? 'chip-ok' : k.verdict === 'warn' ? 'chip-warn' : 'chip-danger';
+  return <span className={`chip ${cls}`} title={`Copyright ${k.copyright ?? '–'}/100 · Guidelines ${k.guidelines ?? '–'}/100`}>Safety {k.score ?? '–'}/100</span>;
+}
+
+/** What posting would likely do on each platform, and why. */
+function CheckInfo({ c }: { c: Clip }) {
+  const k = c.safety;
+  if (!k || k.status !== 'done') return null;
+  const rows = (['instagram', 'youtube'] as const).filter((p) => k.platforms?.[p]);
+  return (
+    <div className="hint" style={{ display: 'flex', flexDirection: 'column', gap: 4, margin: 0 }}>
+      {k.heard ? <span>Song heard: <b>{k.heard}</b></span> : null}
+      {rows.map((p) => (
+        <span key={p}><b>{p === 'youtube' ? 'YouTube' : 'Instagram'}:</b> {RISK[k.platforms![p]!.risk]} — {k.platforms![p]!.effect}</span>
+      ))}
+      {k.reasons.length ? <span>{k.reasons.slice(0, 3).join(' · ')}</span> : null}
+    </div>
   );
 }
