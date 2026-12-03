@@ -31,41 +31,15 @@ $KeyPath | Out-File $saved -Encoding ascii
 $Key = Join-Path $env:TEMP ("nova_oci_{0}.key" -f [guid]::NewGuid().ToString("N"))
 Copy-Item $KeyPath $Key -Force
 icacls $Key /inheritance:r /grant:r "$($env:USERNAME):(R,D)" | Out-Null
-$Ssh = @("-i", $Key, "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8", "-o", "ConnectionAttempts=1", "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey", "-o", "NumberOfPasswordPrompts=0")
+$Ssh = @("-i", $Key, "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8")
 
 # ssh writes notices to stderr; don't treat them as failures.
 $ErrorActionPreference = "Continue"
 try {
-  # 2. Check the connection. This step used to hang forever: ConnectTimeout only covers the TCP connect,
-  #    not the SSH handshake, and ssh also waited on the console's stdin. So: test the port first, then run
-  #    ssh as a separate process (-n = no stdin) with a hard 45 second limit.
+  # 2. Check the connection.
   Say "Connecting to $VmUser@$VmIp ..."
-  $port = $null
-  try { $port = Test-NetConnection -ComputerName $VmIp -Port 22 -WarningAction SilentlyContinue -InformationLevel Quiet } catch { }
-  if (-not $port) {
-    Say "ERROR: $VmIp port 22 is not reachable. The VM may be stopped, its public IP may have changed, or your network blocks SSH."
-    Say "       Check the instance in the Oracle Cloud console (Running? same public IP?) and try again."
-    exit 1
-  }
-  $errFile = Join-Path $env:TEMP "nova-ssh-check.err"
-  $outFile = Join-Path $env:TEMP "nova-ssh-check.out"
-  $sshArgs = @("-n", "-v") + $Ssh + @("$VmUser@$VmIp", "echo connected: `$(uname -m)")
-  $proc = Start-Process -FilePath "ssh" -ArgumentList ($sshArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -NoNewWindow -PassThru `
-    -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-  if (-not $proc.WaitForExit(45000)) {
-    try { $proc.Kill() } catch { }
-    Say "ERROR: ssh did not finish within 45 seconds (stuck in the handshake). Last ssh output:"
-    if (Test-Path $errFile) { Get-Content $errFile -Tail 15 | ForEach-Object { Say "  $_" } }
-    Say "       Usually the VM is overloaded or not fully started. Reboot it from the Oracle console and retry."
-    exit 1
-  }
-  if (Test-Path $outFile) { Get-Content $outFile | ForEach-Object { Say $_ } }
-  if ($proc.ExitCode -ne 0) {
-    if (Test-Path $errFile) { Get-Content $errFile -Tail 12 | ForEach-Object { Say "  $_" } }
-    Say "ERROR: could not log in to the VM (check the key and that port 22 is open)."
-    exit 1
-  }
-  Remove-Item $errFile, $outFile -Force -ErrorAction SilentlyContinue
+  & ssh @Ssh "$VmUser@$VmIp" "echo connected: `$(uname -m)" 2>&1 | Tee-Object -FilePath $Log -Append
+  if ($LASTEXITCODE -ne 0) { Say "ERROR: could not log in to the VM (check the key and that port 22 is open)."; exit 1 }
 
   # 3. Pack the Studio (no videos, caches or node_modules).
   $Tgz = Join-Path $env:TEMP "nova-studio.tgz"
@@ -110,8 +84,8 @@ try {
   Say "Installing on the VM (first time: 15-30 minutes)..."
   & ssh @Ssh "$VmUser@$VmIp" "sed -i 's/\r$//' ~/oracle-setup.sh && bash ~/oracle-setup.sh" 2>&1 | Tee-Object -FilePath $Log -Append
   if ($LASTEXITCODE -ne 0) { Say "ERROR: setup on the VM failed. See deploy-oracle.log."; exit 1 }
-  & ssh -n @Ssh "$VmUser@$VmIp" "cat ~/novaclipping/deploy/studio-login.txt" 2>&1 | Tee-Object -FilePath (Join-Path $Here "deploy\studio-login.txt")
-  & ssh -n @Ssh "$VmUser@$VmIp" "cat ~/novaclipping/deploy/website-login.txt" 2>&1 | Out-File (Join-Path $Here "deploy\website-login.txt") -Encoding utf8
+  & ssh @Ssh "$VmUser@$VmIp" "cat ~/novaclipping/deploy/studio-login.txt" 2>&1 | Tee-Object -FilePath (Join-Path $Here "deploy\studio-login.txt")
+  & ssh @Ssh "$VmUser@$VmIp" "cat ~/novaclipping/deploy/website-login.txt" 2>&1 | Out-File (Join-Path $Here "deploy\website-login.txt") -Encoding utf8
   Say "DONE. Website: https://novaclipping.netlify.app (login in deploy\website-login.txt)"
   Say "      Studio:  https://studio.129-225-74-22.sslip.io/#app (login in deploy\studio-login.txt)"
 }
