@@ -58,7 +58,7 @@ export default async function Dashboard() {
           <h1 className="display">{greeting()}, Pavan</h1>
           <p className="muted">How your clips are doing, and what’s queued across your channels.</p>
         </div>
-        <Link href="/upload" className="btn btn-primary"><IconPlus /> Upload clips</Link>
+        <Link href="/studio" className="btn btn-primary"><IconPlus /> New clips</Link>
       </div>
 
       <InsightsPanel />
@@ -90,7 +90,7 @@ export default async function Dashboard() {
           {upNext.length === 0 ? (
             <div className="empty">
               <p>Nothing scheduled yet.</p>
-              <Link href="/upload" className="btn btn-ghost" style={{ fontSize: 14 }}>Schedule a batch</Link>
+              <Link href="/studio" className="btn btn-ghost" style={{ fontSize: 14 }}>Open Studio</Link>
             </div>
           ) : (
             upNext.map((p) => {
@@ -174,8 +174,8 @@ export default async function Dashboard() {
         <h2 style={{ fontSize: 18 }}>Recent batches</h2>
         {batches.length === 0 ? (
           <div className="empty">
-            <p>No batches yet. Your first upload will show up here.</p>
-            <Link href="/upload" className="btn btn-primary" style={{ fontSize: 14 }}>Start a batch</Link>
+            <p>No batches yet.</p>
+            <Link href="/studio" className="btn btn-primary" style={{ fontSize: 14 }}>Open Studio</Link>
           </div>
         ) : (
           <div className="table-wrap">

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAsk } from './Ask';
 
 type Settings = { clipping: boolean; posting: boolean; startFrom: string; days: number[]; perDay: number; startHour: number; endHour: number };
-type Show = { id: string; name: string; channel: string };
+type Show = { id: string; name: string; channel: string; path: string };
 type EpState = 'waiting' | 'downloading' | 'finding' | 'cutting' | 'done' | 'failed';
 type Episode = {
   id: string; showId: string; name: string; folder: string; number: number | null; state: EpState; step: string | null; error: string | null; tries: number;
@@ -17,7 +17,7 @@ type Part = {
   safety: { status: string; score: number | null; verdict: string | null; reasons: string[]; instagram: { risk: 'low' | 'medium' | 'high'; effect: string } | null; owner: string | null } | null;
   preview: string | null;
 };
-type State = { settings: Settings; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null; channels: string[] }; shows: Show[]; episodes: Episode[]; parts: Part[] };
+type State = { why: string | null; settings: Settings; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null; channels: string[] }; shows: Show[]; episodes: Episode[]; parts: Part[] };
 
 async function api<T = { ok: boolean; error?: string }>(url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -160,7 +160,7 @@ export default function CleanCutsApp() {
               <span className="sg-label">Posting days</span>
               <div className="sg-row">
                 {[5, 6, 0, 1, 2, 3, 4].map((d) => (
-                  <button key={d} type="button" className="plat" aria-pressed={cur.days.includes(d)}
+                  <button key={d} type="button" className="day-pill" aria-pressed={cur.days.includes(d)}
                     onClick={() => setDraft({ ...cur, days: cur.days.includes(d) ? cur.days.filter((x) => x !== d) : [...cur.days, d] })}>{DAYS[d]}</button>
                 ))}
               </div>
@@ -209,6 +209,7 @@ export default function CleanCutsApp() {
             </span>
             <button type="button" className="btn btn-ghost" disabled={busy || !s.drive.connected} onClick={() => act({ action: 'scan' }, 'Drive checked — new episodes show up below.')}>Check Drive now</button>
           </div>
+          {s.why ? <div className="banner" role="status">⏳ {s.why}</div> : null}
           {!s.drive.connected ? <div className="banner banner-warn">Connect Google Drive in <Link href="/settings">Settings</Link> first.</div> : null}
           {s.drive.lastError ? <div className="banner banner-warn">Drive: {s.drive.lastError}</div> : null}
         </section>
@@ -228,7 +229,18 @@ export default function CleanCutsApp() {
               <span className="hint">{eps.length} episodes · {done} done</span>
             </summary>
             <div className="cc-inner">
-              {eps.length ? eps.map((e) => {
+              <span className="hint">Drive: {show.path}</span>
+              {eps.length ? Array.from(new Set(eps.map((e) => e.folder))).map((folder) => {
+                const inFolder = eps.filter((e) => e.folder === folder);
+                const folderDone = inFolder.filter((e) => e.state === 'done').length;
+                return (
+                  <details key={folder || '-'} className="cc-acc cc-folder" open={new Set(eps.map((e) => e.folder)).size === 1}>
+                    <summary>
+                      <span className="cc-title">📁 {folder ? folder.split('/').join(' › ') : 'Raw'}</span>
+                      <span className="hint">{inFolder.length} episodes · {folderDone} done</span>
+                    </summary>
+                    <div className="cc-inner">
+              {inFolder.map((e) => {
                 const parts = partsOf(e.id);
                 const going = ['downloading', 'finding', 'cutting'].includes(e.state);
                 return (
@@ -238,7 +250,6 @@ export default function CleanCutsApp() {
                       <span className={`chip ${e.state === 'done' ? 'chip-ok' : e.state === 'failed' ? 'chip-danger' : going ? 'chip-accent' : ''}`}>{EP_LABEL[e.state]}{e.parts ? ` · ${e.parts} parts` : ''}</span>
                     </summary>
                     <div className="cc-inner">
-                      {e.folder ? <span className="hint">Folder: Raw › {e.folder.split('/').join(' › ')}</span> : null}
                       {going ? <span className="hint">⏳ {e.step}</span> : null}
                       {e.error ? (
                         <div className="sg-row">
@@ -287,6 +298,10 @@ export default function CleanCutsApp() {
                           ))}
                         </div>
                       ) : null}
+                    </div>
+                  </details>
+                );
+              })}
                     </div>
                   </details>
                 );

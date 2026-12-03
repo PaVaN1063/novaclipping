@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import ThemeToggle from './ThemeToggle';
 import { AskProvider } from './Ask';
-import { IconCalendar, IconGrid, IconLibrary, IconLogout, IconMenu, IconPanel, IconScissors, IconSettings, IconUpload, IconX, NovaMark } from './Icons';
+import { IconCalendar, IconGrid, IconLibrary, IconLogout, IconMenu, IconPanel, IconScissors, IconSettings, IconX, NovaMark } from './Icons';
 
 const IconBulb = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -44,7 +44,6 @@ const links: { href: string; label: string; icon: ReactNode }[] = [
   { href: '/clean-cuts', label: 'Clean Cuts', icon: <IconFilm /> },
   { href: '/songs', label: 'Songs', icon: <IconMusic /> },
   { href: '/library', label: 'Library', icon: <IconLibrary /> },
-  { href: '/upload', label: 'Upload', icon: <IconUpload /> },
   { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
   { href: '/ideas', label: 'Ideas', icon: <IconBulb /> },
   { href: '/keywords', label: 'Keywords', icon: <IconTag /> },
