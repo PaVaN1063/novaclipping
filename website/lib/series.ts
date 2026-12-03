@@ -22,6 +22,7 @@ import {
   defaultSeries, newId, readDb, STORAGE_DIR, updateDb,
   type Db, type LibraryClip, type SeriesEpisode, type SeriesShow, type SeriesState,
 } from './store';
+import { autoApproveDue, thumbHolds } from './thumbs';
 import { watermarkLayer } from './watermark';
 
 const DIR = path.join(STORAGE_DIR, 'series');
@@ -417,6 +418,7 @@ const istAt = (day: string, hour: number) => Date.parse(`${day}T00:00:00+05:30`)
 /** Safe to post: checked, Instagram low risk, and the parts before it in its episode are out or going. */
 export function postableEpisode(d: Db, c: LibraryClip) {
   if (!c.episode || !c.file || !['approval', 'ready', 'confirm'].includes(c.status)) return false;
+  if (thumbHolds(d, c)) return false; // its show's thumbnail is waiting for your answer
   const k = c.safety;
   if (!k || k.status !== 'done' || k.verdict === 'fail' || k.platforms?.instagram?.risk !== 'low') return false;
   const before = d.library.filter((x) => x.episode?.episodeId === c.episode!.episodeId && x.episode.part < c.episode!.part && x.status !== 'deleted');
@@ -485,6 +487,7 @@ export function unscheduleEpisodes(d: Db) {
 // ---------- every worker tick --------------------------------------------------------------------
 
 export async function runSeries() {
+  await autoApproveDue().catch((e) => console.error('[nova-series] thumbnails', e));
   await scheduleToday().catch((e) => console.error('[nova-series] schedule', e));
   if (g.__seriesBusy) return;
   const db = await readDb();

@@ -7,6 +7,7 @@
 import { publicBase, signedMediaUrl } from './media';
 import { finalText, type Publisher } from './publishing';
 import { readDb, updateDb, type Db } from './store';
+import { coverUrlFor } from './thumbs';
 
 const GRAPH = 'https://graph.instagram.com';
 const FB_GRAPH = 'https://graph.facebook.com';
@@ -129,10 +130,12 @@ export const instagramPublisher: Publisher = {
     const base = hostOf(db);
     const text = finalText(clip, batch);
 
-    // 1. Create the Reel container; Instagram fetches the video from our signed link.
+    // 1. Create the Reel container; Instagram fetches the video (and the show's cover picture) from our signed links.
+    const cover = await coverUrlFor(db, clip);
     const container = await post(base, `${userId}/media`, {
       media_type: 'REELS',
       video_url: signedMediaUrl(db, clip.id),
+      ...(cover ? { cover_url: cover } : {}),
       caption: text.caption.slice(0, 2200),
       share_to_feed: 'true',
       access_token: token,
