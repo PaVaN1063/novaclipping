@@ -126,6 +126,7 @@ Be strict about real risks but don't invent problems.`;
 /** Check one clip. Returns the finished Safety. */
 export async function checkClip(db: Db, c: LibraryClip): Promise<Safety> {
   if (c.song) return checkSongClip(db, c);
+  if (c.episode) return checkEpisodeClip(db, c);
   const job = db.jobs.find((j) => j.id === c.jobId);
   const src = await sourceCheck(db, job);
   const spoken = await clipText(c);
@@ -275,5 +276,81 @@ Be realistic: don't invent problems, don't hide real ones.`;
       instagram: { risk: risk(ai.instagramRisk), effect: String(ai.instagramEffect || '').slice(0, 240) },
     },
     heard: ai.song && !/not sure/i.test(ai.song) ? String(ai.song).slice(0, 120) : null,
+  };
+}
+
+// ---------- Clean Cuts episode parts (Instagram only) -----------------------------------------
+
+type AiEpisodeSafety = { owner: string; guidelines: number; copyright: number; instagramRisk: 'low' | 'medium' | 'high'; instagramEffect: string; reasons: string[] };
+const episodeSchema = {
+  type: 'OBJECT',
+  properties: {
+    owner: { type: 'STRING' },
+    guidelines: { type: 'INTEGER' },
+    copyright: { type: 'INTEGER' },
+    instagramRisk: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+    instagramEffect: { type: 'STRING' },
+    reasons: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['owner', 'guidelines', 'copyright', 'instagramRisk', 'instagramEffect', 'reasons'],
+};
+
+/** A part of a TV / cartoon episode posted as an Instagram Reel: what Rights Manager would likely do. */
+async function checkEpisodeClip(db: Db, c: LibraryClip): Promise<Safety> {
+  const show = db.shows?.find((s) => s.id === c.episode!.showId)?.name || 'unknown show';
+  const ep = db.episodes?.find((e) => e.id === c.episode!.episodeId);
+  const tries = (c.safety?.tries || 0) + 1;
+  const ask = (watching: boolean) => `You check a Reel before it is posted on Instagram (only Instagram). It is part ${c.episode!.part} of ${c.episode!.of} of an episode of “${show}” (${ep?.name || 'episode'}), shown whole with black bars, posted by a fan account that does not own the show.
+${watching ? 'Watch and listen to the clip.' : 'You cannot see the clip; judge from the text below.'}
+Title: ${c.title}
+Description: ${c.description || '(none)'}
+Hashtags: ${c.hashtags.join(' ') || '(none)'}
+
+Return:
+- owner: who owns the show (studio / network) if you know it, else "not sure".
+- guidelines: 0–100 (100 = safe) for Instagram community guidelines (violence, sexual content, hate, misleading title, spam).
+- copyright: 0–100 (100 = no copyright risk).
+- instagramRisk and instagramEffect: what Instagram (Rights Manager) most likely does to this Reel, in one plain sentence: nothing (low), the audio muted or the reach limited / a warning (medium), or the Reel taken down / the account warned (high). Big studios register their shows with Rights Manager; say so when it applies.
+- reasons: up to 4 short points behind the scores.
+Be realistic and honest.`;
+  const key = db.secrets.gemini.apiKey;
+  let video: { uri: string; mimeType: string; name: string } | null = null;
+  let ai = {} as AiEpisodeSafety;
+  let by = '';
+  try {
+    if (key && c.file) {
+      try {
+        const f = await uploadToGemini(key, c.file, `${c.title}.mp4`);
+        video = { uri: f.uri, mimeType: f.mimeType || 'video/mp4', name: f.name };
+      } catch {
+        video = null;
+      }
+    }
+    const res = await askJson<AiEpisodeSafety>(db, ask(!!video), episodeSchema, { video, groqPrompt: ask(false), timeoutMs: 600_000 });
+    ai = res.data;
+    by = res.by + (video ? ' (watched the clip)' : ' (from text)');
+  } finally {
+    if (key && video) deleteGeminiFile(key, video.name);
+  }
+  const clamp = (n: unknown) => Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
+  const risk = (r: unknown): 'low' | 'medium' | 'high' => (r === 'low' || r === 'medium' || r === 'high' ? r : 'medium');
+  const guidelines = clamp(ai.guidelines);
+  const copyright = clamp(ai.copyright);
+  const score = Math.min(guidelines, copyright);
+  return {
+    status: 'done',
+    score,
+    verdict: verdictFor(score),
+    guidelines,
+    copyright,
+    reasons: (ai.reasons || []).map((r) => String(r).slice(0, 200)).slice(0, 4),
+    source: 'unknown',
+    sourceNote: `An episode of “${show}”.`,
+    by,
+    checkedAt: new Date().toISOString(),
+    tries,
+    override: c.safety?.override,
+    platforms: { instagram: { risk: risk(ai.instagramRisk), effect: String(ai.instagramEffect || '').slice(0, 240) } },
+    heard: ai.owner && !/not sure/i.test(ai.owner) ? `Owner: ${String(ai.owner).slice(0, 100)}` : null,
   };
 }

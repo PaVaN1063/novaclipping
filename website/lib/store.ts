@@ -363,6 +363,8 @@ export type LibraryClip = {
   montage?: { moments: number; labels: string[] } | null;
   // A lyric clip from the Songs page: which song, which part (1–4) and which version (te, te-en, hi, hi-en, en…)
   song?: { songId: string; part: number; version: string; label: string; platforms?: Platform[] } | null; // platforms: this clip's own choice
+  // A part of a series episode from Clean Cuts (Instagram only, posted on the weekend days in order)
+  episode?: { showId: string; episodeId: string; part: number; of: number } | null;
 };
 
 export type NarrationStyle = 'auto' | 'story' | 'funny' | 'love' | 'hype' | 'mystery' | 'kids';
@@ -519,6 +521,9 @@ export type Db = {
   adTitlesFixed?: boolean; // "#ad" was taken out of the titles of clips made before
   montageSince?: string | null; // videos finished after this get montages (older ones are left alone)
   songs?: Song[];
+  shows?: SeriesShow[]; // Clean Cuts: series found in Drive (Series / <show> / Raw)
+  episodes?: SeriesEpisode[];
+  series?: SeriesState;
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
   songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
   songsAutoRisk?: 'low' | 'medium'; // auto-post only when the check expects at most this: low = no claim, medium = a claim but not a block
@@ -562,6 +567,54 @@ export type Song = {
   doneAt: string | null;
   at: string;
 };
+
+// ---------- Clean Cuts: series episodes → parts of up to 15 min, posted on the weekend ------------
+export type SeriesShow = { id: string; name: string; channel: string; folderId: string; rawId: string; clippedId: string; failedId: string; createdAt: string };
+export type SeriesEpisode = {
+  id: string;
+  showId: string;
+  name: string; // file name without the extension
+  folder: string; // the folder path inside Raw ("" = straight in Raw)
+  number: number | null; // episode number from the name, when it has one
+  driveFileId: string;
+  driveParentId: string;
+  state: 'waiting' | 'downloading' | 'finding' | 'cutting' | 'done' | 'failed';
+  step: string | null;
+  error: string | null;
+  tries: number;
+  file: string | null; // the downloaded copy (deleted once its parts are made)
+  duration: number | null;
+  removed: { start: number; end: number; what: string }[]; // intro, recap, credits that were cut out
+  parts: number;
+  createdAt: string;
+  startedAt: string | null;
+  doneAt: string | null;
+  at: string;
+};
+export type SeriesState = {
+  clipping: boolean; // main switch: take new episodes and cut them (only while the VM is idle)
+  posting: boolean; // weekend posting
+  startFrom: string; // first posting day (YYYY-MM-DD, India time)
+  days: number[]; // posting days (0 = Sunday … 6 = Saturday)
+  perDay: number; // posts per posting day
+  startHour: number; // first post (India time)
+  endHour: number; // last post
+  scheduledDays: string[]; // days whose posts are already scheduled
+  lastScanAt: string | null;
+  lastError: string | null;
+  mailed: string[]; // part clips you were already emailed about (copyright risk)
+};
+/** Posting from the Friday of next week, Fri–Sun, 10 posts a day between 10 AM and 10 PM. */
+export function defaultSeries(now = new Date()): SeriesState {
+  const ist = new Date(now.getTime() + 5.5 * 3600_000);
+  const dow = ist.getUTCDay();
+  const toNextMonday = ((8 - dow) % 7) || 7;
+  const friday = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + toNextMonday + 4));
+  return {
+    clipping: true, posting: true, startFrom: friday.toISOString().slice(0, 10), days: [5, 6, 0], perDay: 10, startHour: 10, endHour: 22,
+    scheduledDays: [], lastScanAt: null, lastError: null, mailed: [],
+  };
+}
 
 /** Where a lyric clip goes: its own choice, else the Songs page choice (Instagram only by default). */
 export function songPlatforms(d: Db, c: LibraryClip): Platform[] {
