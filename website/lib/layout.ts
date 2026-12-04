@@ -1,6 +1,6 @@
 // Studio "gamer layout": your layout picture (a bordered picture with the gamer inside, uploaded in Gallery → Photos)
 // covers the TOP of the clip at full width; the gameplay is shown below it. When the narrator spoke on the clip,
-// the gamer's mouth opens and closes with the voice and her head sways and tilts a little (a simple talking motion, not exact lip-sync).
+// the gamer's mouth opens and closes with the voice and her head sways and bobs a little (a simple talking motion, not exact lip-sync).
 // The watermark stays at the bottom of the clip.
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
@@ -31,7 +31,7 @@ export function layoutWaiting(c: LibraryClip, since: string | null) {
 
 function run(cmd: string, args: string[], timeoutMs = 900_000): Promise<{ out: Buffer; err: string }> {
   return new Promise((resolve, reject) => {
-    const p = spawn('nice', ['-n', '10', cmd, ...args]);
+    const p = spawn('nice', ['-n', '5', cmd, ...args]);
     const out: Buffer[] = [];
     let err = '';
     p.stdout.on('data', (d) => out.push(d));
@@ -123,12 +123,12 @@ async function layoutClip(c: LibraryClip) {
       stream = '[pm]';
     }
     if (hasVoice) {
-      // head motion: a slow sway, a small tilt and a little zoom (the picture is enlarged 8% so no edge shows)
+      // head motion: a slow sway and bob (the picture is enlarged 8% so no edge shows; no tilt, it made the clip about twice as slow to render)
       const zw = even(W * 1.08);
       const zh = even(Lh * 1.08);
       const sway = Math.round(W * 0.013);
       const bob = Math.round(Lh * 0.012);
-      graph += `;${stream}scale=${zw}:${zh},rotate=a='0.018*sin(2*PI*t*0.55)':ow=iw:oh=ih:c=black,crop=${W}:${Lh}:x='(iw-${W})/2+${sway}*sin(2*PI*t*0.4)':y='(ih-${Lh})/2+${bob}*sin(2*PI*t*0.75+1)',setsar=1[hm]`;
+      graph += `;${stream}scale=${zw}:${zh},crop=${W}:${Lh}:x='(iw-${W})/2+${sway}*sin(2*PI*t*0.4)':y='(ih-${Lh})/2+${bob}*sin(2*PI*t*0.75+1)',setsar=1[hm]`;
       stream = '[hm]';
     }
     graph += `;${stream}[game]vstack=inputs=2[lm]`;
@@ -137,7 +137,7 @@ async function layoutClip(c: LibraryClip) {
     let audio = '0:a?';
     if (redo) { audio = `${inputs.filter((x) => x === '-i').length}:a?`; inputs.push('-i', orig); }
     await run('ffmpeg', ['-y', '-v', 'error', ...inputs, '-filter_complex', `${graph};[${last}]format=yuv420p[v]`, '-map', '[v]', '-map', audio,
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', '-t', dur.toFixed(2), '-movflags', '+faststart', out]);
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-threads', '0', '-c:a', 'copy', '-t', dur.toFixed(2), '-movflags', '+faststart', out]);
     let st = await fs.stat(out);
     if (st.size < 10_000) throw new Error('the layout file came back empty');
     let finished = out;
@@ -173,14 +173,21 @@ export async function runLayout() {
     await updateDb((d) => { for (const x of d.library) if (undecided.some((u) => u.id === x.id) && x.layout === undefined) x.layout = photos ? 'pending' : 'skipped'; });
     db = await readDb();
   }
+  // A clip stuck on "working" after Nova restarted (a deploy) would wait forever: nobody is making it, so start it again.
+  if (!g.__layouting && db.library.some((x) => x.layout === 'working')) {
+    await updateDb((d) => { for (const x of d.library) if (x.layout === 'working') { x.layout = 'pending'; x.layoutAt = undefined; } });
+    db = await readDb();
+  }
   if (g.__layouting) return;
-  const c = db.library.find((x) => live(x) && x.layout === 'pending' && narrDone(x) && (!x.layoutAt || Date.now() - Date.parse(x.layoutAt) > 5 * 60_000));
+  const c = db.library.find((x) => live(x) && x.layout === 'pending' && narrDone(x) && (!x.layoutAt || Date.now() - Date.parse(x.layoutAt) > 60_000));
   if (!c) return;
   g.__layouting = true;
+  const t0 = Date.now();
   await updateDb((d) => { const x = d.library.find((y) => y.id === c.id); if (x) { x.layout = 'working'; x.layoutAt = new Date().toISOString(); } });
   void (async () => {
     try {
       const r = await layoutClip(c);
+      console.log(`[nova-layout] ${c.id}: ${r} in ${Math.round((Date.now() - t0) / 1000)}s`);
       const st = await fs.stat(c.file!).catch(() => null);
       const oldPreview = c.preview && c.preview !== c.file ? c.preview : null;
       await updateDb((d) => {
