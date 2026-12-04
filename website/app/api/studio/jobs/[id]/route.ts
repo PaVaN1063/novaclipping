@@ -64,6 +64,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     });
     return done ? NextResponse.json({ ok: true }) : badRequest('Only a video whose montages failed can retry them.');
   }
+  if (b.action === 'reclip') {
+    // Clip this video again: its clips that are not posted yet are removed (files too) and the video goes back in the queue.
+    const files: string[] = [];
+    const done = await updateDb((d) => {
+      const j = d.jobs.find((x) => x.id === id);
+      if (!j || j.status === 'sending' || j.status === 'clipping' || j.status === 'waiting') return false;
+      const gone = d.library.filter((c) => c.jobId === id && !['posted', 'scheduled'].includes(c.status));
+      for (const c of gone) {
+        if (c.file) {
+          const base = c.file.replace(/(\.[^.]+)?$/, '');
+          for (const ext of ['.mp4', '.nowm.mp4', '.nonarr.mp4', '.nolayout.mp4', '.voice.wav', '.voice.json', '.mp4.wmfail']) files.push(base + ext);
+        }
+        if (c.preview && c.preview !== c.file) files.push(c.preview);
+      }
+      d.library = d.library.filter((c) => !gone.some((g) => g.id === c.id));
+      j.status = 'waiting'; j.studioJobId = null; j.error = null; j.progress = 0; j.stage = null; j.montage = null;
+      j.firstCreatedAt = j.firstCreatedAt || j.createdAt;
+      j.retries = (j.retries || 0) + 1;
+      j.startedAt = null; j.finishedAt = null; j.createdAt = new Date().toISOString();
+      return true;
+    });
+    for (const f of files) await fs.unlink(f).catch(() => {});
+    return done ? NextResponse.json({ ok: true }) : badRequest('That video is running or gone.');
+  }
   if (b.action !== 'retry') return badRequest('Unknown action.');
   const ok = await updateDb((d) => {
     const j = d.jobs.find((x) => x.id === id);

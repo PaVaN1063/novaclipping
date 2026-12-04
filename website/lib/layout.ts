@@ -67,12 +67,17 @@ async function envelope(wav: string): Promise<number[]> {
   return raw.map((v, i) => (raw[i - 1] === v || raw[i + 1] === v ? v : raw[i - 1] ?? v));
 }
 
-async function layoutClip(c: LibraryClip) {
+async function hasAudio(f: string) {
+  const { out } = await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', f], 30_000);
+  return out.toString().includes('audio');
+}
+
+async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; photo: string | null }> {
   const file = c.file!;
   const orig = nolayoutOf(file);
   await fs.copyFile(file, orig); // the file is still without its layout (new, or narrated again): this is the base
   const cam = await nextPhoto();
-  if (!cam) return 'skipped' as const;
+  if (!cam) return { r: 'skipped', photo: null };
   // "Add character" on an older clip: its picture comes from the clean copy (no old watermark), its sound from the current file
   const redo = !!c.layoutRedo && !!(await fs.stat(cleanCopy(file)).catch(() => null));
   const base = redo ? cleanCopy(file) : orig;
@@ -140,6 +145,7 @@ async function layoutClip(c: LibraryClip) {
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-threads', '0', '-c:a', 'copy', '-t', dur.toFixed(2), '-movflags', '+faststart', out]);
     let st = await fs.stat(out);
     if (st.size < 10_000) throw new Error('the layout file came back empty');
+    if ((await hasAudio(redo ? orig : base)) && !(await hasAudio(out))) throw new Error('the layout lost the clip sound');
     let finished = out;
     if (redo) { // the watermark goes at the bottom, as on every Studio clip
       finished = path.join(work, 'out-wm.mp4');
@@ -149,7 +155,7 @@ async function layoutClip(c: LibraryClip) {
     }
     await fs.rename(finished, file);
     await advance(); // the next Studio clip takes the next layout picture
-    return 'done' as const;
+    return { r: 'done', photo: path.basename(cam.file) };
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   }
@@ -186,7 +192,7 @@ export async function runLayout() {
   await updateDb((d) => { const x = d.library.find((y) => y.id === c.id); if (x) { x.layout = 'working'; x.layoutAt = new Date().toISOString(); } });
   void (async () => {
     try {
-      const r = await layoutClip(c);
+      const { r, photo } = await layoutClip(c);
       console.log(`[nova-layout] ${c.id}: ${r} in ${Math.round((Date.now() - t0) / 1000)}s`);
       const st = await fs.stat(c.file!).catch(() => null);
       const oldPreview = c.preview && c.preview !== c.file ? c.preview : null;
@@ -194,6 +200,7 @@ export async function runLayout() {
         const x = d.library.find((y) => y.id === c.id);
         if (!x) return;
         x.layout = r; x.layoutAt = new Date().toISOString();
+        if (r === 'done') { x.layoutPhoto = photo; }
         if (r === 'done') { x.size = st?.size || x.size; x.preview = null; }
       });
       if (r === 'done' && oldPreview) await fs.unlink(oldPreview).catch(() => {});
