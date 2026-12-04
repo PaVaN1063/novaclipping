@@ -30,7 +30,7 @@ const MAX_TRIES = 3;
 const KEEP_SOURCE = 7 * 86_400_000; // the song file stays 7 days so lyric fixes can re-make clips
 const SCAN_EVERY = 30 * 60_000;
 // Songs made at the same time (also while the Studio clips: song renders run at low priority).
-const SONG_PARALLEL = Math.max(1, Math.min(4, Number(process.env.SONG_PARALLEL) || 3));
+const SONG_PARALLEL = Math.max(1, Math.min(4, Number(process.env.SONG_PARALLEL) || 1));
 type G = { __songRunning?: Set<string>; __songBooted?: boolean; __songTick?: boolean; __songScanAt?: number };
 const g = globalThis as unknown as G;
 
@@ -566,7 +566,7 @@ async function songTick() {
     const now = (await readDb()).songs || [];
     const redo = now.find((s) => s.state === 'done' && s.redo.length && s.file && !running.has(s.id));
     const next = redo || now
-      .filter((s) => !running.has(s.id) && (s.state === 'waiting' || (s.state === 'failed' && s.tries < MAX_TRIES && Date.now() - Date.parse(s.at) > 30 * 60_000)))
+      .filter((s) => !running.has(s.id) && s.state === 'waiting')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (!next) return;
     running.add(next.id);
