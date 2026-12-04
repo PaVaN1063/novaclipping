@@ -12,6 +12,7 @@ import path from 'path';
 import { deleteGeminiFile, uploadToGemini } from './ai';
 import { askJson } from './llm';
 import { clipText } from './safety';
+import { voiceInfoOf, voiceOf } from './layout';
 import { readDb, updateDb, type Db, type LibraryClip, type NarrationStyle } from './store';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
@@ -213,6 +214,9 @@ async function narrateClip(c: LibraryClip): Promise<{ style: string; script: str
     const out = path.join(work, 'out.mp4');
     await run('ffmpeg', ['-y', '-i', orig, '-i', wav, '-filter_complex', `${vid};${audio}`, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-t', info.duration.toFixed(2), '-movflags', '+faststart', out]);
     await fs.rename(out, c.file);
+    // keep the voice and its timing: the gamer layout's mouth moves with it
+    await fs.copyFile(wav, voiceOf(c.file)).catch(() => {});
+    await fs.writeFile(voiceInfoOf(c.file), JSON.stringify({ delay: DELAY, tempo })).catch(() => {});
     const st = await fs.stat(c.file);
     return { style: used, script: script.text, size: st.size };
   } finally {
@@ -250,6 +254,7 @@ export async function runNarration() {
       await updateDb((d) => {
         const x = d.library.find((y) => y.id === c.id);
         if (!x) return;
+        if (x.layout === 'done') x.layout = undefined; // narrated again: the layout is made again on the new voice
         x.narration = 'done'; x.narrationUsed = r.style as NarrationStyle; x.narrationScript = r.script; x.size = r.size; x.preview = null;
         x.narrationAt = new Date().toISOString();
         // Check it again with the new voice: the safety check runs on the narrated clip.

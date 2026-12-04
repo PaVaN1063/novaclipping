@@ -4,6 +4,8 @@
 // Called from the worker every 20 seconds. Engine only.
 import { readLogs } from './job-insight';
 import { burnWatermark, cleanCopy, gaveUp, isWatermarked } from './watermark';
+import { getSettings } from './gallery';
+import { layoutWaiting } from './layout';
 import { checkClip, emptySafety, postable } from './safety';
 import { randomBytes } from 'crypto';
 import { spawn } from 'child_process';
@@ -290,7 +292,8 @@ function ffmpeg(args: string[]): Promise<void> {
 
 async function makeOnePreview() {
   const db = await readDb();
-  const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted' && x.overlay !== 'pending' && x.narration !== 'pending' && x.narration !== 'working');
+  const since = (await getSettings()).since;
+  const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted' && x.overlay !== 'pending' && x.narration !== 'pending' && x.narration !== 'working' && !layoutWaiting(x, since));
   if (!c) return;
   await fs.mkdir(PREVIEW_DIR, { recursive: true });
   const out = path.join(PREVIEW_DIR, `${c.id}.mp4`);
@@ -446,6 +449,8 @@ export async function runStudio() {
 
   // 4c) AI narrator for silent gameplay: voice-over + captions (runs in the background), before the safety check
   await import('./narrate').then(({ runNarration }) => runNarration()).catch((e) => console.error('[nova-narrate]', e));
+  // 4d) Gamer layout (Gallery picture on top, gameplay below), after the narrator and before the safety check
+  await import('./layout').then(({ runLayout }) => runLayout()).catch((e) => console.error('[nova-layout]', e));
 
   // 4e) Once: take "#ad" out of the titles of clips still waiting to post (it stays in the description)
   // Once: montages and lyric clips that could not get the watermark (they live outside the engine's folder) try again.
@@ -745,10 +750,12 @@ export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: num
 /** Copyright / guidelines check for one clip, then apply the rules. */
 async function safetyOne() {
   const db = await readDb();
+  const layoutSince = (await getSettings()).since;
   const now = Date.now();
   const c = db.library.find((x) => {
     if (!x.file || x.watermarked !== true || ['posted', 'deleted'].includes(x.status)) return false;
     if (x.overlay === 'pending') return false; // checked once the campaign overlay is on
+    if (layoutWaiting(x, layoutSince)) return false; // checked once the gamer layout is on
     if (x.narration === 'pending' || x.narration === 'working') return false; // checked once the narrator is done
     const n = db.narration;
     if (x.narration === undefined && n.when !== 'off' && n.since && x.createdAt >= n.since) return false; // narrator not decided yet

@@ -1,0 +1,174 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useAsk } from './Ask';
+
+type Item = { id: string; kind: 'photos' | 'videos'; name: string; size: number; at: string };
+type Mouth = { x: number; y: number; w: number };
+type Settings = { enabled: boolean; next: number; since: string | null; mouths: Record<string, Mouth> };
+type Data = { settings: Settings; photos: Item[]; videos: Item[] };
+
+async function call<T>(url: string, body?: object): Promise<T> {
+  const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  const j = (await r.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+  if (!r.ok || j.ok === false) throw new Error(j.error || `Something went wrong (${r.status}).`);
+  return j;
+}
+
+// Shrink in the browser (phones send big photos): JPEG, at most 1000 px on the long side. A see-through
+// background is filled with a bright colour, because the clip shows the picture in a rectangle box.
+async function shrinkPhoto(f: File): Promise<string> {
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(`${f.name} is not a picture.`)); i.src = url; });
+    const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, c.width, c.height);
+    grad.addColorStop(0, '#ffd6e8'); grad.addColorStop(1, '#ffe9a8');
+    g.fillStyle = grad; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.9);
+  } finally { URL.revokeObjectURL(url); }
+}
+const readFile = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(f); });
+
+
+export default function GalleryApp() {
+  const ask = useAsk();
+  const [d, setD] = useState<Data | null>(null);
+  const [tab, setTab] = useState<'photos' | 'videos'>('photos');
+  const [enabled, setEnabled] = useState<boolean | null>(null); // the switch, until you press Save
+  const [mouth, setMouth] = useState<{ id: string; x: number; y: number; w: number } | null>(null); // mouth being marked
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(async () => {
+    try { const j = await call<Data>('/api/gallery'); setD(j); setEnabled((x) => (x === null ? j.settings.enabled : x)); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function upload(files: FileList | null) {
+    if (!files?.length) return;
+    setBusy(true); setErr(''); setMsg('');
+    let n = 0;
+    try {
+      for (const f of Array.from(files)) {
+        const data = tab === 'photos' ? await shrinkPhoto(f) : await readFile(f);
+        await call('/api/gallery', { action: 'upload', data, name: f.name });
+        n++;
+      }
+      setMsg(`${n} ${tab === 'photos' ? (n === 1 ? 'photo' : 'photos') : (n === 1 ? 'video' : 'videos')} added.`);
+    } catch (e) { setErr(`${e instanceof Error ? e.message : String(e)}${n ? ` (${n} added before it)` : ''}`); }
+    finally { setBusy(false); if (input.current) input.current.value = ''; await load(); }
+  }
+
+  async function del(it: Item) {
+    if (!(await ask({ title: 'Delete this file?', text: 'It is removed from the Gallery. Clips already made keep it.', ok: 'Delete' }))) return;
+    setBusy(true);
+    try { await call('/api/gallery', { action: 'delete', kind: it.kind, id: it.id }); setMsg('Deleted.'); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
+  async function save() {
+    if (enabled === null) return;
+    setBusy(true);
+    try { await call('/api/gallery', { action: 'settings', enabled }); setMsg('Saved.'); setErr(''); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
+  async function saveMouth(clear = false) {
+    if (!mouth) return;
+    setBusy(true);
+    try { await call('/api/gallery', { action: 'mouth', id: mouth.id, mouth: clear ? null : { x: mouth.x, y: mouth.y, w: mouth.w } }); setMsg(clear ? 'Mouth removed.' : 'Mouth saved. The gamer talks with the narrator on clips that have one.'); setMouth(null); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
+  function tapPicture(ev: ReactMouseEvent<HTMLDivElement>) {
+    const r = ev.currentTarget.getBoundingClientRect();
+    setMouth((m) => (m ? { ...m, x: Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) } : m));
+  }
+
+  const dirty = !!d && enabled !== null && enabled !== d.settings.enabled;
+  const items = d ? (tab === 'photos' ? d.photos : d.videos) : [];
+
+  return (
+    <>
+      <div className="page-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <h1 className="display">Gallery</h1>
+          <p className="muted">Your gamer layout pictures. Every Studio clip gets the next one covering its top at full width, with the gameplay below. The watermark sits at the bottom.</p>
+        </div>
+      </div>
+
+      {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
+      {msg ? <div className="banner" role="status">{msg}</div> : null}
+
+      {enabled !== null ? (
+        <section className="card">
+          <div className="sg-settings">
+            <div className="sg-setting">
+              <span className="sg-label">Gamer layout on Studio clips</span>
+              <button type="button" role="switch" className="sg-switch" aria-checked={enabled} disabled={busy} onClick={() => setEnabled(!enabled)}>
+                {enabled ? 'On — your layout picture covers the top, gameplay below' : 'Off — clips only get the watermark at the bottom'}
+                <span className="knob" aria-hidden />
+              </button>
+              <span className="hint">Each new Studio clip takes the next picture from Photos, in turn. Older clips stay as they are. When the narrator speaks on a clip, the mouth you marked on the picture moves with the voice.</span>
+            </div>
+          </div>
+          <div className="sg-actions">
+            <button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={save}>Save</button>
+            {dirty ? <span className="hint">You have changes that are not saved yet.</span> : null}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="card">
+        <div className="gal-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'photos'} className={`btn ${tab === 'photos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('photos')}>📁 Photos{d ? ` (${d.photos.length})` : ''}</button>
+          <button type="button" role="tab" aria-selected={tab === 'videos'} className={`btn ${tab === 'videos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('videos')}>📁 Videos{d ? ` (${d.videos.length})` : ''}</button>
+        </div>
+        <p className="hint">
+          {tab === 'photos'
+            ? 'Your finished layout picture: the border with the gamer inside it. It covers the top of every Studio clip at full width. Use “Mark mouth” so she talks with the narration.'
+            : 'Short videos up to 4 MB are kept here. Videos are not used on clips yet; photos are.'}
+        </p>
+        <div className="sg-actions">
+          <label className="btn btn-primary" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
+            {busy ? 'Uploading…' : tab === 'photos' ? 'Add photos' : 'Add videos'}
+            <input ref={input} type="file" hidden multiple disabled={busy} accept={tab === 'photos' ? 'image/*' : 'video/mp4,video/webm,video/quicktime'} onChange={(e) => void upload(e.target.files)} />
+          </label>
+        </div>
+        {mouth ? (
+          <div className="gal-mouth">
+            <b>Tap her mouth</b>
+            <span className="hint">Tap the middle of her mouth, then make the box a little bigger than her lips with the slider.</span>
+            <div className="gal-mouth-pic" onClick={tapPicture}>
+              <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(mouth.id)}`} alt="Tap her mouth" />
+              <span className="gal-mouth-box" style={{ left: `${(mouth.x - mouth.w / 2) * 100}%`, top: `${mouth.y * 100}%`, width: `${mouth.w * 100}%`, aspectRatio: '5 / 3', transform: 'translateY(-50%)' }} />
+            </div>
+            <input type="range" min={4} max={30} step={1} value={Math.round(mouth.w * 100)} onChange={(e) => setMouth({ ...mouth, w: Number(e.target.value) / 100 })} style={{ width: '100%' }} />
+            <div className="sg-actions">
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => saveMouth()}>Save mouth</button>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => saveMouth(true)}>Remove mouth</button>
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setMouth(null)}>Cancel</button>
+            </div>
+          </div>
+        ) : null}
+        {d && !items.length ? <p className="muted">Nothing here yet.</p> : null}
+        <div className="gal-grid">
+          {items.map((it) => (
+            <figure key={it.id} className="gal-item">
+              {it.kind === 'photos'
+                ? <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(it.id)}`} alt={it.name} loading="lazy" />
+                : <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(it.id)}`} controls preload="metadata" playsInline />}
+              <figcaption className="hint">{it.name}{it.kind === 'photos' ? (d?.settings.mouths[it.id] ? ' · mouth marked' : ' · no mouth marked') : ''}</figcaption>
+              {it.kind === 'photos' ? <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setMouth({ id: it.id, ...(d?.settings.mouths[it.id] || { x: 0.5, y: 0.5, w: 0.14 }) })}>Mark mouth</button> : null}
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => del(it)}>Delete</button>
+            </figure>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
