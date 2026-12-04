@@ -349,6 +349,9 @@ export type LibraryClip = {
   campaignId?: string | null; // made from a clipping campaign's footage
   paidPromo?: boolean; // sponsored: YouTube's paid-promotion label is turned on
   overlay?: 'pending' | 'done' | 'failed'; // the campaign's required overlay image (none needed: unset)
+  layout?: 'pending' | 'working' | 'done' | 'skipped' | 'failed'; // Studio gamer layout (Gallery picture on top, gameplay below)
+  layoutAt?: string;
+  layoutTries?: number;
   // The posting plan: 'normal' = waits for its hourly slot, 'backup' = kept for days nothing else goes out.
   line?: 'normal' | 'backup' | null;
   lineAt?: string | null;
