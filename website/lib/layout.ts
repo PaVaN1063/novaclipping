@@ -90,7 +90,7 @@ async function layoutClip(c: LibraryClip) {
     const hasVoice = !!info && !!(await fs.stat(voice).catch(() => null));
     const inputs = ['-i', orig, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
     let graph = `[0:v]scale=${W}:${H},setsar=1,crop=${W}:${Gh}:0:${H - Gh}[game]`;
-    let pic = '[1:v]'; // the layout picture (gets the mouth, then the head motion)
+    let stream = '[1:v]'; // the layout picture (gets the mouth, then the head motion)
     if (mouth && hasVoice) {
       const pw = even(mouth.w * W);
       const ph = even(pw * 0.6);
@@ -116,7 +116,7 @@ async function layoutClip(c: LibraryClip) {
       await fs.writeFile(path.join(work, 'mouth.txt'), list.join('\n'));
       inputs.push('-f', 'concat', '-safe', '0', '-i', path.join(work, 'mouth.txt'));
       graph += `;[2:v]fps=25,format=rgba[mo];[1:v]format=rgba[p0];[p0][mo]overlay=${px}:${py}:format=auto:eof_action=repeat[pm]`;
-      pic = '[pm]';
+      stream = '[pm]';
     }
     if (hasVoice) {
       // head motion: a slow sway, a small tilt and a little zoom (the picture is enlarged 8% so no edge shows)
@@ -124,10 +124,10 @@ async function layoutClip(c: LibraryClip) {
       const zh = even(Lh * 1.08);
       const sway = Math.round(W * 0.013);
       const bob = Math.round(Lh * 0.012);
-      graph += `;${pic}scale=${zw}:${zh},rotate=a='0.018*sin(2*PI*t*0.55)':ow=iw:oh=ih:c=black,crop=${W}:${Lh}:x='(iw-${W})/2+${sway}*sin(2*PI*t*0.4)':y='(ih-${Lh})/2+${bob}*sin(2*PI*t*0.75+1)',setsar=1[hm]`;
-      pic = '[hm]';
+      graph += `;${stream}scale=${zw}:${zh},rotate=a='0.018*sin(2*PI*t*0.55)':ow=iw:oh=ih:c=black,crop=${W}:${Lh}:x='(iw-${W})/2+${sway}*sin(2*PI*t*0.4)':y='(ih-${Lh})/2+${bob}*sin(2*PI*t*0.75+1)',setsar=1[hm]`;
+      stream = '[hm]';
     }
-    graph += `;${pic}[game]vstack=inputs=2[lm]`;
+    graph += `;${stream}[game]vstack=inputs=2[lm]`;
     const last = 'lm';
     const out = path.join(work, 'out.mp4');
     await run('ffmpeg', ['-y', '-v', 'error', ...inputs, '-filter_complex', `${graph};[${last}]format=yuv420p[v]`, '-map', '[v]', '-map', '0:a?',

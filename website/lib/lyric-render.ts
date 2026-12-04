@@ -473,9 +473,23 @@ async function videoSize(src: string) {
 }
 
 /** Render one lyric clip. */
+/** Echo / reverb on the song's audio (ffmpeg only; no change to the timing, so the lyrics stay in sync). */
+export function soundGraph(sound: string | undefined): string {
+  const base = 'aresample=44100,aformat=channel_layouts=stereo';
+  // wet = a copy with many short echoes (a room), mixed under the dry song
+  const mix = (wet: string) => `${base},asplit=2[ad][aw];[aw]${wet}[awet];[ad][awet]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95`;
+  switch (sound) {
+    case 'echo': return `${base},aecho=0.85:0.6:260|520:0.3|0.16,alimiter=limit=0.95`;
+    case 'reverb': return mix('aecho=0.8:0.9:19|31|47|67|89|113:0.6|0.5|0.42|0.34|0.26|0.2,lowpass=f=7000,volume=0.55');
+    case 'hall': return mix('aecho=0.8:0.9:37|71|113|157|211|277|353:0.6|0.52|0.44|0.37|0.3|0.24|0.18,lowpass=f=5500,volume=0.65');
+    case 'dreamy': return mix('aecho=0.8:0.88:41|83|127|173|229|307:0.55|0.48|0.4|0.33|0.27|0.2,aecho=0.85:0.6:320|610:0.3|0.18,highpass=f=200,lowpass=f=4800,volume=0.7');
+    default: return base;
+  }
+}
+
 export async function renderLyricClip(o: {
   src: string; hasVideo: boolean; part: { first: number; last: number; start: number; end: number };
-  lines: SongLine[]; look: Look; script: 'native' | 'roman'; language: string; seed: string; out: string; work: string;
+  lines: SongLine[]; look: Look; script: 'native' | 'roman'; language: string; seed: string; out: string; work: string; sound?: string;
 }) {
   const { src, part, look, out, work } = o;
   const d = Math.min(60, part.end - part.start);
@@ -570,7 +584,7 @@ export async function renderLyricClip(o: {
   g.push(`[${v}]eq=brightness='${light}':eval=frame,fade=t=in:st=0:d=0.35:color=white,fade=t=out:st=${Math.max(0, d - 0.5).toFixed(2)}:d=0.5:color=white[fx]`);
   const esc = assFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
   g.push(`[fx]ass='${esc}',format=yuv420p[vout]`);
-  g.push(`[0:a]aresample=44100,aformat=channel_layouts=stereo,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, d - 1.2).toFixed(2)}:d=1.2[aout]`);
+  g.push(`[0:a]${soundGraph(o.sound)},afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, d - (o.sound && o.sound !== 'off' ? 1.8 : 1.2)).toFixed(2)}:d=${o.sound && o.sound !== 'off' ? 1.8 : 1.2}[aout]`);
   await run('ffmpeg', [
     '-y', '-v', 'error', ...inputs, '-filter_complex', g.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', D,
     '-c:v', 'libx264', '-preset', PRESET, '-crf', '17', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', String(FPS),

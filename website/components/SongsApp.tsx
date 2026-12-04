@@ -25,7 +25,15 @@ type Clip = {
   safety: Check | null;
   platforms: string[] | null; // this clip's own choice (null = the page's)
 };
-type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; platforms: string[] };
+type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; sound?: Sound; platforms: string[] };
+type Sound = 'off' | 'echo' | 'reverb' | 'hall' | 'dreamy';
+const SOUNDS: { id: Sound; label: string; hint: string }[] = [
+  { id: 'off', label: 'Original', hint: 'The song as it is, no effect.' },
+  { id: 'echo', label: 'Echo', hint: 'A clean double echo; vocals stay clear.' },
+  { id: 'reverb', label: 'Reverb', hint: 'A warm room: a soft tail behind every word.' },
+  { id: 'hall', label: 'Big hall', hint: 'A bigger, longer space, like a concert hall.' },
+  { id: 'dreamy', label: 'Dreamy', hint: 'Reverb plus echo with a soft, airy top. The most effect.' },
+];
 
 // India time, 12-hour clock, same as Studio: "Wed, 2 Dec, 5:22 pm"
 const fmt = (iso: string | null | undefined) =>
@@ -122,7 +130,7 @@ export default function SongsApp() {
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; hashtags: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [when, setWhen] = useState<Record<string, string>>({});
-  const [draft, setDraft] = useState<{ platforms: string[]; on: boolean; risk: 'low' | 'medium' } | null>(null);
+  const [draft, setDraft] = useState<{ platforms: string[]; on: boolean; risk: 'low' | 'medium'; sound: Sound } | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [clipDraft, setClipDraft] = useState<Record<string, string[]>>({});
 
@@ -192,17 +200,17 @@ export default function SongsApp() {
   }
 
   // Posting settings: changes wait in a draft until you press Save.
-  const saved = { platforms: s?.platforms || ['instagram'], on: !!s?.autoPost, risk: (s?.autoRisk || 'low') as 'low' | 'medium' };
+  const saved = { platforms: s?.platforms || ['instagram'], on: !!s?.autoPost, risk: (s?.autoRisk || 'low') as 'low' | 'medium', sound: (s?.sound || 'off') as Sound };
   const cur = draft || saved;
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
-  const dirty = !!draft && (!same(draft.platforms, saved.platforms) || draft.on !== saved.on || draft.risk !== saved.risk);
+  const dirty = !!draft && (!same(draft.platforms, saved.platforms) || draft.on !== saved.on || draft.risk !== saved.risk || draft.sound !== saved.sound);
   const flip = (list: string[], p: string) => (list.includes(p) ? list.filter((y) => y !== p) : [...list, p]);
 
   async function saveSettings() {
     if (!draft) return;
     setSavingSettings(true);
     try {
-      await api('/api/songs', { action: 'settings', platforms: draft.platforms, on: draft.on, autoRisk: draft.risk });
+      await api('/api/songs', { action: 'settings', platforms: draft.platforms, on: draft.on, autoRisk: draft.risk, sound: draft.sound });
       setMsg(`Saved. Lyric clips go to ${draft.platforms.length ? names(draft.platforms) : 'nowhere (pick a platform)'}; auto-post is ${draft.on ? 'on' : 'off'}.`);
       setDraft(null);
       await load();
@@ -284,6 +292,15 @@ export default function SongsApp() {
                   : 'Also posts when a claim is likely (the label may take the ad money, the video stays up). Clips likely to be blocked always wait for you.'}
                 {cur.on ? ' One version of each part; the other version waits for you.' : ''}
               </span>
+            </div>
+            <div className="sg-setting">
+              <span className="sg-label">Song sound</span>
+              <div className="sg-when sg-wide" role="radiogroup" aria-label="Song sound">
+                {SOUNDS.map((x) => (
+                  <button key={x.id} type="button" role="radio" aria-checked={cur.sound === x.id} onClick={() => setDraft({ ...cur, sound: x.id })}>{x.label}</button>
+                ))}
+              </div>
+              <span className="hint">{SOUNDS.find((x) => x.id === cur.sound)?.hint} Applies to clips made from now on; older clips stay as they are. Use it for songs you have the rights to.</span>
             </div>
           </div>
           {dirty ? (

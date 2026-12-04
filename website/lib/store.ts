@@ -530,10 +530,14 @@ export type Db = {
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
   songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
   songsAutoRisk?: 'low' | 'medium'; // auto-post only when the check expects at most this: low = no claim, medium = a claim but not a block
+  songsSound?: SongSound; // Songs page: echo / reverb on the song's audio in lyric clips (off by default)
   songsPlatforms?: Platform[]; // Songs page: where lyric clips go unless a clip has its own choice (Instagram only by default)
 };
 
 // ---------- Songs page: lyric clips from full video songs ----------------------------------
+/** The sound of the song in lyric clips: off = as it is, or an echo / reverb mix (lib/lyric-render.ts). */
+export type SongSound = 'off' | 'echo' | 'reverb' | 'hall' | 'dreamy';
+export const SONG_SOUNDS: SongSound[] = ['off', 'echo', 'reverb', 'hall', 'dreamy'];
 export type SongMood = 'love' | 'sad' | 'mass' | 'party' | 'melody' | 'devotional' | 'happy';
 export const SONG_MOODS: SongMood[] = ['love', 'sad', 'mass', 'party', 'melody', 'devotional', 'happy'];
 /** One sung line: native = the song's own script (Telugu, Hindi…), roman = in English letters (Tinglish, Hinglish). */
