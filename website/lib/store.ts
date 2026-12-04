@@ -352,6 +352,7 @@ export type LibraryClip = {
   layout?: 'pending' | 'working' | 'done' | 'skipped' | 'failed'; // Studio gamer layout (Gallery picture on top, gameplay below)
   layoutAt?: string;
   layoutTries?: number;
+  layoutPhoto?: string | null; // the Gallery picture on top of this clip
   layoutRedo?: boolean; // the character was added later (Add character): build it from the clean copy and put the watermark at the bottom
   // The posting plan: 'normal' = waits for its hourly slot, 'backup' = kept for days nothing else goes out.
   line?: 'normal' | 'backup' | null;

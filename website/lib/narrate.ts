@@ -55,6 +55,17 @@ function run(cmd: string, args: string[], timeoutMs = 600_000): Promise<string> 
   });
 }
 
+/** ffmpeg's own report (stderr), for volumedetect. */
+function ffReport(args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const p = spawn('ffmpeg', args);
+    let err = '';
+    p.stderr.on('data', (d) => (err = (err + d).slice(-4000)));
+    p.on('error', () => resolve(''));
+    p.on('close', () => resolve(err));
+  });
+}
+
 async function probe(file: string) {
   const out = await run('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height:format=duration', '-of', 'json', file], 30_000);
   const j = JSON.parse(out) as { streams?: { codec_type?: string; width?: number; height?: number }[]; format?: { duration?: string } };
@@ -213,6 +224,12 @@ async function narrateClip(c: LibraryClip): Promise<{ style: string; script: str
     const vid = n.captions ? `[0:v]ass='${ass.replace(/'/g, "\\'").replace(/:/g, '\\:')}'[v]` : '[0:v]null[v]';
     const out = path.join(work, 'out.mp4');
     await run('ffmpeg', ['-y', '-i', orig, '-i', wav, '-filter_complex', `${vid};${audio}`, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-t', info.duration.toFixed(2), '-movflags', '+faststart', out]);
+    // The mix must really carry the voice: a quiet or silent result is a failure (it tries again), never a clip with captions and no voice.
+    const vd = await ffReport(['-v', 'info', '-ss', String(DELAY + 0.3), '-t', String(Math.max(1, Math.min(spoken, 6))), '-i', out, '-vn', '-af', 'volumedetect', '-f', 'null', '-']);
+    const mean = Number(/mean_volume:\s*(-?[\d.]+)/.exec(vd)?.[1]);
+    const hasA = (await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out], 30_000)).includes('audio');
+    if (!hasA) throw new Error('the narrated clip has no audio track');
+    if (Number.isFinite(mean) && mean < -45) throw new Error(`the narration came out silent (${mean} dB)`);
     await fs.rename(out, c.file);
     // keep the voice and its timing: the gamer layout's mouth moves with it
     await fs.copyFile(wav, voiceOf(c.file)).catch(() => {});
