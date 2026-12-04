@@ -32,6 +32,19 @@ async function shrinkPhoto(f: File): Promise<string> {
     return c.toDataURL('image/jpeg', 0.9);
   } finally { URL.revokeObjectURL(url); }
 }
+const readBlob = (f: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(f); });
+const MIMES: Record<string, string> = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
+/** A video goes up in 2 MB pieces (one big request is refused with 413). */
+async function uploadVideo(f: File) {
+  const mime = f.type || MIMES[f.name.split('.').pop()?.toLowerCase() || ''] || '';
+  const uid = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  const PIECE = 2 * 1024 * 1024;
+  const total = Math.max(1, Math.ceil(f.size / PIECE));
+  for (let i = 0; i < total; i++) {
+    const data = await readBlob(f.slice(i * PIECE, (i + 1) * PIECE));
+    await call('/api/gallery', { action: 'chunk', uid, index: i, data, mime, name: f.name, last: i === total - 1 });
+  }
+}
 const readFile = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(f); });
 
 
@@ -57,8 +70,8 @@ export default function GalleryApp() {
     let n = 0;
     try {
       for (const f of Array.from(files)) {
-        const data = tab === 'photos' ? await shrinkPhoto(f) : await readFile(f);
-        await call('/api/gallery', { action: 'upload', data, name: f.name });
+        if (tab === 'photos') await call('/api/gallery', { action: 'upload', data: await shrinkPhoto(f), name: f.name });
+        else await uploadVideo(f);
         n++;
       }
       setMsg(`${n} ${tab === 'photos' ? (n === 1 ? 'photo' : 'photos') : (n === 1 ? 'video' : 'videos')} added.`);
@@ -131,7 +144,7 @@ export default function GalleryApp() {
         <p className="hint">
           {tab === 'photos'
             ? 'Your finished layout picture: the border with the gamer inside it. It covers the top of every Studio clip at full width. Use “Mark mouth” so she talks with the narration.'
-            : 'Short videos up to 4 MB are kept here. Videos are not used on clips yet; photos are.'}
+            : 'Character videos up to 60 MB (MP4, WebM or MOV). They play looped on top of the clips; videos are used before photos.'}
         </p>
         <div className="sg-actions">
           <label className="btn btn-primary" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>

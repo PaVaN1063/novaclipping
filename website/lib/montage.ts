@@ -380,6 +380,7 @@ async function makeMontages(job: StudioJob) {
 export async function runMontages() {
   if (g.__montaging) return;
   let db = await readDb();
+  if (db.pauses?.studio) return; // Studio clipping is switched off
   if (!db.montageSince) { await updateDb((d) => { d.montageSince = new Date().toISOString(); }); db = await readDb(); }
   const since = db.montageSince!;
   // Not while clips are being made (2 CPU cores): wait until nothing is clipping.
