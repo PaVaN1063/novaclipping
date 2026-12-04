@@ -284,7 +284,7 @@ export function scheduleClip(db: Db, lib: LibraryClip, platforms: Platform[], at
 
 function ffmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn('ffmpeg', args, { stdio: 'ignore' });
+    const p = spawn('nice', ['-n', '10', 'ffmpeg', ...args], { stdio: 'ignore' });
     p.on('error', reject);
     p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}`))));
   });
@@ -293,6 +293,8 @@ function ffmpeg(args: string[]): Promise<void> {
 async function makeOnePreview() {
   const db = await readDb();
   const since = (await getSettings()).since;
+  // a preview whose file is gone (replaced by the layout) is made again
+  for (const x of db.library) if (x.preview && x.preview !== x.file && !(await fs.stat(x.preview).catch(() => null))) { const id = x.id; await updateDb((d) => { const y = d.library.find((z) => z.id === id); if (y) y.preview = null; }); x.preview = null; }
   const c = db.library.find((x) => x.file && !x.preview && x.status !== 'deleted' && x.overlay !== 'pending' && x.narration !== 'pending' && x.narration !== 'working' && !layoutWaiting(x, since));
   if (!c) return;
   await fs.mkdir(PREVIEW_DIR, { recursive: true });
