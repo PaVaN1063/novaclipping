@@ -738,6 +738,7 @@ const safetyText = (c: LibraryClip) => {
 export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: number | null; platforms?: Platform[] } = {}): string | null {
   if (!['confirm', 'approval', 'ready', 'on_hold'].includes(c.status)) return 'This clip is already scheduled or posted.';
   if (!c.file) return 'The clip file is gone.';
+  if (c.layout === 'pending' || c.layout === 'working') return 'The character is still being added to this clip — try again in a few minutes.';
   const ok = postable(c);
   if (!ok.ok) {
     if (!(opts.force && ok.canOverride)) return ok.reason;

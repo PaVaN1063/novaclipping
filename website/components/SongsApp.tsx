@@ -200,7 +200,7 @@ export default function SongsApp() {
   }
 
   // Posting settings: changes wait in a draft until you press Save.
-  const saved = { platforms: s?.platforms || ['instagram'], on: !!s?.autoPost, risk: (s?.autoRisk || 'low') as 'low' | 'medium', sound: (s?.sound || 'off') as Sound };
+  const saved = { platforms: s?.platforms || ['instagram'], on: !!s?.autoPost, risk: (s?.autoRisk || 'low') as 'low' | 'medium', sound: (s?.sound ?? 'dreamy') as Sound };
   const cur = draft || saved;
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
   const dirty = !!draft && (!same(draft.platforms, saved.platforms) || draft.on !== saved.on || draft.risk !== saved.risk || draft.sound !== saved.sound);

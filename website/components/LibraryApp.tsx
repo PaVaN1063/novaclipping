@@ -11,7 +11,9 @@ type Clip = {
   scheduledFor: string | null; postedAt: string | null; postedTo: string[];
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null } | null;
   montage?: { moments: number; labels: string[] } | null;
+  layout?: string | null;
 };
+const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character (Gallery is off or has no photos)' : l === 'failed' ? '🎮 Character could not be added' : '';
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number;
@@ -308,6 +310,7 @@ export default function LibraryApp() {
                     <input type="checkbox" aria-label={`Select ${c.title}`} checked={sel.has(c.id)} onChange={() => toggle(c.id)} />
                     <div className="lib-main">
                       <span className="lib-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }} title={c.montage.labels.join(' → ')}>🎬 Montage</span> : null}{c.title}</span>
+                      {layoutText(c.layout) ? <span className="lib-meta"><span style={{ fontWeight: 600 }}>{layoutText(c.layout)}</span></span> : null}
                       <span className="lib-meta">
                         <span>{projects.get(c.projectId) || 'No project'}</span>
                         {job ? <span title={sourceName(job)}>From: {sourceName(job).slice(0, 48)}</span> : null}
