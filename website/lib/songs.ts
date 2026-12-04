@@ -288,7 +288,7 @@ async function makeClips(songId: string, only: number[] | null) {
         await setSong(song.id, { step: `Making clip ${made + 1}/${total} · part ${p.n} · ${v.label}` });
         const out = path.join(OUT_DIR, `${song.id}-p${p.n}-${v.version}-${Date.now().toString(36)}.mp4`);
         const look = lookFor(song.mood, p.n);
-        const sound = (await readDb()).songsSound || 'off';
+        const sound = (await readDb()).songsSound ?? 'dreamy';
         await renderLyricClip({
           src: song.file!, hasVideo: song.hasVideo, part: p, lines: timed, look, script: v.script,
           language: (song.language || 'en').toLowerCase(), seed: `${song.id}-${p.n}-${v.version}`, out, work, sound,

@@ -12,11 +12,12 @@ type Clip = {
   id: string; projectId: string; title: string; description: string; hashtags: string[];
   duration: number | null; viralScore: number; currentScore: number; status: Status;
   createdAt: string; scheduledFor: string | null; postedAt: string | null; postedTo: string[]; autoPosted: boolean;
-  preview: string | null; download: string | null; original: string | null; watermarked: boolean | null;
+  preview: string | null; download: string | null; original: string | null; watermarked: boolean | null; layout?: string | null;
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
   autoPending: boolean; confirmCode: string | null; size: number;
   montage?: { moments: number; labels: string[] } | null;
 };
+const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character (Gallery is off or has no photos)' : l === 'failed' ? '🎮 Character could not be added' : '';
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number; createdAt: string;
@@ -529,6 +530,10 @@ export default function StudioApp() {
                       c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` :
                       c.status === 'deleted' ? `Deleted · viral ${c.viralScore}/100` : `Made ${fmt(c.createdAt)}`}
                   </span>
+                  {layoutText(c.layout) ? <span className="hint" style={{ fontWeight: 600 }}>{layoutText(c.layout)}</span> : null}
+                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && !c.montage && c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working' ? (
+                    <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => act(c.id, 'character')}>🎮 Add character</button>
+                  ) : null}
                   {c.status !== 'deleted' && c.status !== 'posted' ? (
                     <div className="st-actions">
                       {c.watermarked === true ? <span className="chip chip-ok">Watermark ✓</span>

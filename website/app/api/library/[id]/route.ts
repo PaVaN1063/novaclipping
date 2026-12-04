@@ -5,7 +5,7 @@ import { NARRATION_STYLES, updateDb, type NarrationStyle } from '@/lib/store';
 import { deleteClipFiles, postNow } from '@/lib/studio-engine';
 
 type Body = {
-  action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit' | 'narrate';
+  action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit' | 'narrate' | 'character';
   style?: string; // narrate: storyteller, making fun, love…
   platforms?: string[];
   at?: string | null; // ISO time; empty = as soon as possible (5-minute queue)
@@ -58,6 +58,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         c.narration = 'pending';
         c.narrationTries = 0;
         c.narrationAt = null;
+        c.line = null;
+        return null;
+      }
+      case 'character': {
+        // Add the gamer picture to an older clip (not posted yet); the watermark moves to the bottom.
+        if (!['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) || !c.file) return 'This clip can’t get the character now.';
+        if (c.song || c.montage) return 'Only Studio clips get the character.';
+        if (c.watermarked !== true) return 'Wait until the watermark is on this clip.';
+        if (c.layout === 'done' || c.layout === 'pending' || c.layout === 'working') return 'This clip already has the character (or it is being added).';
+        c.layout = 'pending';
+        c.layoutRedo = true;
+        c.layoutTries = 0;
+        c.layoutAt = undefined;
         c.line = null;
         return null;
       }
