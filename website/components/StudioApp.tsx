@@ -14,7 +14,7 @@ type Clip = {
   id: string; projectId: string; title: string; description: string; hashtags: string[];
   duration: number | null; viralScore: number; currentScore: number; status: Status;
   createdAt: string; scheduledFor: string | null; postedAt: string | null; postedTo: string[]; autoPosted: boolean;
-  preview: string | null; download: string | null; original: string | null; watermarked: boolean | null; layout?: string | null;
+  preview: string | null; download: string | null; original: string | null; watermarked: boolean | null; layout?: string | null; layoutPhoto?: string | null;
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
   autoPending: boolean; confirmCode: string | null; size: number;
   montage?: { moments: number; labels: string[] } | null;
@@ -356,7 +356,8 @@ export default function StudioApp() {
                   </span>
                 </div>
               ) : j.status === 'done' ? (
-                j.montage && ['pending', 'finding', 'rendering', 'retry'].includes(j.montage.state) ? (
+                <>
+                {j.montage && ['pending', 'finding', 'rendering', 'retry'].includes(j.montage.state) ? (
                   <>
                     <span className="progress"><span style={{ width: `${j.montage.state === 'rendering' && j.montage.total ? Math.round((j.montage.made / j.montage.total) * 100) : j.montage.state === 'finding' ? 8 : 2}%` }} /></span>
                     <span className="hint">🎬 {j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>
@@ -366,7 +367,9 @@ export default function StudioApp() {
                     🎬 {j.montage.state === 'failed' ? 'Montages failed: ' : 'No montages: '}{j.montage.error}
                     {j.montage.state === 'failed' ? <> <button type="button" className="btn btn-ghost" style={{ minHeight: 30, padding: '2px 10px' }} onClick={async () => { try { await api(`/api/studio/jobs/${j.id}`, { action: 'montage-retry' }); toast('Montages will be made again in a minute.', 'ok'); await load(); } catch (e) { toast((e as Error).message, 'warn'); } }}>Retry montages</button></> : null}
                   </span>
-                ) : null
+                ) : null}
+                <button type="button" className="btn btn-ghost" style={{ minHeight: 30, padding: '2px 10px', alignSelf: 'flex-start' }} onClick={async () => { if (!window.confirm('Delete this video\'s clips (posted and scheduled ones stay) and clip it again?')) return; try { await api(`/api/studio/jobs/${j.id}`, { action: 'reclip' }, 'POST'); toast('Clips removed. The video is clipping again.', 'ok'); await load(); } catch (e) { toast((e as Error).message, 'warn'); } }}>♻ Re-clip this video</button>
+                </>
               ) : (
                 <>
                   <span className="progress"><span style={{ width: `${j.progress}%` }} /></span>
@@ -555,6 +558,7 @@ export default function StudioApp() {
                       c.status === 'deleted' ? `Deleted · viral ${c.viralScore}/100` : `Made ${fmt(c.createdAt)}`}
                   </span>
                   {layoutText(c.layout) ? <span className="hint" style={{ fontWeight: 600 }}>{layoutText(c.layout)}</span> : null}
+                  {c.layout === 'done' && c.layoutPhoto ? <span className="hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} />Character used</span> : null}
                   {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && !c.montage && c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working' ? (
                     <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => act(c.id, 'character')}>🎮 Add character</button>
                   ) : null}
