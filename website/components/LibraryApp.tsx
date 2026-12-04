@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAsk } from './Ask';
+import { RowsSkeleton } from './Skeleton';
 
 type ClipStatus = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
 type Clip = {
@@ -265,7 +266,7 @@ export default function LibraryApp() {
           <span className="hint">{view === 'sources' ? `${sources.length} video${sources.length === 1 ? '' : 's'}` : `${clips.length} clip${clips.length === 1 ? '' : 's'}`}</span>
         </div>
 
-        {!s ? <p className="muted" style={{ padding: 16 }}>Loading…</p> : rows.length === 0 ? (
+        {!s ? <RowsSkeleton n={7} /> : rows.length === 0 ? (
           <p className="muted" style={{ padding: 16 }}>{needle ? 'Nothing matches that search.' : 'Nothing here.'}</p>
         ) : (
           <div className="lib-list">
