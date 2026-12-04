@@ -152,6 +152,11 @@ export function watermarkGraph(inLabel: string, pngIndex: number, s: WmSettings,
   return `[${pngIndex}:v]format=rgba,scale=iw*${k.toFixed(4)}:-1,colorchannelmixer=aa=${s.opacity.toFixed(3)}[wmk];[${inLabel}][wmk]overlay=${x}:${y}:format=auto${outLabel ? `[${outLabel}]` : ''}`;
 }
 
+/** The Studio watermark (bottom) on a finished file, written to tmp. Used after the layout of a clip that was watermarked before. */
+export async function burnBottom(file: string, tmp: string) {
+  await burnHere(file, tmp, true);
+}
+
 async function burnHere(file: string, tmp: string, studio = false) {
   const dir = path.join(path.dirname(file), '.wm');
   const layer = await watermarkLayer(dir);

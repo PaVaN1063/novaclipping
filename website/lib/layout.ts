@@ -6,6 +6,7 @@ import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { advance, getSettings, markSince, mouthOf, nextPhoto } from './gallery';
+import { burnBottom, cleanCopy } from './watermark';
 import { readDb, updateDb, type LibraryClip } from './store';
 
 const STUDIO_OUTPUT = process.env.STUDIO_OUTPUT || '/studio-output';
@@ -72,7 +73,10 @@ async function layoutClip(c: LibraryClip) {
   await fs.copyFile(file, orig); // the file is still without its layout (new, or narrated again): this is the base
   const cam = await nextPhoto();
   if (!cam) return 'skipped' as const;
-  const { w: W, h: H, dur } = await size(orig);
+  // "Add character" on an older clip: its picture comes from the clean copy (no old watermark), its sound from the current file
+  const redo = !!c.layoutRedo && !!(await fs.stat(cleanCopy(file)).catch(() => null));
+  const base = redo ? cleanCopy(file) : orig;
+  const { w: W, h: H, dur } = await size(base);
   const work = path.join(path.dirname(file), `.layout-${c.id}`);
   await fs.mkdir(work, { recursive: true });
   try {
@@ -88,7 +92,7 @@ async function layoutClip(c: LibraryClip) {
     const voice = voiceOf(file);
     const info = await fs.readFile(voiceInfoOf(file), 'utf8').then((t) => JSON.parse(t) as { delay: number; tempo: number }).catch(() => null);
     const hasVoice = !!info && !!(await fs.stat(voice).catch(() => null));
-    const inputs = ['-i', orig, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
+    const inputs = ['-i', base, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
     let graph = `[0:v]scale=${W}:${H},setsar=1,crop=${W}:${Gh}:0:${H - Gh}[game]`;
     let stream = '[1:v]'; // the layout picture (gets the mouth, then the head motion)
     if (mouth && hasVoice) {
@@ -130,11 +134,20 @@ async function layoutClip(c: LibraryClip) {
     graph += `;${stream}[game]vstack=inputs=2[lm]`;
     const last = 'lm';
     const out = path.join(work, 'out.mp4');
-    await run('ffmpeg', ['-y', '-v', 'error', ...inputs, '-filter_complex', `${graph};[${last}]format=yuv420p[v]`, '-map', '[v]', '-map', '0:a?',
+    let audio = '0:a?';
+    if (redo) { audio = `${inputs.filter((x) => x === '-i').length}:a?`; inputs.push('-i', orig); }
+    await run('ffmpeg', ['-y', '-v', 'error', ...inputs, '-filter_complex', `${graph};[${last}]format=yuv420p[v]`, '-map', '[v]', '-map', audio,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', '-t', dur.toFixed(2), '-movflags', '+faststart', out]);
-    const st = await fs.stat(out);
+    let st = await fs.stat(out);
     if (st.size < 10_000) throw new Error('the layout file came back empty');
-    await fs.rename(out, file);
+    let finished = out;
+    if (redo) { // the watermark goes at the bottom, as on every Studio clip
+      finished = path.join(work, 'out-wm.mp4');
+      await burnBottom(out, finished);
+      st = await fs.stat(finished);
+      if (st.size < 10_000) throw new Error('the watermarked layout file came back empty');
+    }
+    await fs.rename(finished, file);
     await advance(); // the next Studio clip takes the next layout picture
     return 'done' as const;
   } finally {
