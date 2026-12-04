@@ -44,6 +44,16 @@ export async function burnWatermark(file: string): Promise<'done' | 'failed' | '
   try {
     // Montages and lyric clips live outside the engine's folder: Nova draws the same
     // watermark itself (same text, picture, position, size and opacity from Settings).
+    // Studio clips (the engine's folder) are finished here: the watermark goes at the bottom. (The gamer layout
+    // is a later step, see layout.ts.) Other clips keep the position from Settings.
+    const studio = rel.length === 2 && !rel[0].startsWith('..');
+    if (studio) {
+      await burnHere(file, tmp, true);
+      await fs.rename(file, cleanCopy(file));
+      await fs.rename(tmp, file);
+      await fs.unlink(file + FAIL_SUFFIX).catch(() => {});
+      return 'done';
+    }
     if (rel.length !== 2 || rel[0].startsWith('..')) {
       await burnHere(file, tmp);
       await fs.rename(file, cleanCopy(file));
@@ -108,16 +118,18 @@ function ff(args: string[]): Promise<string> {
   });
 }
 
-async function videoWidth(file: string): Promise<number> {
+async function videoSize(file: string): Promise<{ w: number; h: number }> {
   const out = await new Promise<string>((resolve, reject) => {
-    const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width', '-of', 'csv=p=0', file]);
+    const p = spawn('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file]);
     let o = '';
     p.stdout.on('data', (d) => (o += d));
     p.on('error', reject);
     p.on('close', () => resolve(o));
   });
-  return Number(out.trim()) || 1080;
+  const [w, h] = out.trim().split(',').map(Number);
+  return { w: w || 1080, h: h || 1920 };
 }
+const videoWidth = async (file: string) => (await videoSize(file)).w;
 
 /** The watermark picture + settings from the engine (the same ones normal clips get). */
 export async function watermarkLayer(dir: string): Promise<{ png: string; s: WmSettings } | null> {
@@ -140,13 +152,14 @@ export function watermarkGraph(inLabel: string, pngIndex: number, s: WmSettings,
   return `[${pngIndex}:v]format=rgba,scale=iw*${k.toFixed(4)}:-1,colorchannelmixer=aa=${s.opacity.toFixed(3)}[wmk];[${inLabel}][wmk]overlay=${x}:${y}:format=auto${outLabel ? `[${outLabel}]` : ''}`;
 }
 
-async function burnHere(file: string, tmp: string) {
+async function burnHere(file: string, tmp: string, studio = false) {
   const dir = path.join(path.dirname(file), '.wm');
   const layer = await watermarkLayer(dir);
   if (!layer) throw new Error('No watermark set.');
   try {
     const w = await videoWidth(file);
-    const graph = `${watermarkGraph('0:v', 1, layer.s, w, '')},format=yuv420p[v]`;
+    const s = studio ? { ...layer.s, position: 'bottom-center' } : layer.s; // Studio clips: watermark at the bottom
+    const graph = `${watermarkGraph('0:v', 1, s, w, '')},format=yuv420p[v]`;
     await ff(['-y', '-v', 'error', '-i', file, '-i', layer.png, '-filter_complex', graph, '-map', '[v]', '-map', '0:a?',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'copy', '-movflags', '+faststart', '-f', 'mp4', tmp]);
     const st = await fs.stat(tmp);
