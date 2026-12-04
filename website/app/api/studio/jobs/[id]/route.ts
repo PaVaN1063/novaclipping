@@ -54,6 +54,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     });
     return done ? NextResponse.json({ ok: true }) : badRequest('Only a waiting video can be paused or resumed.');
   }
+  if (b.action === 'montage-retry') {
+    // Make the montages of a finished video again (after they failed): its source is still on the engine for a while.
+    const done = await updateDb((d) => {
+      const j = d.jobs.find((x) => x.id === id);
+      if (!j || j.status !== 'done' || !j.montage || j.montage.state !== 'failed') return false;
+      j.montage = { ...j.montage, state: 'retry', made: 0, tries: 0, error: null, at: new Date().toISOString() };
+      return true;
+    });
+    return done ? NextResponse.json({ ok: true }) : badRequest('Only a video whose montages failed can retry them.');
+  }
   if (b.action !== 'retry') return badRequest('Unknown action.');
   const ok = await updateDb((d) => {
     const j = d.jobs.find((x) => x.id === id);

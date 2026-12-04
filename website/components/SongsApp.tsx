@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAsk } from './Ask';
+import { ClipGridSkeleton } from './Skeleton';
 
 type Line = { start: number; end: number; native: string; roman: string };
 type Part = { n: number; first: number; last: number; start: number; end: number };
@@ -457,7 +458,7 @@ export default function SongsApp() {
           </select>
         </div>
         {shown.length === 0 ? (
-          <div className="empty"><p>{s ? 'Nothing here yet.' : 'Loading…'}</p></div>
+          s ? <div className="empty"><p>Nothing here yet.</p></div> : <ClipGridSkeleton />
         ) : (
           <div className="st-grid">
             {shown.map((c) => (
