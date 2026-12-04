@@ -5,7 +5,7 @@
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
-import { advance, getSettings, markSince, mouthOf, nextPhoto } from './gallery';
+import { advance, getSettings, list as galleryList, markSince, mouthOf, nextCharacter } from './gallery';
 import { burnBottom, cleanCopy } from './watermark';
 import { readDb, updateDb, type LibraryClip } from './store';
 
@@ -26,7 +26,7 @@ const isStudio = (c: LibraryClip) => !!c.file && path.resolve(c.file).startsWith
 /** True while a clip must wait for its layout (so nothing previews, checks or posts it half done). */
 export function layoutWaiting(c: LibraryClip, since: string | null) {
   if (c.layout === 'pending' || c.layout === 'working') return true;
-  return c.layout === undefined && isStudio(c) && !!since && c.createdAt >= since; // not decided yet
+  return c.layout === undefined && (isStudio(c) || !!c.montage) && !!since && c.createdAt >= since; // not decided yet
 }
 
 function run(cmd: string, args: string[], timeoutMs = 900_000): Promise<{ out: Buffer; err: string }> {
@@ -76,10 +76,10 @@ async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; phot
   const file = c.file!;
   const orig = nolayoutOf(file);
   await fs.copyFile(file, orig); // the file is still without its layout (new, or narrated again): this is the base
-  const cam = await nextPhoto();
+  const cam = await nextCharacter();
   if (!cam) return { r: 'skipped', photo: null };
   // "Add character" on an older clip: its picture comes from the clean copy (no old watermark), its sound from the current file
-  const redo = !!c.layoutRedo && !!(await fs.stat(cleanCopy(file)).catch(() => null));
+  const redo = (!!c.layoutRedo || !isStudio(c)) && !!(await fs.stat(cleanCopy(file)).catch(() => null)); // montages are always rebuilt from the clean copy
   const base = redo ? cleanCopy(file) : orig;
   const { w: W, h: H, dur } = await size(base);
   const work = path.join(path.dirname(file), `.layout-${c.id}`);
@@ -88,18 +88,20 @@ async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; phot
     // 1. the layout picture at full width (never more than 60% of the height)
     const pic = await size(cam.file);
     const Lh = even(Math.min(Math.round((W * pic.h) / pic.w), Math.floor(H * 0.6)));
+    const isVideo = cam.kind === 'videos';
     const top = path.join(work, 'top.png');
-    await run('ffmpeg', ['-y', '-v', 'error', '-i', cam.file, '-vf', `scale=${W}:${Lh}:force_original_aspect_ratio=increase,crop=${W}:${Lh},setsar=1`, '-frames:v', '1', top]);
+    if (!isVideo) await run('ffmpeg', ['-y', '-v', 'error', '-i', cam.file, '-vf', `scale=${W}:${Lh}:force_original_aspect_ratio=increase,crop=${W}:${Lh},setsar=1`, '-frames:v', '1', top]);
     const Gh = H - Lh;
 
     // 2. the talking mouth (only when the narrator spoke and the mouth was marked on this picture)
-    const mouth = await mouthOf(path.basename(cam.file));
+    const mouth = isVideo ? null : await mouthOf(path.basename(cam.file)); // a Gallery video just plays (looped) on top
     const voice = voiceOf(file);
     const info = await fs.readFile(voiceInfoOf(file), 'utf8').then((t) => JSON.parse(t) as { delay: number; tempo: number }).catch(() => null);
-    const hasVoice = !!info && !!(await fs.stat(voice).catch(() => null));
-    const inputs = ['-i', base, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
+    const hasVoice = !isVideo && !!info && !!(await fs.stat(voice).catch(() => null));
+    const inputs = isVideo ? ['-i', base, '-stream_loop', '-1', '-i', cam.file] : ['-i', base, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
     let graph = `[0:v]scale=${W}:${H},setsar=1,crop=${W}:${Gh}:0:${H - Gh}[game]`;
     let stream = '[1:v]'; // the layout picture (gets the mouth, then the head motion)
+    if (isVideo) { graph += `;[1:v]scale=${W}:${Lh}:force_original_aspect_ratio=increase,crop=${W}:${Lh},setsar=1,fps=25[cv]`; stream = '[cv]'; }
     if (mouth && hasVoice) {
       const pw = even(mouth.w * W);
       const ph = even(pw * 0.6);
@@ -155,7 +157,7 @@ async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; phot
     }
     await fs.rename(finished, file);
     await advance(); // the next Studio clip takes the next layout picture
-    return { r: 'done', photo: path.basename(cam.file) };
+    return { r: 'done', photo: (isVideo ? 'v:' : '') + path.basename(cam.file) };
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   }
@@ -171,12 +173,14 @@ export async function runLayout() {
     if (c.narration === 'pending' || c.narration === 'working') return false;
     return !(c.narration === undefined && db.narration.when !== 'off' && db.narration.since && c.createdAt >= db.narration.since);
   };
-  const live = (c: LibraryClip) => !!c.file && c.watermarked === true && isStudio(c) && !['posted', 'deleted', 'scheduled'].includes(c.status);
-  const photos = s.enabled ? (await (await import('./gallery')).list('photos')).length : 0;
+  const live = (c: LibraryClip) => !!c.file && c.watermarked === true && (isStudio(c) || !!c.montage) && !['posted', 'deleted', 'scheduled'].includes(c.status);
+  const photos = s.enabled ? (await galleryList('videos')).length + (await galleryList('photos')).length : 0;
+  // Only videos taken from your Google Drive games get the character by themselves (their montages too). Other clips (a link, an upload) ask you: Add character.
+  const fromDrive = (x: LibraryClip) => !!db.jobs.find((j) => j.id === x.jobId)?.drive;
   // New clips: layout or skip (decided before the safety check sees them).
   const undecided = db.library.filter((x) => live(x) && x.layout === undefined && x.createdAt >= since);
   if (undecided.length) {
-    await updateDb((d) => { for (const x of d.library) if (undecided.some((u) => u.id === x.id) && x.layout === undefined) x.layout = photos ? 'pending' : 'skipped'; });
+    await updateDb((d) => { for (const x of d.library) if (undecided.some((u) => u.id === x.id) && x.layout === undefined) x.layout = photos && fromDrive(x) ? 'pending' : 'skipped'; });
     db = await readDb();
   }
   // A clip stuck on "working" after Nova restarted (a deploy) would wait forever: nobody is making it, so start it again.

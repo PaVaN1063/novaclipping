@@ -64,7 +64,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       case 'character': {
         // Add the gamer picture to an older clip (not posted yet); the watermark moves to the bottom.
         if (!['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) || !c.file) return 'This clip can’t get the character now.';
-        if (c.song || c.montage) return 'Only Studio clips get the character.';
+        if (c.song) return 'Song clips don’t get the character.';
         if (c.watermarked !== true) return 'Wait until the watermark is on this clip.';
         if (c.layout === 'done' || c.layout === 'pending' || c.layout === 'working') return 'This clip already has the character (or it is being added).';
         c.layout = 'pending';

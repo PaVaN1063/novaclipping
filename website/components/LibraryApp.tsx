@@ -15,7 +15,7 @@ type Clip = {
   layout?: string | null;
   layoutPhoto?: string | null;
 };
-const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character (Gallery is off or has no photos)' : l === 'failed' ? '🎮 Character could not be added' : '';
+const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character on this clip — press Add character' : l === 'failed' ? '🎮 Character could not be added' : '';
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number;
@@ -313,7 +313,7 @@ export default function LibraryApp() {
                     <div className="lib-main">
                       <span className="lib-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }} title={c.montage.labels.join(' → ')}>🎬 Montage</span> : null}{c.title}</span>
                       {layoutText(c.layout) ? <span className="lib-meta"><span style={{ fontWeight: 600 }}>{layoutText(c.layout)}</span></span> : null}
-                      {c.layout === 'done' && c.layoutPhoto ? <span className="lib-meta" style={{ alignItems: 'center', gap: 8 }}><img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={32} height={32} style={{ borderRadius: 8, objectFit: 'cover' }} /><span>Character used</span></span> : null}
+                      {c.layout === 'done' && c.layoutPhoto ? <span className="lib-meta" style={{ alignItems: 'center', gap: 8 }}>{c.layoutPhoto.startsWith('v:') ? <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(c.layoutPhoto.slice(2))}`} muted playsInline preload="metadata" width={32} height={32} style={{ borderRadius: 8, objectFit: 'cover' }} /> : <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={32} height={32} style={{ borderRadius: 8, objectFit: 'cover' }} />}<span>Character used</span></span> : null}
                       <span className="lib-meta">
                         <span>{projects.get(c.projectId) || 'No project'}</span>
                         {job ? <span title={sourceName(job)}>From: {sourceName(job).slice(0, 48)}</span> : null}
