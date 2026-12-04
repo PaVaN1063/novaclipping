@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
-import { getSettings, list, remove, saveSettings, saveUpload, setMouth, type Kind } from '@/lib/gallery';
+import { getSettings, list, remove, saveChunk, saveSettings, saveUpload, setMouth, type Kind } from '@/lib/gallery';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,7 @@ export async function GET() {
   return ok();
 }
 
-type Body = { action?: 'upload' | 'delete' | 'settings' | 'mouth'; data?: string; name?: string; kind?: Kind; id?: string; enabled?: boolean; mouth?: { x: number; y: number; w: number } | null };
+type Body = { action?: 'upload' | 'chunk' | 'delete' | 'settings' | 'mouth'; data?: string; uid?: string; index?: number; mime?: string; last?: boolean; name?: string; kind?: Kind; id?: string; enabled?: boolean; mouth?: { x: number; y: number; w: number } | null };
 
 export async function POST(req: Request) {
   const user = await currentUser();
@@ -22,6 +22,7 @@ export async function POST(req: Request) {
   if (!b) return badRequest('Bad request.');
   try {
     if (b.action === 'upload') await saveUpload(b.data || '', b.name || '');
+    else if (b.action === 'chunk') await saveChunk(b.uid || '', Number(b.index) || 0, b.data || '', b.mime || '', b.name || '', !!b.last);
     else if (b.action === 'delete' && (b.kind === 'photos' || b.kind === 'videos') && b.id) await remove(b.kind, b.id);
     else if (b.action === 'settings') await saveSettings({ enabled: b.enabled });
     else if (b.action === 'mouth' && b.id) {
