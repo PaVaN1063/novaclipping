@@ -21,8 +21,9 @@ const CH = 1920;
 const RES = process.env.SONG_RES === '1440' ? 1440 : 1080; // Full HD 1080×1920; SONG_RES=1440 for 1440×2560 (about 2× slower)
 const OW = RES;
 const OH = even((RES * 16) / 9);
-const PRESET = process.env.SONG_PRESET || 'faster';
+const PRESET = process.env.SONG_PRESET || 'veryfast';
 const FPS = 30;
+const RENDER_LIMIT = 12 * 60_000; // one clip must render within 12 minutes
 // the band (landscape videos) on the canvas: under the watermark, above the Shorts buttons
 const BAND_TOP = 560;
 const BAND_H = 820;
@@ -589,7 +590,7 @@ export async function renderLyricClip(o: {
     '-y', '-v', 'error', ...inputs, '-filter_complex', g.join(';'), '-map', '[vout]', '-map', '[aout]', '-t', D,
     '-c:v', 'libx264', '-preset', PRESET, '-crf', '17', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', String(FPS),
     '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-movflags', '+faststart', out,
-  ]);
+  ], RENDER_LIMIT); // too slow = it fails, you restart it
   await fs.unlink(assFile).catch(() => {});
   return { look: look.name, font: fonts.main.f, faces: faces ? faces.frames.filter((f) => f.b.length).length : -1, band: layout.band };
 }

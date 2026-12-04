@@ -185,6 +185,7 @@ export async function runLayout() {
     db = await readDb();
   }
   if (g.__layouting) return;
+  if (db.jobs.some((j) => j.status === 'clipping')) return; // the engine is clipping: it gets the CPU first
   const c = db.library.find((x) => live(x) && x.layout === 'pending' && narrDone(x) && (!x.layoutAt || Date.now() - Date.parse(x.layoutAt) > 60_000));
   if (!c) return;
   g.__layouting = true;
