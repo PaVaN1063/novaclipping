@@ -10,7 +10,7 @@ export type Mouth = { x: number; y: number; w: number }; // where her mouth is o
 export type GallerySettings = { enabled: boolean; next: number; since: string | null; mouths: Record<string, Mouth> };
 
 const ROOT = path.join(STORAGE_DIR, 'gallery');
-export const MAX_BYTES: Record<Kind, number> = { photos: 6 * 1024 * 1024, videos: 4 * 1024 * 1024 }; // the web copy passes about 6 MB per call
+export const MAX_BYTES: Record<Kind, number> = { photos: 6 * 1024 * 1024, videos: 60 * 1024 * 1024 }; // photos come in one call (shrunk in the browser); videos come in small chunks (the web copy passes about 6 MB per call)
 const EXT: Record<string, { kind: Kind; ext: string }> = {
   'image/jpeg': { kind: 'photos', ext: 'jpg' }, 'image/png': { kind: 'photos', ext: 'png' }, 'image/webp': { kind: 'photos', ext: 'webp' },
   'video/mp4': { kind: 'videos', ext: 'mp4' }, 'video/webm': { kind: 'videos', ext: 'webm' }, 'video/quicktime': { kind: 'videos', ext: 'mov' },
@@ -87,6 +87,27 @@ export async function saveUpload(dataUrl: string, name: string): Promise<Gallery
   return { id, kind: t.kind, name: label, size: st.size, at: st.mtime.toISOString() };
 }
 
+/** One piece of a big video (base64). The last piece finishes the file. */
+export async function saveChunk(uid: string, index: number, b64: string, mime: string, name: string, last: boolean): Promise<GalleryItem | null> {
+  if (!/^[A-Za-z0-9]{6,40}$/.test(uid)) throw new Error('Bad upload.');
+  const t = EXT[mime];
+  if (!t || t.kind !== 'videos') throw new Error('Use an MP4, WebM or MOV video.');
+  const tmpDir = path.join(ROOT, 'tmp');
+  await fs.mkdir(tmpDir, { recursive: true });
+  const part = path.join(tmpDir, `${uid}.part`);
+  const buf = Buffer.from(b64, 'base64');
+  if (index === 0) await fs.writeFile(part, buf); else await fs.appendFile(part, buf);
+  const size = (await fs.stat(part).catch(() => null))?.size || 0;
+  if (size > MAX_BYTES.videos) { await fs.unlink(part).catch(() => {}); throw new Error(`That video is over ${MAX_BYTES.videos / 1024 / 1024} MB.`); }
+  if (!last) return null;
+  if (size < 1_000) { await fs.unlink(part).catch(() => {}); throw new Error('That file is too small.'); }
+  await fs.mkdir(dir('videos'), { recursive: true });
+  const label = safeId(name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/\s+/g, '-')).slice(0, 40) || 'gamer';
+  const id = `${Date.now().toString(36)}-${label}.${t.ext}`;
+  await fs.rename(part, path.join(dir('videos'), id));
+  return { id, kind: 'videos', name: label, size, at: new Date().toISOString() };
+}
+
 export async function remove(kind: Kind, id: string) {
   await fs.unlink(path.join(dir(kind), safeId(id))).catch(() => {});
   if (kind === 'photos') await setMouth(id, null).catch(() => {});
@@ -103,6 +124,17 @@ export async function nextPhoto(): Promise<{ file: string } | null> {
   const photos = (await list('photos')).sort((a, b) => a.id.localeCompare(b.id));
   if (!photos.length) return null;
   return { file: filePath('photos', photos[s.next % photos.length].id) };
+}
+
+/** The next character for a clip: your Gallery videos first (they take turns); no videos = your photos. */
+export async function nextCharacter(): Promise<{ file: string; kind: Kind; id: string } | null> {
+  const s = await getSettings();
+  if (!s.enabled) return null;
+  for (const kind of ['videos', 'photos'] as Kind[]) {
+    const items = (await list(kind)).sort((a, b) => a.id.localeCompare(b.id));
+    if (items.length) { const it = items[s.next % items.length]; return { file: filePath(kind, it.id), kind, id: it.id }; }
+  }
+  return null;
 }
 
 /** Called once the clip got its picture: the next clip takes the next photo. */

@@ -19,7 +19,7 @@ type Clip = {
   autoPending: boolean; confirmCode: string | null; size: number;
   montage?: { moments: number; labels: string[] } | null;
 };
-const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character (Gallery is off or has no photos)' : l === 'failed' ? '🎮 Character could not be added' : '';
+const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character on this clip — press Add character' : l === 'failed' ? '🎮 Character could not be added' : '';
 type Job = {
   id: string; projectId: string; status: 'waiting' | 'sending' | 'clipping' | 'done' | 'failed';
   progress: number; stage: string | null; error: string | null; clipCount: number; createdAt: string;
@@ -558,8 +558,8 @@ export default function StudioApp() {
                       c.status === 'deleted' ? `Deleted · viral ${c.viralScore}/100` : `Made ${fmt(c.createdAt)}`}
                   </span>
                   {layoutText(c.layout) ? <span className="hint" style={{ fontWeight: 600 }}>{layoutText(c.layout)}</span> : null}
-                  {c.layout === 'done' && c.layoutPhoto ? <span className="hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} />Character used</span> : null}
-                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && !c.montage && c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working' ? (
+                  {c.layout === 'done' && c.layoutPhoto ? <span className="hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{c.layoutPhoto.startsWith('v:') ? <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(c.layoutPhoto.slice(2))}`} muted playsInline preload="metadata" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} /> : <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} />}Character used</span> : null}
+                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working' ? (
                     <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => act(c.id, 'character')}>🎮 Add character</button>
                   ) : null}
                   {c.status !== 'deleted' && c.status !== 'posted' ? (

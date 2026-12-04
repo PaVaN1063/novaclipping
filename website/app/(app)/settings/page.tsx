@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import AiSettings from '@/components/AiSettings';
 import AutopilotSettings from '@/components/AutopilotSettings';
 import AutomationSettings from '@/components/AutomationSettings';
+import ClippingSwitches from '@/components/ClippingSwitches';
 import MailSettings from '@/components/MailSettings';
 import YoutubeCookiesSettings from '@/components/YoutubeCookiesSettings';
 import GroqSettings from '@/components/GroqSettings';
@@ -104,6 +105,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </details>
           </div>
         </div>
+      </section>
+
+      <section id="clipping" className="set-section">
+        <h2 className="set-h">Clipping</h2>
+        <ClippingSwitches studio={!db.pauses?.studio} songs={!db.pauses?.songs} clean={db.series ? db.series.clipping : true} />
       </section>
 
       <section id="automation" className="set-section">

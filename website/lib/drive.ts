@@ -234,6 +234,7 @@ export async function runDrive() {
 
   // 4) Every night at the pick time (default 12 AM): one video per channel.
   const day = istDay();
+  if (fresh.pauses?.studio) return; // Studio clipping is switched off: no new Raw video is picked
   if (istHour() !== (fresh.drive.pickHour ?? 0) || fresh.drive.lastRunDay === day) return;
   await updateDb((d) => { d.drive.lastRunDay = day; });
   await nightly(day);

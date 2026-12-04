@@ -530,8 +530,8 @@ export async function runSongs() {
 async function songTick() {
   const running = (g.__songRunning ||= new Set<string>());
   if (tidySongClips(structuredClone(await readDb()))) await updateDb(tidySongClips);
-  void scanSongDrive().catch(() => {});
   const db = await readDb();
+  if (!db.pauses?.songs) void scanSongDrive().catch(() => {});
   const songs = db.songs || [];
   // Old song files go after 7 days (lyric fixes need them until then).
   for (const s of songs) {
@@ -561,6 +561,7 @@ async function songTick() {
     });
     return;
   }
+  if (db.pauses?.songs) return; // Songs clipping is switched off: nothing new starts (songs already running finish)
   // Start songs until SONG_PARALLEL are running (lyric fixes first, then the oldest waiting songs).
   while (running.size < SONG_PARALLEL) {
     const now = (await readDb()).songs || [];
