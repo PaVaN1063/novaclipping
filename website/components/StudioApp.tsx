@@ -6,6 +6,8 @@ import JobDetails, { DetailsToggle } from './JobDetails';
 import { IconPause, IconPencil, IconPlay, IconStop } from './Icons';
 import { useAsk } from './Ask';
 import DriveStatus from './DriveStatus';
+import Accordion from './Accordion';
+import { ClipGridSkeleton } from './Skeleton';
 
 type Status = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
 type Clip = {
@@ -116,6 +118,7 @@ export default function StudioApp() {
   const [project, setProject] = useState<string>('all');
   const [tab, setTab] = useState('needs');
   const [kind, setKind] = useState<'all' | 'clips' | 'montages'>('all');
+  const [jobTab, setJobTab] = useState<'success' | 'failed' | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [newName, setNewName] = useState('');
   const [adding, setAdding] = useState(false);
@@ -201,6 +204,10 @@ export default function StudioApp() {
     const recentDone = jobs.filter((j) => j.status === 'done' && j.finishedAt && Date.now() - Date.parse(j.finishedAt) < 2 * 86_400_000).slice(0, 10);
     return [...jobs.filter((j) => j.status !== 'done'), ...recentDone];
   }, [jobs]);
+  const activeJobs = listed.filter((j) => j.status === 'waiting' || j.status === 'sending' || j.status === 'clipping');
+  const failedJobs = listed.filter((j) => j.status === 'failed');
+  const doneJobs = listed.filter((j) => j.status === 'done');
+  const jt = jobTab ?? (doneJobs.length || !failedJobs.length ? 'success' : 'failed');
   const counts = Object.fromEntries(TABS.map((t) => [t.key, lib.filter((c) => t.statuses.includes(c.status)).length]));
 
   // Open the first tab that has something, until you pick one yourself.
@@ -313,6 +320,64 @@ export default function StudioApp() {
 
   const used = s?.storage ? s.storage.usedBytes / s.storage.limitBytes : 0;
 
+  const jobCard = (j: Job) => (
+            <div key={j.id} className="st-job">
+              <div className="st-job-head">
+                <span><strong>{pname(j.projectId)}</strong> · <span className="muted">{j.source.kind === 'url' ? j.source.url : j.source.fileName}</span></span>
+                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? (j.paused ? '' : 'chip-warn') : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
+                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}${j.montage?.made ? ` · 🎬 ${j.montage.made} montage${j.montage.made === 1 ? '' : 's'}` : ''}` : `${j.progress}%`}
+                  </span>
+                  {j.status === 'waiting' ? (
+                    <>
+                      <button type="button" className="icon-btn" title={j.paused ? 'Resume — it starts when its turn comes' : 'Pause — it keeps its place but won’t start'} aria-label={j.paused ? 'Resume' : 'Pause'}
+                        onClick={() => api(`/api/studio/jobs/${j.id}`, { action: j.paused ? 'resume' : 'pause' }, 'POST').then(load)}>
+                        {j.paused ? <IconPlay /> : <IconPause />}
+                      </button>
+                      <button type="button" className="icon-btn icon-btn-danger" title="Stop — delete this video from the queue for good" aria-label="Stop"
+                        onClick={async () => {
+                          if (!(await ask({ title: 'Stop and delete this video?', text: `“${j.source.kind === 'url' ? j.source.url : j.source.fileName}” is removed from the queue and its uploaded file is deleted. This can’t be undone.`, ok: 'Stop & delete', danger: true }))) return;
+                          await api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE');
+                          load();
+                        }}>
+                        <IconStop />
+                      </button>
+                    </>
+                  ) : null}
+                  <DetailsToggle open={!!openJobs[j.id]} onClick={() => setOpenJobs((o) => ({ ...o, [j.id]: !o[j.id] }))} />
+                </span>
+              </div>
+              {j.status === 'failed' ? (
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span className="error" style={{ fontSize: 13 }}><b>Error:</b> {j.error}</span>
+                  <span style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, { action: 'retry' }, 'POST').then(load)}>Retry</button>
+                    <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE').then(load)}>Remove</button>
+                  </span>
+                </div>
+              ) : j.status === 'done' ? (
+                j.montage && ['pending', 'finding', 'rendering', 'retry'].includes(j.montage.state) ? (
+                  <>
+                    <span className="progress"><span style={{ width: `${j.montage.state === 'rendering' && j.montage.total ? Math.round((j.montage.made / j.montage.total) * 100) : j.montage.state === 'finding' ? 8 : 2}%` }} /></span>
+                    <span className="hint">🎬 {j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>
+                  </>
+                ) : j.montage?.state === 'skipped' || j.montage?.state === 'failed' ? (
+                  <span className="hint">
+                    🎬 {j.montage.state === 'failed' ? 'Montages failed: ' : 'No montages: '}{j.montage.error}
+                    {j.montage.state === 'failed' ? <> <button type="button" className="btn btn-ghost" style={{ minHeight: 30, padding: '2px 10px' }} onClick={async () => { try { await api(`/api/studio/jobs/${j.id}`, { action: 'montage-retry' }); toast('Montages will be made again in a minute.', 'ok'); await load(); } catch (e) { toast((e as Error).message, 'warn'); } }}>Retry montages</button></> : null}
+                  </span>
+                ) : null
+              ) : (
+                <>
+                  <span className="progress"><span style={{ width: `${j.progress}%` }} /></span>
+                  <span className="hint">{j.status === 'waiting' ? (j.paused ? `Paused${j.pausedAt ? ` at ${fmt(j.pausedAt)}` : ''} — it won’t start until you press ▶` : 'Waits for another project to finish') : j.stage || 'Working'}</span>
+                </>
+              )}
+              <JobTimes j={j} />
+              {openJobs[j.id] ? <JobDetails jobId={j.id} running={j.status === 'clipping' || j.status === 'sending'} /> : null}
+            </div>
+  );
+
   return (
     <>
       <div className="page-head">
@@ -413,63 +478,16 @@ export default function StudioApp() {
       {s ? <DriveStatus jobs={s.jobs} /> : null}
 
       {listed.length ? (
-        <section className="card" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 18 }}>Videos</h2>
-          {listed.map((j) => (
-            <div key={j.id} className="st-job">
-              <div className="st-job-head">
-                <span><strong>{pname(j.projectId)}</strong> · <span className="muted">{j.source.kind === 'url' ? j.source.url : j.source.fileName}</span></span>
-                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? (j.paused ? '' : 'chip-warn') : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
-                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}${j.montage?.made ? ` · 🎬 ${j.montage.made} montage${j.montage.made === 1 ? '' : 's'}` : ''}` : `${j.progress}%`}
-                  </span>
-                  {j.status === 'waiting' ? (
-                    <>
-                      <button type="button" className="icon-btn" title={j.paused ? 'Resume — it starts when its turn comes' : 'Pause — it keeps its place but won’t start'} aria-label={j.paused ? 'Resume' : 'Pause'}
-                        onClick={() => api(`/api/studio/jobs/${j.id}`, { action: j.paused ? 'resume' : 'pause' }, 'POST').then(load)}>
-                        {j.paused ? <IconPlay /> : <IconPause />}
-                      </button>
-                      <button type="button" className="icon-btn icon-btn-danger" title="Stop — delete this video from the queue for good" aria-label="Stop"
-                        onClick={async () => {
-                          if (!(await ask({ title: 'Stop and delete this video?', text: `“${j.source.kind === 'url' ? j.source.url : j.source.fileName}” is removed from the queue and its uploaded file is deleted. This can’t be undone.`, ok: 'Stop & delete', danger: true }))) return;
-                          await api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE');
-                          load();
-                        }}>
-                        <IconStop />
-                      </button>
-                    </>
-                  ) : null}
-                  <DetailsToggle open={!!openJobs[j.id]} onClick={() => setOpenJobs((o) => ({ ...o, [j.id]: !o[j.id] }))} />
-                </span>
-              </div>
-              {j.status === 'failed' ? (
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span className="error" style={{ fontSize: 13 }}><b>Error:</b> {j.error}</span>
-                  <span style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, { action: 'retry' }, 'POST').then(load)}>Retry</button>
-                    <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => api(`/api/studio/jobs/${j.id}`, undefined, 'DELETE').then(load)}>Remove</button>
-                  </span>
-                </div>
-              ) : j.status === 'done' ? (
-                j.montage && ['pending', 'finding', 'rendering', 'retry'].includes(j.montage.state) ? (
-                  <>
-                    <span className="progress"><span style={{ width: `${j.montage.state === 'rendering' && j.montage.total ? Math.round((j.montage.made / j.montage.total) * 100) : j.montage.state === 'finding' ? 8 : 2}%` }} /></span>
-                    <span className="hint">🎬 {j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>
-                  </>
-                ) : j.montage?.state === 'skipped' || j.montage?.state === 'failed' ? (
-                  <span className="hint">🎬 {j.montage.state === 'failed' ? 'Montages failed: ' : 'No montages: '}{j.montage.error}</span>
-                ) : null
-              ) : (
-                <>
-                  <span className="progress"><span style={{ width: `${j.progress}%` }} /></span>
-                  <span className="hint">{j.status === 'waiting' ? (j.paused ? `Paused${j.pausedAt ? ` at ${fmt(j.pausedAt)}` : ''} — it won’t start until you press ▶` : 'Waits for another project to finish') : j.stage || 'Working'}</span>
-                </>
-              )}
-              <JobTimes j={j} />
-              {openJobs[j.id] ? <JobDetails jobId={j.id} running={j.status === 'clipping' || j.status === 'sending'} /> : null}
-            </div>
-          ))}
-        </section>
+        <Accordion id="studio-videos" title="Videos" badge={listed.length} meta={<>{activeJobs.length ? `${activeJobs.length} running` : 'Nothing running'}{failedJobs.length ? <> · <span className="error">{failedJobs.length} failed</span></> : null}</>}>
+          {activeJobs.map(jobCard)}
+          <div className="st-tabs" role="tablist" aria-label="Videos">
+            <button type="button" role="tab" aria-selected={jt === 'success'} onClick={() => setJobTab('success')}>✓ Success <span className="count">{doneJobs.length}</span></button>
+            <button type="button" role="tab" aria-selected={jt === 'failed'} onClick={() => setJobTab('failed')}>✕ Failed <span className={`count${failedJobs.length ? ' bad' : ''}`}>{failedJobs.length}</span></button>
+          </div>
+          {(jt === 'success' ? doneJobs : failedJobs).length ? (jt === 'success' ? doneJobs : failedJobs).map(jobCard) : (
+            <div className="empty"><p>{jt === 'success' ? 'No finished videos in the last 2 days.' : 'No failed videos. 🎉'}</p></div>
+          )}
+        </Accordion>
       ) : null}
 
       <section className="card" style={{ gap: 14 }}>
@@ -493,18 +511,24 @@ export default function StudioApp() {
         {shown.length ? (
           <div className="st-allbar">
             <span className="hint">{shown.length} clips on the VM · {(shownBytes / GB).toFixed(2)} GB · newest first. Watch, download or delete any of them. Source videos and every status: <Link href="/library">Library</Link>.</span>
-            <span style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} onClick={() => setSel(sel.size ? new Set() : new Set(shown.filter(deletable).map((c) => c.id)))}>{sel.size ? 'Clear selection' : 'Select all'}</button>
-              <button type="button" className="btn btn-primary" style={{ minHeight: 34 }} disabled={!sel.size} onClick={() => bulkDelete(Array.from(sel))}>Delete {sel.size || ''} selected</button>
+            {!sel.size ? <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} onClick={() => setSel(new Set(shown.filter(deletable).map((c) => c.id)))}>Select all</button> : null}
+          </div>
+        ) : null}
+        {sel.size ? (
+          <div className="st-selbar" role="region" aria-label="Selected clips">
+            <span className="st-selbar-count"><b>{sel.size}</b> selected</span>
+            <span className="st-selbar-acts">
+              <button type="button" className="btn btn-ghost" onClick={() => setSel(new Set())}>Clear selection</button>
+              <button type="button" className="btn btn-danger" onClick={() => bulkDelete(Array.from(sel))}>Delete selected ({sel.size})</button>
             </span>
           </div>
         ) : null}
         {shown.length === 0 ? (
-          <div className="empty"><p>{s ? 'Nothing here yet.' : 'Loading…'}</p></div>
+          s ? <div className="empty"><p>Nothing here yet.</p></div> : <ClipGridSkeleton />
         ) : (
           <div className="st-grid">
             {shown.map((c) => (
-              <article key={c.id} className="st-clip">
+              <article key={c.id} className={`st-clip${sel.has(c.id) ? ' sel' : ''}`}>
                 {c.status !== 'deleted' ? (
                   <div className="st-video">
                     {c.preview ? <video src={c.preview} controls preload="metadata" playsInline /> : <span>Making preview…</span>}

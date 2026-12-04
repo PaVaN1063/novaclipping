@@ -905,3 +905,85 @@ a.sch-tile:hover { border-color: var(--accent); background: var(--accent-soft); 
 .gal-mouth-pic { position: relative; cursor: crosshair; touch-action: manipulation; }
 .gal-mouth-pic img { width: 100%; display: block; border-radius: 10px; }
 .gal-mouth-box { position: absolute; border: 2px solid #ff2e93; border-radius: 40%; box-shadow: 0 0 0 1px #fff; pointer-events: none; }
+
+/* ---------- Accordions (Studio: Videos, Google Drive) ---------- */
+.acc { gap: 0; padding: 0; overflow: hidden; }
+.acc-head { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; width: 100%; min-height: 58px; padding: 14px 20px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.acc-head:hover { background: var(--surface-2); }
+.acc-title { display: inline-flex; align-items: center; gap: 10px; font: 700 18px var(--font-grotesk), sans-serif; color: var(--heading); }
+.acc-title .chip { font-size: 12px; padding: 2px 9px; }
+.acc-meta { flex: 1 1 200px; min-width: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.acc-meta b { color: var(--heading); font-weight: 600; }
+.acc-chev { margin-left: auto; flex: none; color: var(--muted); transition: transform .2s ease; }
+.acc.open .acc-chev { transform: rotate(180deg); }
+.acc-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 20px 20px; animation: acc-in .22s ease; }
+@keyframes acc-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.drive-body { display: flex; flex-direction: column; gap: 10px; }
+.drive-body .drive-head { justify-content: flex-end; }
+.st-tabs .count.bad { background: var(--danger); color: #fff; }
+
+/* ---------- Selecting clips: the whole card lights up, an action bar sticks to the top ---------- */
+.st-clip { transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
+.st-clip.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+.st-selbar {
+  position: sticky; top: 12px; z-index: 25; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  padding: 10px 14px; border-radius: 14px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .35); backdrop-filter: blur(10px);
+}
+.st-selbar-count { color: var(--heading); font-size: 15px; }
+.st-selbar-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.st-selbar .btn { min-height: 38px; }
+
+/* ---------- Skeleton loaders ---------- */
+.skel { display: block; background: linear-gradient(100deg, var(--surface-2) 30%, color-mix(in srgb, var(--surface-2) 55%, var(--border-2)) 50%, var(--surface-2) 70%); background-size: 220% 100%; animation: skel 1.3s ease-in-out infinite; }
+@keyframes skel { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+.skel-card { pointer-events: none; }
+.skel-rows { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
+.skel-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } .acc-body { animation: none; } }
+
+/* ---------- Welcome screen on phones ---------- */
+.splash { display: none; }
+@media (max-width: 860px) {
+  .splash {
+    display: flex; position: fixed; inset: 0; z-index: 300; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: radial-gradient(120% 80% at 50% 25%, #1d1750 0%, var(--bg) 62%); color: var(--heading); text-align: center; padding: 24px;
+    animation: splash-out .45s ease 1.25s forwards;
+  }
+  html[data-splash='0'] .splash { display: none; }
+  .splash-logo { filter: drop-shadow(0 10px 30px rgba(139, 123, 255, .55)); animation: splash-pop .7s cubic-bezier(.22, 1, .36, 1) both; }
+  .splash-name { font: 700 28px var(--font-grotesk), sans-serif; letter-spacing: -.01em; animation: splash-up .6s ease .15s both; }
+  .splash-tag { color: var(--muted); font-size: 14px; animation: splash-up .6s ease .3s both; }
+  .splash-bar { width: 140px; height: 4px; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: 18px; }
+  .splash-bar span { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; animation: splash-load 1.2s ease-in-out both; }
+}
+@keyframes splash-pop { from { opacity: 0; transform: scale(.6) rotate(-8deg); } to { opacity: 1; transform: none; } }
+@keyframes splash-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes splash-load { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes splash-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .splash, .splash * { animation-duration: .01s !important; } }
+
+/* ---------- Phone fixes ---------- */
+.main { overflow-x: clip; }
+.st-job-head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .card { padding: 16px; }
+  .acc { padding: 0; }
+  .acc-head { padding: 12px 14px; min-height: 54px; }
+  .acc-body { padding: 2px 14px 14px; }
+  .acc-title { font-size: 17px; }
+  .st-job-head { flex-wrap: wrap; align-items: flex-start; }
+  .st-allbar { flex-direction: column; align-items: stretch; }
+  .st-selbar { top: 62px; padding: 10px; }
+  .st-selbar-acts { width: 100%; }
+  .st-selbar-acts .btn { flex: 1; min-height: 44px; }
+  .btn { min-height: 44px; }
+  input.input, select.input, textarea.input, .input { font-size: 16px; } /* stops the phone zooming into fields */
+  .st-tabs button { min-height: 42px; }
+  .page { gap: 18px; }
+  video, img { max-width: 100%; }
+}
+@media (max-width: 860px) {
+  .main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+  .mobile-bar { padding-top: calc(10px + env(safe-area-inset-top)); }
+}

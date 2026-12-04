@@ -53,7 +53,7 @@ function run(cmd: string, args: string[], timeoutMs = 900_000): Promise<string> 
     p.stderr.on('data', (d) => (err = (err + d).slice(-3000)));
     const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.on('error', (e) => { clearTimeout(t); reject(e); });
-    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(out) : reject(new Error(`${cmd} exited ${code}: ${err.trim().split('\n').slice(-3).join(' ')}`)); });
+    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(out) : reject(new Error(`${cmd} exited ${code}: ${err.trim().split('\n').slice(-8).join(' ')}`)); });
   });
 }
 
@@ -105,11 +105,21 @@ function fxFor(m: Moment): Fx {
  * blurred copy, a white flash + whoosh in, and the peak effect with its sound.
  */
 export async function renderMoment(src: string, m: Moment, out: string, sfx: Record<string, string>, info: { width: number; height: number; audio: boolean }) {
+  try {
+    await renderMomentWith(src, m, out, sfx, info, false);
+  } catch (e) {
+    // The VM's ffmpeg can be older and refuse a filter: try again with the simplest layout (no blur, no expressions).
+    console.error('[nova-montage] retrying a moment with the simple layout:', (e instanceof Error ? e.message : String(e)).slice(0, 600));
+    await renderMomentWith(src, m, out, sfx, info, true);
+  }
+}
+
+async function renderMomentWith(src: string, m: Moment, out: string, sfx: Record<string, string>, info: { width: number; height: number; audio: boolean }, simple: boolean) {
   const dur = Math.max(2, m.end - m.start);
   const p = Math.min(Math.max(0.4, m.peak - m.start), dur - 0.3); // the peak, inside the piece
   const fx = fxFor(m);
   const midA = Math.max(0, p - 0.5);
-  const midB = Math.min(dur, p + (fx.slow ? 0.9 : 0.7));
+  const midB = Math.min(dur - 0.15, p + (fx.slow ? 0.9 : 0.7)); // always leave a little after the peak (an empty last part breaks the join)
   const slow = fx.slow ? 2 : 1;
   const freeze = fx.freeze ? 0.7 : 0;
   const preLen = midA;
@@ -119,8 +129,14 @@ export async function renderMoment(src: string, m: Moment, out: string, sfx: Rec
   const vertical = info.height > info.width;
   const layout = vertical
     ? `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1`
-    : `split[b0][f0];[b0]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:2,eq=brightness=-0.08[bg];` +
-      `[f0]scale=-2:1100,crop='min(iw,${W})':1100[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2-60,setsar=1`;
+    : simple
+      ? `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`
+      : (() => {
+          // plain numbers instead of expressions: the foreground is 1100 high and at most 1080 wide
+          const fw = Math.min(W, Math.round((info.width * 1100) / info.height / 2) * 2);
+          return `split=2[b0][f0];[b0]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:2,eq=brightness=-0.08[bg];` +
+            `[f0]scale=${Math.round((info.width * 1100) / info.height / 2) * 2}:1100,crop=${fw}:1100[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2-60,setsar=1`;
+        })();
 
   const shake = fx.shake ? `,crop=${W - 80}:${H - 140}:'40+34*sin(t*47)':'70+34*cos(t*39)',scale=${W}:${H}` : '';
   const zoom = fx.zoom ? `,scale=${Math.round(W * 1.18)}:${Math.round(H * 1.18)},crop=${W}:${H}` : '';
@@ -302,13 +318,22 @@ async function makeMontages(job: StudioJob) {
     await setState(job.id, { state: 'rendering', moments: moments.length, total: groups.length, made: 0 });
     const sfx = await ensureSfx();
     const words = await titlesFor(groups, job.sourceTitle || 'gameplay');
+    let madeCount = 0;
+    let lastErr = '';
     for (let i = 0; i < groups.length; i++) {
       const pieces: string[] = [];
       for (let k = 0; k < groups[i].length; k++) {
         const piece = path.join(work, `m${i}-${k}.mp4`);
-        await renderMoment(src, groups[i][k], piece, sfx, info);
-        pieces.push(piece);
+        try {
+          await renderMoment(src, groups[i][k], piece, sfx, info);
+          pieces.push(piece);
+        } catch (e) { // one bad moment no longer fails the whole montage: it is left out
+          lastErr = e instanceof Error ? e.message : String(e);
+          console.error('[nova-montage] moment skipped:', lastErr);
+          await fs.unlink(piece).catch(() => {});
+        }
       }
+      if (pieces.length < 3) { for (const p of pieces) await fs.unlink(p).catch(() => {}); continue; }
       const file = path.join(OUT_DIR, `${job.id}-montage-${i + 1}.mp4`);
       await joinPieces(pieces, file);
       for (const p of pieces) await fs.unlink(p).catch(() => {});
@@ -338,12 +363,14 @@ async function makeMontages(job: StudioJob) {
         clip.autoPending = rule === 'auto';
         if (clip.status === 'confirm' || clip.autoPending) clip.confirmCode = randomBytes(2).toString('hex').toUpperCase();
         db.library.push(clip);
-        if (j?.montage) { j.montage.made = i + 1; j.montage.at = new Date().toISOString(); }
+        if (j?.montage) { j.montage.made = madeCount + 1; j.montage.at = new Date().toISOString(); }
       });
+      madeCount++;
     }
+    if (!madeCount) throw new Error(`No montage could be made${lastErr ? `: ${lastErr}` : ' (fewer than 3 good pieces).'}`.slice(0, 600));
     await setState(job.id, { state: 'done' });
   } catch (e) {
-    await setState(job.id, { state: 'failed', error: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
+    await setState(job.id, { state: 'failed', error: (e instanceof Error ? e.message : String(e)).slice(0, 600) });
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   }
@@ -366,7 +393,7 @@ export async function runMontages() {
       for (const j of d.jobs) {
         if (!j.montage || !cut.some((x) => x.id === j.id)) continue;
         const tries = (j.montage.tries || 0) + 1;
-        j.montage = { ...j.montage, state: tries >= 3 ? 'failed' : 'retry', made: 0, tries, error: tries >= 3 ? 'Stopped 3 times by Nova restarting.' : null, at: new Date().toISOString() };
+        j.montage = { ...j.montage, state: tries >= 6 ? 'failed' : 'retry', made: 0, tries, error: tries >= 6 ? 'Stopped 6 times by Nova restarting. Press Retry montages.' : null, at: new Date().toISOString() };
       }
     });
     db = await readDb();

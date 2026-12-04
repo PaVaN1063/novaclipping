@@ -6,7 +6,7 @@ import { safeEqual, verifyPath } from '@/lib/hmac';
 // Locked by default: every path goes through here, and only the few below are
 // open without signing in.
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon.svg|robots.txt|brand/).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|manifest.webmanifest|icons/|robots.txt|brand/).*)'],
 };
 
 const PUBLIC = new Set(['/', '/login', '/api/auth/google/start', '/api/auth/google/callback', '/api/auth/logout', '/api/health']);

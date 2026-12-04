@@ -15,9 +15,18 @@ const base = (size: number) => ({
 });
 
 export function NovaMark({ size = 26 }: P) {
+  // The Nova Clipping mark: a play button on a violet badge, cut by a diagonal slash (the "clip").
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" fill="var(--accent)" />
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="nova-mark-g" x1="3" y1="2" x2="29" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#a99cff" />
+          <stop offset="1" stopColor="#5b45e8" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill="url(#nova-mark-g)" />
+      <path d="M12 9.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 12 9.2Z" fill="#fff" />
+      <path d="M7.5 26 24.5 6" stroke="url(#nova-mark-g)" strokeWidth="2.6" strokeLinecap="round" />
     </svg>
   );
 }

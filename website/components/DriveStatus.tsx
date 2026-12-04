@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import Accordion from './Accordion';
 
 type DFile = { name: string; sourceKey: string; state: 'downloading' | 'clipping' | 'clipped' | 'failed' | 'retry'; tries: number; error: string | null; at: string; size: number; got: number; jobId: string | null };
 type Src = { key: string; owner: 'own' | 'others'; raw: number };
@@ -59,12 +60,9 @@ export default function DriveStatus({ jobs, compact }: { jobs?: DriveJob[]; comp
   }
 
   return (
-    <section className="card drive-card" style={{ gap: 10 }}>
+    <Accordion id={compact ? 'drive-dash' : 'drive-studio'} title="Google Drive" meta={<>Next pick <b>{next}</b> · Raw: {rawOwn} in My game{rawOthers ? ` · ${rawOthers} in Others` : ''}</>} defaultOpen={!!compact}>
+    <div className="drive-body">
       <div className="drive-head">
-        <h2 style={{ fontSize: 18, margin: 0 }}>Google Drive</h2>
-        <span className="hint">
-          Next pick <b>{next}</b> · Raw: {rawOwn} in My game{rawOthers ? ` · ${rawOthers} in Others` : ''}
-        </span>
         {!compact ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} disabled={busy || d.busy || !d.enabled} onClick={clipNow}>{busy ? 'Starting…' : 'Clip one now'}</button>
           : <Link href="/studio" style={{ fontSize: 14 }}>Open Studio</Link>}
       </div>
@@ -95,6 +93,7 @@ export default function DriveStatus({ jobs, compact }: { jobs?: DriveJob[]; comp
           </div>
         );
       })}
-    </section>
+    </div>
+    </Accordion>
   );
 }
