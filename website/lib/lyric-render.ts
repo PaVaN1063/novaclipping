@@ -482,7 +482,7 @@ export function soundGraph(sound: string | undefined): string {
     case 'echo': return `${base},aecho=0.85:0.6:260|520:0.3|0.16,alimiter=limit=0.95`;
     case 'reverb': return mix('aecho=0.8:0.9:19|31|47|67|89|113:0.6|0.5|0.42|0.34|0.26|0.2,lowpass=f=7000,volume=0.55');
     case 'hall': return mix('aecho=0.8:0.9:37|71|113|157|211|277|353:0.6|0.52|0.44|0.37|0.3|0.24|0.18,lowpass=f=5500,volume=0.65');
-    case 'dreamy': return mix('aecho=0.8:0.88:41|83|127|173|229|307:0.55|0.48|0.4|0.33|0.27|0.2,aecho=0.85:0.6:320|610:0.3|0.18,highpass=f=200,lowpass=f=4800,volume=0.7');
+    case 'dreamy': return mix('aecho=0.8:0.88:41|83|127|173|229|307:0.55|0.48|0.4|0.33|0.27|0.2,aecho=0.85:0.6:320|610:0.3|0.18,highpass=f=200,lowpass=f=4800,volume=0.55');
     default: return base;
   }
 }

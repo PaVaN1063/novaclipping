@@ -45,7 +45,7 @@ export async function GET() {
     gemini: !!db.secrets.gemini.apiKey,
     autoPost: !!db.songsAutoPost,
     autoRisk: db.songsAutoRisk === 'medium' ? 'medium' : 'low',
-    sound: db.songsSound || 'off',
+    sound: db.songsSound ?? 'dreamy',
     platforms: db.songsPlatforms ?? ['instagram'],
   });
 }
