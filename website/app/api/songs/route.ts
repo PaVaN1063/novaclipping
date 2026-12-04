@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { directLink } from '@/lib/links';
 import { newSong, scanSongDrive, SONGS_AT_ONCE, songsRunning } from '@/lib/songs';
-import { readDb, STORAGE_DIR, updateDb } from '@/lib/store';
+import { readDb, SONG_SOUNDS, STORAGE_DIR, updateDb, type SongSound } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,11 +45,12 @@ export async function GET() {
     gemini: !!db.secrets.gemini.apiKey,
     autoPost: !!db.songsAutoPost,
     autoRisk: db.songsAutoRisk === 'medium' ? 'medium' : 'low',
+    sound: db.songsSound || 'off',
     platforms: db.songsPlatforms ?? ['instagram'],
   });
 }
 
-type Body = { action?: 'add' | 'scan' | 'autopost' | 'platforms' | 'clipPlatforms' | 'settings'; uploadId?: string; name?: string; on?: boolean; platforms?: string[]; clipId?: string; autoRisk?: string };
+type Body = { action?: 'add' | 'scan' | 'autopost' | 'platforms' | 'clipPlatforms' | 'settings'; sound?: string; uploadId?: string; name?: string; on?: boolean; platforms?: string[]; clipId?: string; autoRisk?: string };
 
 // Add an uploaded song, look in Drive (Songs / Raw) now, or turn "post as soon as it's made" on or off.
 export async function POST(req: Request) {
@@ -63,6 +64,7 @@ export async function POST(req: Request) {
       d.songsPlatforms = pick(body.platforms);
       d.songsAutoPost = !!body.on;
       d.songsAutoRisk = body.autoRisk === 'medium' ? 'medium' : 'low';
+      d.songsSound = (SONG_SOUNDS as string[]).includes(String(body.sound)) ? (body.sound as SongSound) : 'off';
     });
     return NextResponse.json({ ok: true });
   }

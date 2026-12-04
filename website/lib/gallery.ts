@@ -1,13 +1,12 @@
-// Gallery: your gamer layout pictures (and short videos). Every Studio clip gets the next picture from Photos
-// covering its top at full width, with the gameplay below (see layout.ts). The mouth marked on a picture talks
-// with the narrator's voice. Videos are kept for later and not used on clips yet.
+// Gallery: the gamer pictures (and short videos) you upload. Every new Studio clip takes the next
+// picture from Photos as its top layout (see layout.ts). Videos are kept for later and are not used on clips yet.
 import { promises as fs } from 'fs';
 import path from 'path';
 import { STORAGE_DIR } from './store';
 
 export type Kind = 'photos' | 'videos';
 export type GalleryItem = { id: string; kind: Kind; name: string; size: number; at: string };
-export type Mouth = { x: number; y: number; w: number }; // centre and width, as fractions of the picture
+export type Mouth = { x: number; y: number; w: number }; // where her mouth is on the picture (0–1) and the box width
 export type GallerySettings = { enabled: boolean; next: number; since: string | null; mouths: Record<string, Mouth> };
 
 const ROOT = path.join(STORAGE_DIR, 'gallery');
@@ -17,44 +16,48 @@ const EXT: Record<string, { kind: Kind; ext: string }> = {
   'video/mp4': { kind: 'videos', ext: 'mp4' }, 'video/webm': { kind: 'videos', ext: 'webm' }, 'video/quicktime': { kind: 'videos', ext: 'mov' },
 };
 export const MIME: Record<string, string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
-
 const dir = (k: Kind) => path.join(ROOT, k);
 const settingsFile = path.join(ROOT, 'settings.json');
 const safeId = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '');
 
+async function readRaw(): Promise<Partial<GallerySettings>> {
+  return JSON.parse(await fs.readFile(settingsFile, 'utf8').catch(() => '{}')) as Partial<GallerySettings>;
+}
+async function writeRaw(j: GallerySettings) {
+  await fs.mkdir(ROOT, { recursive: true });
+  await fs.writeFile(settingsFile, JSON.stringify(j));
+}
+
 export async function getSettings(): Promise<GallerySettings> {
-  const j = JSON.parse(await fs.readFile(settingsFile, 'utf8').catch(() => '{}')) as Partial<GallerySettings>;
+  const j = await readRaw();
   const mouths: Record<string, Mouth> = {};
-  for (const [id, m] of Object.entries(j.mouths || {})) {
-    if (m && [m.x, m.y, m.w].every((n) => Number.isFinite(n)) && m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1 && m.w >= 0.03 && m.w <= 0.4) mouths[id] = { x: m.x, y: m.y, w: m.w };
+  for (const [k, v] of Object.entries(j.mouths || {})) {
+    if (v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.w)) mouths[k] = { x: v.x, y: v.y, w: v.w };
   }
   return { enabled: j.enabled !== false, next: Math.max(0, Math.floor(Number(j.next) || 0)), since: typeof j.since === 'string' ? j.since : null, mouths };
 }
 
-async function write(s: GallerySettings) {
-  await fs.mkdir(ROOT, { recursive: true });
-  await fs.writeFile(settingsFile, JSON.stringify(s));
-}
-
 export async function saveSettings(p: { enabled?: boolean }) {
   const cur = await getSettings();
-  await write({ ...cur, ...(p.enabled !== undefined ? { enabled: !!p.enabled } : {}) });
+  await writeRaw({ ...cur, ...(p.enabled !== undefined ? { enabled: !!p.enabled } : {}) });
   return getSettings();
 }
 
-/** Mark where the mouth is on a picture (fractions 0–1), or clear it (w = 0). */
+/** Remember when the layout started: only Studio clips made after this get a layout. */
+export async function markSince() {
+  const cur = await getSettings();
+  if (!cur.since) await writeRaw({ ...cur, since: new Date().toISOString() });
+}
+
 export async function setMouth(id: string, m: Mouth | null) {
   const cur = await getSettings();
   const mouths = { ...cur.mouths };
-  if (m) mouths[safeId(id)] = m; else delete mouths[safeId(id)];
-  await write({ ...cur, mouths });
+  if (m) mouths[safeId(id)] = { x: m.x, y: m.y, w: m.w }; else delete mouths[safeId(id)];
+  await writeRaw({ ...cur, mouths });
 }
-export const mouthOf = async (id: string) => (await getSettings()).mouths[safeId(id)] || null;
 
-/** Clips made from now on get the layout; the older ones stay as they are. */
-export async function markSince() {
-  const cur = await getSettings();
-  if (!cur.since) await write({ ...cur, since: new Date().toISOString() });
+export async function mouthOf(id: string): Promise<Mouth | null> {
+  return (await getSettings()).mouths[safeId(id)] || null;
 }
 
 export async function list(kind: Kind): Promise<GalleryItem[]> {
@@ -86,14 +89,14 @@ export async function saveUpload(dataUrl: string, name: string): Promise<Gallery
 
 export async function remove(kind: Kind, id: string) {
   await fs.unlink(path.join(dir(kind), safeId(id))).catch(() => {});
-  if (kind === 'photos') await setMouth(id, null);
+  if (kind === 'photos') await setMouth(id, null).catch(() => {});
 }
 
 export function filePath(kind: Kind, id: string) {
   return path.join(dir(kind), safeId(id));
 }
 
-/** The next layout picture for a Studio clip (they take turns), or null when it is off / the folder is empty. */
+/** The next photo for a Studio clip (they take turns), or null when the layout is off / the folder is empty. */
 export async function nextPhoto(): Promise<{ file: string } | null> {
   const s = await getSettings();
   if (!s.enabled) return null;
@@ -102,8 +105,8 @@ export async function nextPhoto(): Promise<{ file: string } | null> {
   return { file: filePath('photos', photos[s.next % photos.length].id) };
 }
 
-/** Called once the clip got its picture: the next clip takes the next one. */
+/** Called once the clip got its picture: the next clip takes the next photo. */
 export async function advance() {
   const s = await getSettings();
-  await write({ ...s, next: s.next + 1 }).catch(() => {});
+  await writeRaw({ ...s, next: s.next + 1 }).catch(() => {});
 }
