@@ -258,6 +258,10 @@ export async function runNarration() {
     const yes = await wantsNarration(db, c).catch(() => false);
     await updateDb((d) => { const x = d.library.find((y) => y.id === c.id); if (x && x.narration === undefined) x.narration = yes ? 'pending' : 'skipped'; });
   }
+  // A clip stuck on "working" after Nova restarted (a deploy) would block its layout and preview forever: start it again.
+  if (!g.__narrating && db.library.some((x) => x.narration === 'working')) {
+    await updateDb((d) => { for (const x of d.library) if (x.narration === 'working') { x.narration = 'pending'; x.narrationAt = null; } });
+  }
   if (g.__narrating) return;
   db = await readDb();
   const c = db.library.find((x) => active(x) && x.narration === 'pending' && (!x.narrationAt || Date.now() - Date.parse(x.narrationAt) > 10 * 60_000));
