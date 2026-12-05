@@ -30,6 +30,7 @@ export function verdictFor(score: number): 'pass' | 'warn' | 'fail' {
 /** Can this clip be posted now? (watermark + safety) */
 export function postable(c: LibraryClip): { ok: true } | { ok: false; reason: string; canOverride: boolean } {
   if (c.watermarked === false) return { ok: false, reason: 'This clip has no watermark.', canOverride: false };
+  if (c.needsCharacter && c.layout !== 'done') return { ok: false, reason: 'Waiting for the character on top of this clip. It is posted once the character is on it (press Add character).', canOverride: false };
   if (c.overlay === 'pending') return { ok: false, reason: 'The campaign overlay is still being added.', canOverride: false };
   if (c.narration === 'pending' || c.narration === 'working') return { ok: false, reason: 'The AI narrator is still running.', canOverride: false };
   if (c.overlay === 'failed') return { ok: false, reason: 'The campaign overlay could not be added — the campaign would reject this clip.', canOverride: false };

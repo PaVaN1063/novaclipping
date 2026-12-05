@@ -352,6 +352,7 @@ export type LibraryClip = {
   layout?: 'pending' | 'working' | 'done' | 'skipped' | 'failed'; // Studio gamer layout (Gallery picture on top, gameplay below)
   layoutAt?: string;
   layoutTries?: number;
+  needsCharacter?: boolean; // a gaming clip (from your Google Drive): nothing is posted until the character is on it
   layoutError?: string | null; // why the character could not be added (last try)
   layoutPhoto?: string | null; // the Gallery picture on top of this clip
   layoutRedo?: boolean; // the character was added later (Add character): build it from the clean copy and put the watermark at the bottom
