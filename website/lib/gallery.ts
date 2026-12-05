@@ -127,10 +127,10 @@ export async function nextPhoto(): Promise<{ file: string } | null> {
 }
 
 /** The next character for a clip: your Gallery videos first (they take turns); no videos = your photos. */
-export async function nextCharacter(): Promise<{ file: string; kind: Kind; id: string } | null> {
+export async function nextCharacter(photosFirst = false): Promise<{ file: string; kind: Kind; id: string } | null> {
   const s = await getSettings();
   if (!s.enabled) return null;
-  for (const kind of ['videos', 'photos'] as Kind[]) {
+  for (const kind of (photosFirst ? ['photos', 'videos'] : ['videos', 'photos']) as Kind[]) {
     const items = (await list(kind)).sort((a, b) => a.id.localeCompare(b.id));
     if (items.length) { const it = items[s.next % items.length]; return { file: filePath(kind, it.id), kind, id: it.id }; }
   }
