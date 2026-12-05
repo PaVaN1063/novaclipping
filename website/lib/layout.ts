@@ -38,7 +38,7 @@ function run(cmd: string, args: string[], timeoutMs = 900_000): Promise<{ out: B
     p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
     const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.on('error', (e) => { clearTimeout(t); reject(e); });
-    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve({ out: Buffer.concat(out), err }) : reject(new Error(`${cmd} exited ${code}: ${err.trim().split('\n').slice(-2).join(' ')}`)); });
+    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve({ out: Buffer.concat(out), err }) : reject(new Error(code === null ? `${cmd} was stopped: the VM ran out of memory or it took over ${Math.round(timeoutMs / 60_000)} minutes` : `${cmd} exited ${code}: ${err.trim().split('\n').slice(-2).join(' ')}`)); });
   });
 }
 
@@ -98,7 +98,21 @@ async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; phot
     const voice = voiceOf(file);
     const info = await fs.readFile(voiceInfoOf(file), 'utf8').then((t) => JSON.parse(t) as { delay: number; tempo: number }).catch(() => null);
     const hasVoice = !isVideo && !!info && !!(await fs.stat(voice).catch(() => null));
-    const inputs = isVideo ? ['-i', base, '-stream_loop', '-1', '-i', cam.file] : ['-i', base, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
+    // A big character video is made small ONCE (the right size, 25 fps, 20 s) and that copy is looped on every clip: decoding the original each time was too heavy.
+    let charFile = cam.file;
+    if (isVideo) {
+      const prepDir = path.join(path.dirname(cam.file), '..', 'prep');
+      await fs.mkdir(prepDir, { recursive: true });
+      const prep = path.join(prepDir, `${path.basename(cam.file)}.${W}x${Lh}.mp4`);
+      if (!(await fs.stat(prep).catch(() => null))) {
+        const tmp = `${prep}.part.mp4`;
+        await run('ffmpeg', ['-y', '-v', 'error', '-i', cam.file, '-an', '-t', '20', '-vf', `scale=${W}:${Lh}:force_original_aspect_ratio=increase,crop=${W}:${Lh},setsar=1,fps=25`,
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-threads', '2', '-movflags', '+faststart', tmp], 600_000);
+        await fs.rename(tmp, prep);
+      }
+      charFile = prep;
+    }
+    const inputs = isVideo ? ['-i', base, '-stream_loop', '-1', '-i', charFile] : ['-i', base, '-loop', '1', '-framerate', '25', '-t', dur.toFixed(2), '-i', top];
     let graph = `[0:v]scale=${W}:${H},setsar=1,crop=${W}:${Gh}:0:${H - Gh}[game]`;
     let stream = '[1:v]'; // the layout picture (gets the mouth, then the head motion)
     if (isVideo) { graph += `;[1:v]scale=${W}:${Lh}:force_original_aspect_ratio=increase,crop=${W}:${Lh},setsar=1,fps=25[cv]`; stream = '[cv]'; }
@@ -180,7 +194,19 @@ export async function runLayout() {
   // New clips: layout or skip (decided before the safety check sees them).
   const undecided = db.library.filter((x) => live(x) && x.layout === undefined && x.createdAt >= since);
   if (undecided.length) {
-    await updateDb((d) => { for (const x of d.library) if (undecided.some((u) => u.id === x.id) && x.layout === undefined) x.layout = photos && fromDrive(x) ? 'pending' : 'skipped'; });
+    await updateDb((d) => { for (const x of d.library) if (undecided.some((u) => u.id === x.id) && x.layout === undefined) { x.layout = photos && fromDrive(x) ? 'pending' : 'skipped'; if (fromDrive(x)) x.needsCharacter = true; } });
+    db = await readDb();
+  }
+  // Gaming clips from Google Drive are never posted without the character: mark them all (older ones too) and queue the ones that have none yet.
+  const gaming = db.library.filter((x) => !x.song && x.needsCharacter === undefined && fromDrive(x) && !['posted', 'deleted'].includes(x.status));
+  const backfill = photos ? db.library.filter((x) => live(x) && fromDrive(x) && (x.layout === undefined || x.layout === 'skipped') && ['confirm', 'approval', 'ready', 'on_hold'].includes(x.status)) : [];
+  if (gaming.length || backfill.length) {
+    await updateDb((d) => {
+      for (const x of d.library) {
+        if (gaming.some((u) => u.id === x.id)) x.needsCharacter = true;
+        if (backfill.some((u) => u.id === x.id) && (x.layout === undefined || x.layout === 'skipped')) { x.layout = 'pending'; x.layoutRedo = true; x.layoutTries = 0; x.layoutAt = undefined; x.layoutError = null; }
+      }
+    });
     db = await readDb();
   }
   // A clip stuck on "working" after Nova restarted (a deploy) would wait forever: nobody is making it, so start it again.
