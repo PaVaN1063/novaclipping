@@ -40,6 +40,7 @@ export async function GET() {
       watermarked: c.watermarked ?? null,
       layout: c.layout ?? null,
       layoutPhoto: c.layoutPhoto ?? null,
+      layoutError: c.layoutError ?? null,
       safety: c.safety ? { status: c.safety.status, score: c.safety.score, verdict: c.safety.verdict, guidelines: c.safety.guidelines, copyright: c.safety.copyright, reasons: c.safety.reasons, source: c.safety.source, by: c.safety.by, override: !!c.safety.override } : null,
       autoPending: !!c.autoPending,
       montage: c.montage || null,
