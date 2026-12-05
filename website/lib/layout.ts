@@ -76,7 +76,7 @@ async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; phot
   const file = c.file!;
   const orig = nolayoutOf(file);
   await fs.copyFile(file, orig); // the file is still without its layout (new, or narrated again): this is the base
-  const cam = await nextCharacter();
+  const cam = await nextCharacter((c.layoutTries || 0) >= 1); // a video that failed once: the next try uses a photo
   if (!cam) return { r: 'skipped', photo: null };
   // "Add character" on an older clip: its picture comes from the clean copy (no old watermark), its sound from the current file
   const redo = (!!c.layoutRedo || !isStudio(c)) && !!(await fs.stat(cleanCopy(file)).catch(() => null)); // montages are always rebuilt from the clean copy
@@ -189,7 +189,6 @@ export async function runLayout() {
     db = await readDb();
   }
   if (g.__layouting) return;
-  if (db.jobs.some((j) => j.status === 'clipping')) return; // the engine is clipping: it gets the CPU first
   const c = db.library.find((x) => live(x) && x.layout === 'pending' && narrDone(x) && (!x.layoutAt || Date.now() - Date.parse(x.layoutAt) > 60_000));
   if (!c) return;
   g.__layouting = true;
@@ -205,7 +204,7 @@ export async function runLayout() {
         const x = d.library.find((y) => y.id === c.id);
         if (!x) return;
         x.layout = r; x.layoutAt = new Date().toISOString();
-        if (r === 'done') { x.layoutPhoto = photo; }
+        if (r === 'done') { x.layoutPhoto = photo; x.layoutError = null; }
         if (r === 'done') { x.size = st?.size || x.size; x.preview = null; }
       });
       if (r === 'done' && oldPreview) await fs.unlink(oldPreview).catch(() => {});
@@ -216,7 +215,7 @@ export async function runLayout() {
         const x = d.library.find((y) => y.id === c.id);
         if (!x) return;
         const tries = (x.layoutTries || 0) + 1;
-        x.layoutTries = tries; x.layoutAt = new Date().toISOString();
+        x.layoutTries = tries; x.layoutAt = new Date().toISOString(); x.layoutError = msg.slice(0, 300);
         x.layout = tries < MAX_TRIES ? 'pending' : 'failed'; // gave up: the clip goes on without the layout
       });
     } finally {
