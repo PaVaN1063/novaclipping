@@ -40,12 +40,12 @@ export const STYLE_INFO: Record<NarrationStyle, { label: string; write: string; 
  */
 type VoiceDef = { id: string; label: string; base: string; persona: string };
 const VOICE_DEFS: VoiceDef[] = [
-  { id: 'priya', label: 'Priya — soft & warm (Indian English)', base: 'Sulafat',
-    persona: 'Priya, a 24-year-old woman from Bengaluru, India. Natural Indian English accent. Low, soft, warm voice with a gentle smile in it — like she is talking to a friend while playing.' },
-  { id: 'ananya', label: 'Ananya — calm & low (Indian English)', base: 'Achernar',
-    persona: 'Ananya, a 23-year-old woman from Hyderabad, India. Natural Indian English accent. Calm, low-pitched, slightly husky and soft-spoken — relaxed and close to the mic.' },
-  { id: 'meera', label: 'Meera — sweet & smooth (Indian English)', base: 'Despina',
-    persona: 'Meera, a 22-year-old woman from Chennai, India. Natural Indian English accent. Smooth, sweet and friendly voice, lower pitch, expressive but gentle — a cute gamer girl streaming.' },
+  { id: 'priya', label: 'Priya — soft & young (Indian English)', base: 'Leda',
+    persona: 'Priya, a 20-year-old college girl from Bengaluru, India. Natural Indian English accent. Light, young, soft voice — small and sweet, not deep, not mature. Gentle and friendly, like talking to a friend while playing.' },
+  { id: 'diya', label: 'Diya — light & cute (Indian English)', base: 'Aoede',
+    persona: 'Diya, a 19-year-old girl from Pune, India. Natural Indian English accent. Small, light, cute and airy voice — youthful and soft, no heavy bass, a little playful.' },
+  { id: 'meera', label: 'Meera — sweet & smooth (Indian English)', base: 'Zephyr',
+    persona: 'Meera, a 21-year-old girl from Chennai, India. Natural Indian English accent. Sweet, smooth and youthful voice, soft and light, never deep or mature — a cute gamer girl streaming.' },
 ];
 export const VOICES: { id: string; label: string }[] = VOICE_DEFS.map(({ id, label }) => ({ id, label }));
 export const DEFAULT_VOICE = 'priya';
@@ -154,7 +154,7 @@ async function speak(key: string, text: string, voiceKey: string, how: string, o
         body: JSON.stringify({
           contents: [{ parts: [{ text: [
             `Speaker: ${v.persona}`,
-            `Delivery: ${how}. Speak like a real person, not a robot or a news reader: natural Indian English intonation, relaxed natural pace (not rushed), soft and smooth tone, lower pitch, gentle breaths between sentences. No harsh, shrill or shouting sounds.`,
+            `Delivery: ${how}. Speak like a real person, not a robot or a news reader: natural Indian English intonation, relaxed natural pace (not rushed), soft, light and youthful tone (a young girl, not deep and not mature), gentle breaths between sentences. No harsh, shrill or shouting sounds.`,
             'Read exactly this transcript, word for word:',
             text,
           ].join('\n') }] }],
@@ -169,10 +169,9 @@ async function speak(key: string, text: string, voiceKey: string, how: string, o
       const rate = Number(part.mimeType?.match(/rate=(\d+)/)?.[1]) || 24000;
       const pcm = `${out}.pcm`;
       await fs.writeFile(pcm, Buffer.from(part.data, 'base64'));
-      // Make it softer: a touch lower (about 4%), warmer lows, no harsh highs or "s" hiss, even loudness.
+      // Make it softer: no muddy bass, no harsh highs or "s" hiss, even loudness (pitch stays natural and young).
       const soft = [
-        `asetrate=${Math.round(rate * 0.96)}`, `aresample=${rate}`, 'atempo=1.0417',
-        'highpass=f=80', 'equalizer=f=220:t=q:w=1.2:g=2', 'equalizer=f=3200:t=q:w=1.5:g=-2.5', 'equalizer=f=7000:t=q:w=2:g=-5', 'lowpass=f=11000',
+        'highpass=f=120', 'equalizer=f=200:t=q:w=1.2:g=-3', 'equalizer=f=3200:t=q:w=1.5:g=-2', 'equalizer=f=7000:t=q:w=2:g=-5', 'lowpass=f=11500',
         'acompressor=threshold=-22dB:ratio=2.5:attack=15:release=250', 'loudnorm=I=-17:TP=-2.5:LRA=9',
       ].join(',');
       await run('ffmpeg', ['-y', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', pcm, '-af', soft, '-ar', '24000', out], 60_000);
@@ -439,11 +438,11 @@ export async function voiceSample(voice: string, style: NarrationStyle): Promise
   const key = db.secrets.gemini.apiKey;
   if (!key) throw new Error('Add your Gemini key in Settings — the voice comes from Gemini.');
   const dir = path.join(process.cwd(), 'data', 'voice-samples');
-  const mp3 = path.join(dir, `v2-${voice}-${style}.mp3`);
+  const mp3 = path.join(dir, `v3-${voice}-${style}.mp3`);
   const cached = await fs.readFile(mp3).catch(() => null);
   if (cached) return cached;
   await fs.mkdir(dir, { recursive: true });
-  const wav = path.join(dir, `v2-${voice}-${style}.wav`);
+  const wav = path.join(dir, `v3-${voice}-${style}.wav`);
   try {
     await speak(key, STYLE_INFO[style].sample, voice, STYLE_INFO[style].voice, wav);
     await run('ffmpeg', ['-y', '-i', wav, '-c:a', 'libmp3lame', '-b:a', '96k', mp3], 60_000);
