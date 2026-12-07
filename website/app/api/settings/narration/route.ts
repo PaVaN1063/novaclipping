@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
-import { STYLE_INFO, VOICES } from '@/lib/narrate';
+import { STYLE_INFO, VOICES, voiceId } from '@/lib/narrate';
 import { NARRATION_STYLES, readDb, updateDb, type NarrationStyle } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +16,7 @@ export async function GET() {
     .map((c) => ({ id: c.id, title: c.title, state: c.narration, style: c.narrationUsed || c.narrationStyle || null, script: c.narrationScript || null, tries: c.narrationTries || 0 }));
   return NextResponse.json({
     ok: true,
-    settings: db.narration,
+    settings: { ...db.narration, voice: voiceId(db.narration.voice) },
     gemini: !!db.secrets.gemini.apiKey,
     styles: NARRATION_STYLES.map((id) => ({ id, label: STYLE_INFO[id].label, about: STYLE_INFO[id].about || STYLE_INFO[id].write })),
     voices: VOICES,

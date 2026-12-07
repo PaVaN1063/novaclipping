@@ -382,13 +382,13 @@ export const NARRATION_STYLES: NarrationStyle[] = ['auto', 'story', 'funny', 'lo
 export type NarrationPrefs = {
   when: 'silent' | 'always' | 'off'; // silent = only clips with (almost) no talking
   style: NarrationStyle;
-  voice: string; // Gemini voice, e.g. Leda (young female)
+  voice: string; // Nova voice: priya | ananya | meera (Indian English girl)
   gameVolume: number; // game sound under the voice, 0–1
   captions: boolean;
   since: string | null; // clips made after this get narrated (older ones are left alone)
 };
 export function defaultNarration(): NarrationPrefs {
-  return { when: 'silent', style: 'auto', voice: 'Leda', gameVolume: 0.3, captions: true, since: null };
+  return { when: 'silent', style: 'auto', voice: 'priya', gameVolume: 0.3, captions: true, since: null };
 }
 
 // Daily posting plan (India time): one clip an hour from startHour to endHour on
