@@ -5,7 +5,7 @@
 import { readLogs } from './job-insight';
 import { burnWatermark, cleanCopy, gaveUp, isWatermarked } from './watermark';
 import { getSettings } from './gallery';
-import { layoutWaiting } from './layout';
+import { layoutWaiting, sideFiles } from './layout';
 import { checkClip, emptySafety, postable } from './safety';
 import { randomBytes } from 'crypto';
 import { spawn } from 'child_process';
@@ -558,7 +558,7 @@ export async function deleteClipFiles(ids: string[]) {
         if (c.postClipId) d.posts = d.posts.filter((p) => p.clipId !== c.postClipId || p.status === 'done' || p.status === 'failed');
         c.line = null;
       }
-      if (c.file) files.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1'));
+      if (c.file) files.push(c.file, ...sideFiles(c.file)); // the clean copy, the copy without face cam, the voice… (no leftovers filling the disk)
       if (c.preview && c.preview !== c.file) files.push(c.preview);
       c.file = null;
       c.preview = null;
@@ -706,6 +706,7 @@ async function watermarkOneOld() {
     const x = d.library.find((y) => y.id === c.id);
     if (!x) return;
     x.watermarked = r === 'done';
+    if (r === 'done') x.wmAt = path.resolve(c.file!).startsWith(path.resolve(STUDIO_OUTPUT) + path.sep) ? 'bottom' : 'settings';
     if (r === 'done') { x.size = st?.size || x.size; x.preview = null; } // preview is made again, with the watermark
     else if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = new Date().toISOString(); }
   });
