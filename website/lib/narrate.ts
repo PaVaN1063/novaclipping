@@ -12,7 +12,8 @@ import path from 'path';
 import { deleteGeminiFile, uploadToGemini } from './ai';
 import { askJson } from './llm';
 import { clipText } from './safety';
-import { voiceInfoOf, voiceOf } from './layout';
+import { isMyGame, voiceInfoOf, voiceOf } from './layout';
+import { getSettings as gallerySettings, list as galleryList } from './gallery';
 import { readDb, updateDb, type Db, type LibraryClip, type NarrationStyle } from './store';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
@@ -82,6 +83,8 @@ async function wantsNarration(db: Db, c: LibraryClip): Promise<boolean> {
   const asked = c.narrationStyle || db.jobs.find((j) => j.id === c.jobId)?.narrationStyle;
   if (n.when === 'off' && !asked) return false;
   if (n.when === 'always' || asked) return true;
+  // A "My game" clip gets the Nova face cam: Nova is the streamer, so she also talks over it (even when the game has voices).
+  if (c.needsCharacter || (isMyGame(db, c) && (await gallerySettings()).enabled && ((await galleryList('photos')).length + (await galleryList('videos')).length) > 0)) return true;
   const spoken = (await clipText(c)).trim();
   const words = spoken ? spoken.split(/\s+/).length : 0;
   const secs = c.duration || 30;
@@ -375,7 +378,8 @@ export async function runNarration() {
       await updateDb((d) => {
         const x = d.library.find((y) => y.id === c.id);
         if (!x) return;
-        if (x.layout === 'done') x.layout = undefined; // narrated again: the layout is made again on the new voice
+        // Narrated again: the face cam is made again on the new voice (from the clip without the old face cam), with lip-sync.
+        if (x.layout === 'done' || x.layout === 'failed' || x.needsCharacter) { x.layout = 'pending'; x.layoutRedo = true; x.layoutTries = 0; x.layoutAt = undefined; }
         x.narration = 'done'; x.narrationUsed = r.style as NarrationStyle; x.narrationScript = r.script; x.size = r.size; x.preview = null;
         x.narrationAt = new Date().toISOString();
         // Check it again with the new voice: the safety check runs on the narrated clip.
