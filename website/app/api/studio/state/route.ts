@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { currentUser, unauthorized } from '@/lib/auth';
 import { directLink } from '@/lib/links';
 import { readDb } from '@/lib/store';
+import { layoutStatus } from '@/lib/layout';
 import { currentScore, storage } from '@/lib/studio-engine';
 import { publishers } from '@/lib/publishers';
 import { PLATFORM_IDS } from '@/lib/platforms';
@@ -41,6 +42,8 @@ export async function GET() {
       layout: c.layout ?? null,
       layoutPhoto: c.layoutPhoto ?? null,
       layoutError: c.layoutError ?? null,
+      layoutText: layoutStatus(db, c),
+      narration: c.narration ?? null,
       safety: c.safety ? { status: c.safety.status, score: c.safety.score, verdict: c.safety.verdict, guidelines: c.safety.guidelines, copyright: c.safety.copyright, reasons: c.safety.reasons, source: c.safety.source, by: c.safety.by, override: !!c.safety.override } : null,
       autoPending: !!c.autoPending,
       montage: c.montage || null,

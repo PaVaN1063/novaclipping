@@ -343,6 +343,7 @@ export type LibraryClip = {
   postClipId: string | null; // the clip in the posting queue (batches)
   autoPosted: boolean;
   watermarked?: boolean; // the channel watermark is burned in (required to post)
+  wmAt?: 'bottom' | 'settings'; // where the watermark was drawn (Studio clips: bottom; montages / lyric clips: the Settings position)
   safety?: Safety; // copyright / guidelines check (required to post)
   autoPending?: boolean; // 85+: posts by itself once the safety check passes
   confirmCode?: string | null; // short code for "Confirm 7F3A" email replies
@@ -351,6 +352,8 @@ export type LibraryClip = {
   overlay?: 'pending' | 'done' | 'failed'; // the campaign's required overlay image (none needed: unset)
   layout?: 'pending' | 'working' | 'done' | 'skipped' | 'failed'; // Studio gamer layout (Gallery picture on top, gameplay below)
   layoutAt?: string;
+  layoutStartedAt?: string; // when the current face cam try started (shown as "Adding… 2 min")
+  layoutSecs?: number; // how long the face cam took
   layoutTries?: number;
   needsCharacter?: boolean; // a gaming clip (from your Google Drive): nothing is posted until the character is on it
   layoutError?: string | null; // why the character could not be added (last try)

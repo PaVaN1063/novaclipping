@@ -129,6 +129,16 @@ nova.129-225-74-22.sslip.io {
 
 CADDY
 
+# 5b. VM health before the update (in deploy-oracle.log): CPUs, memory, out-of-memory kills and the
+# website's face cam / narrator log lines (they are lost when the container is rebuilt).
+echo "--- VM health (before the update)"
+echo "  cpus: $(nproc)   load: $(cut -d' ' -f1-3 /proc/loadavg)"
+free -m | sed 's/^/  /'
+sudo dmesg 2>/dev/null | grep -iE 'out of memory|killed process' | tail -n 8 | sed 's/^/  oom: /' || true
+$DOCKER stats --no-stream --format '  {{.Name}} cpu {{.CPUPerc}} mem {{.MemUsage}}' 2>/dev/null || true
+$DOCKER exec novaclipping-website ffmpeg -version 2>/dev/null | head -n 1 | sed 's/^/  /' || true
+$DOCKER logs --since 48h novaclipping-website 2>&1 | grep -E 'nova-layout|nova-narrate' | tail -n 40 | cut -c1-300 | sed 's/^/  log: /' || true
+
 # 6. Build and start.
 echo "--- building and starting (first time takes 15-30 minutes on ARM)"
 $DOCKER compose -f docker-compose.yml -f docker-compose.oracle.yml up -d --build

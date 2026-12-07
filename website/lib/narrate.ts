@@ -90,26 +90,40 @@ async function wantsNarration(db: Db, c: LibraryClip): Promise<boolean> {
 
 // ---------- script --------------------------------------------------------------------------
 
-type Script = { style: string; text: string };
+type Line = { at: number; text: string };
+type Script = { style: string; text: string; lines: Line[] };
 
-async function writeScript(db: Db, c: LibraryClip, style: NarrationStyle, secs: number, video: { uri: string; mimeType: string } | null): Promise<Script> {
+async function writeScript(db: Db, c: LibraryClip, style: NarrationStyle, secs: number, video: { uri: string; mimeType: string }): Promise<Script> {
   const words = Math.max(8, Math.floor((secs - DELAY - 1) * WORDS_PER_SEC));
   const styles = (Object.keys(STYLE_INFO) as NarrationStyle[]).filter((s) => s !== 'auto' && s !== 'kids').map((s) => `- ${s}: ${STYLE_INFO[s].write}`).join('\n');
   const job = db.jobs.find((j) => j.id === c.jobId);
   const game = job?.drive?.category ? `${job.drive.category}` : 'a video game';
   const prompt = [
-    `You write the voice-over for a ${Math.round(secs)}-second vertical short (YouTube Shorts / Instagram Reels) of ${game} gameplay that has no talking.`,
-    `Clip title: “${c.title}”.${c.description ? ` Description: ${c.description.slice(0, 300)}` : ''}`,
-    video ? 'Watch the clip and narrate what actually happens on screen, in order, timed so the big moment lands when it happens.' : 'Narrate what most likely happens, based on the title.',
+    `You write the voice-over for a ${secs.toFixed(1)}-second vertical short (YouTube Shorts / Instagram Reels) of ${game} gameplay that has no talking.`,
+    `Clip title: “${c.title}” (the title can be wrong — trust what you SEE in the video).`,
+    'Watch the whole clip first. Then narrate ONLY what really happens on screen, in the order it happens. Never describe something that is not in the clip, never guess.',
     style === 'auto' ? `Style — pick the best one for this clip:\n${styles}` : `Style — ${style}: ${STYLE_INFO[style].write}`,
-    `Rules: spoken by one young woman narrator. English. About ${words} words (never more than ${words + 5}). Hook in the first sentence. Short sentences. No emojis, no hashtags, no stage directions, no sound effects in brackets, no names of real people. End with a punchy line.`,
-    'Answer JSON: {"style": the style key you used, "text": the narration}.',
+    `Write 2 to 6 short lines. For each line give "at": the second in the clip (0 to ${(secs - 1).toFixed(1)}) when that line should START — at, or just before, the moment it talks about, so the words match the picture. Lines in time order, at least 1.5 s apart.`,
+    `Rules: spoken by one young woman narrator. English. About ${words} words in total (never more than ${words + 5}). Hook in the first line. Short sentences. No emojis, no hashtags, no stage directions, no sound effects in brackets, no names of real people. End with a punchy line.`,
+    'Answer JSON: {"style": the style key you used, "lines": [{"at": seconds, "text": "..."}]}.',
   ].join('\n\n');
-  const schema = { type: 'OBJECT', properties: { style: { type: 'STRING' }, text: { type: 'STRING' } }, required: ['style', 'text'] };
-  const r = await askJson<Script>(db, prompt, schema, { video });
-  const text = (r.data.text || '').replace(/[\[(][^\])]*[\])]/g, '').replace(/[#*_]/g, '').replace(/\s+/g, ' ').trim();
+  const schema = {
+    type: 'OBJECT',
+    properties: {
+      style: { type: 'STRING' },
+      lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { at: { type: 'NUMBER' }, text: { type: 'STRING' } }, required: ['at', 'text'] } },
+    },
+    required: ['style', 'lines'],
+  };
+  const r = await askJson<{ style: string; lines: Line[] }>(db, prompt, schema, { video });
+  const clean = (t: string) => (t || '').replace(/[\[(][^\])]*[\])]/g, '').replace(/[#*_]/g, '').replace(/\s+/g, ' ').trim();
+  const lines = (r.data.lines || [])
+    .map((l) => ({ at: Math.min(Math.max(0, Number(l.at) || 0), Math.max(0, secs - 1.2)), text: clean(l.text) }))
+    .filter((l) => l.text.split(' ').length >= 1)
+    .sort((x, y) => x.at - y.at);
+  const text = lines.map((l) => l.text).join(' ');
   if (text.split(' ').length < 4) throw new Error('The AI wrote no narration.');
-  return { style: r.data.style, text };
+  return { style: r.data.style, text, lines };
 }
 
 // ---------- voice ---------------------------------------------------------------------------
@@ -137,6 +151,12 @@ async function speak(key: string, text: string, voice: string, how: string, out:
       await fs.writeFile(pcm, Buffer.from(part.data, 'base64'));
       await run('ffmpeg', ['-y', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', pcm, out], 60_000);
       await fs.unlink(pcm).catch(() => {});
+      // A voice that is too short or silent is a failure (try the next model), never a clip with captions and no voice.
+      const len = (await probe(out)).duration;
+      const vd = await ffReport(['-v', 'info', '-i', out, '-af', 'volumedetect', '-f', 'null', '-']);
+      const mean = Number(/mean_volume:\s*(-?[\d.]+)/.exec(vd)?.[1]);
+      if (len < 0.8) { errors.push(`${model}: the voice was only ${len.toFixed(1)} s`); continue; }
+      if (Number.isFinite(mean) && mean < -40) { errors.push(`${model}: the voice came out silent (${mean} dB)`); continue; }
       return;
     } catch (e) {
       errors.push(`${model}: ${e instanceof Error ? e.message : e}`);
@@ -153,8 +173,14 @@ const assTime = (t: number) => {
 };
 const assEsc = (s: string) => s.replace(/[{}\\]/g, '');
 
-/** Word-by-word captions: 3 words on screen, the one being said in yellow. */
-function captions(text: string, start: number, length: number, w: number, h: number): string {
+/** Word-by-word captions: 3 words on screen, the one being said in yellow. Each piece is shown while it is spoken. */
+function captions(pieces: { text: string; start: number; length: number }[], w: number, h: number): string {
+  const lines: string[] = [];
+  for (const pc of pieces) lines.push(...captionLines(pc.text, pc.start, pc.length));
+  return captionFile(lines, w, h);
+}
+
+function captionLines(text: string, start: number, length: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   // Longer words and pauses after punctuation take longer.
   const weight = words.map((x) => Math.max(2, x.replace(/[^\p{L}\p{N}]/gu, '').length) + (/[.!?]$/.test(x) ? 4 : /[,;:]$/.test(x) ? 2 : 0));
@@ -163,7 +189,6 @@ function captions(text: string, start: number, length: number, w: number, h: num
   let t = start;
   for (const wgt of weight) { times.push(t); t += (wgt / total) * length; }
   times.push(start + length);
-  const size = Math.round(h * 0.052);
   const lines: string[] = [];
   for (let i = 0; i < words.length; i += 3) {
     const group = words.slice(i, i + 3);
@@ -172,6 +197,11 @@ function captions(text: string, start: number, length: number, w: number, h: num
       lines.push(`Dialogue: 0,${assTime(times[i + k])},${assTime(times[i + k + 1])},Cap,,0,0,0,,${shown}`);
     }
   }
+  return lines;
+}
+
+function captionFile(lines: string[], w: number, h: number): string {
+  const size = Math.round(h * 0.052);
   return [
     '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${w}`, `PlayResY: ${h}`, 'WrapStyle: 0', '',
     '[V4+ Styles]',
@@ -181,6 +211,68 @@ function captions(text: string, start: number, length: number, w: number, h: num
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     ...lines, '',
   ].join('\n');
+}
+
+// ---------- placing the voice at the right moments --------------------------------------------
+
+type Piece = { text: string; start: number; length: number; from: number; to: number };
+
+/** The pauses in the voice (where it can be cut between lines). */
+async function pauses(wav: string): Promise<number[]> {
+  const rep = await ffReport(['-v', 'info', '-i', wav, '-af', 'silencedetect=noise=-35dB:d=0.12', '-f', 'null', '-']);
+  const starts = [...rep.matchAll(/silence_start:\s*(-?[\d.]+)/g)].map((m) => Number(m[1]));
+  const ends = [...rep.matchAll(/silence_end:\s*(-?[\d.]+)/g)].map((m) => Number(m[1]));
+  return starts.map((s, i) => (ends[i] !== undefined ? (s + ends[i]) / 2 : NaN)).filter((x) => Number.isFinite(x) && x > 0.2);
+}
+
+/**
+ * Cut the voice into the script's lines (at its pauses) and put each line at its time in the clip
+ * (a little faster, up to 1.3×, when it would not fit). Writes one voice track as long as the clip.
+ */
+async function placeVoice(wav: string, lines: Line[], dur: number, work: string): Promise<{ track: string; pieces: Piece[] }> {
+  const len = (await probe(wav)).duration;
+  const cuts: number[] = [];
+  const groups: Line[][] = [[lines[0]]];
+  if (lines.length > 1) {
+    const marks = await pauses(wav).catch(() => [] as number[]);
+    const total = lines.reduce((a, l) => a + l.text.length, 0) || 1;
+    let chars = 0;
+    for (let k = 0; k < lines.length - 1; k++) {
+      chars += lines[k].text.length;
+      const target = (len * chars) / total;
+      const prev = cuts.length ? cuts[cuts.length - 1] : 0;
+      const best = marks.filter((m) => m > prev + 0.3 && m < len - 0.3).sort((x, y) => Math.abs(x - target) - Math.abs(y - target))[0];
+      if (best !== undefined && Math.abs(best - target) < 1.2) { cuts.push(best); groups.push([lines[k + 1]]); }
+      else groups[groups.length - 1].push(lines[k + 1]); // no pause there: this line stays with the one before
+    }
+  }
+  const bounds = [0, ...cuts, len];
+  const raw = groups.map((gr, i) => ({ text: gr.map((l) => l.text).join(' '), want: Math.max(DELAY, gr[0].at), from: bounds[i], to: bounds[i + 1] }));
+  const end = dur - 0.3;
+  let tempo = 1;
+  let starts: number[] = [];
+  for (const t of [1, 1.12, 1.22, 1.3]) {
+    tempo = t;
+    starts = [];
+    let prevEnd = 0;
+    for (const p of raw) { const st = Math.max(p.want, prevEnd + 0.08); starts.push(st); prevEnd = st + (p.to - p.from) / t; }
+    if (prevEnd <= end) break;
+  }
+  // still too long: pull the parts earlier from the end (never before the one before it)
+  let limit = end;
+  for (let i = raw.length - 1; i >= 0; i--) {
+    const L = (raw[i].to - raw[i].from) / tempo;
+    if (starts[i] + L > limit) starts[i] = Math.max(i === 0 ? 0.1 : 0, limit - L);
+    limit = starts[i] - 0.08;
+  }
+  const pieces: Piece[] = raw.map((p, i) => ({ text: p.text, start: starts[i], length: Math.min((p.to - p.from) / tempo, Math.max(0.3, dur - starts[i])), from: p.from, to: p.to }));
+  const parts = pieces.map((p, i) => `[s${i}]atrim=start=${p.from.toFixed(3)}:end=${p.to.toFixed(3)},asetpts=PTS-STARTPTS${tempo !== 1 ? `,atempo=${tempo}` : ''},adelay=delays=${Math.round(p.start * 1000)}:all=1[p${i}]`);
+  const graph = pieces.length === 1
+    ? `[0:a]${parts[0].slice(4, -4)},apad=whole_dur=${dur.toFixed(2)}[v]`
+    : `[0:a]asplit=${pieces.length}${pieces.map((_, i) => `[s${i}]`).join('')};${parts.join(';')};${pieces.map((_, i) => `[p${i}]`).join('')}amix=inputs=${pieces.length}:duration=longest:dropout_transition=0:normalize=0,apad=whole_dur=${dur.toFixed(2)}[v]`;
+  const track = path.join(work, 'voice-track.wav');
+  await run('ffmpeg', ['-y', '-v', 'error', '-i', wav, '-filter_complex', graph, '-map', '[v]', '-ac', '1', '-ar', '24000', '-t', dur.toFixed(2), track], 120_000);
+  return { track, pieces };
 }
 
 // ---------- one clip ------------------------------------------------------------------------
@@ -196,44 +288,52 @@ async function narrateClip(c: LibraryClip): Promise<{ style: string; script: str
 
   // Always start from the untouched clip (so narrating again never stacks voices).
   const orig = originalOf(c.file);
-  if (!(await fs.stat(orig).catch(() => null))) await fs.copyFile(c.file, orig);
+  // (a clip that already has the face cam is narrated from its copy without it; the face cam is made again afterwards)
+  if (!(await fs.stat(orig).catch(() => null))) {
+    const noCam = c.file.replace(/(\.[^.]+)?$/, '.nolayout$1');
+    await fs.copyFile((await fs.stat(noCam).catch(() => null)) ? noCam : c.file, orig);
+  }
   const info = await probe(orig);
   const work = path.join(path.dirname(c.file), `.narr-${c.id}`);
   await fs.mkdir(work, { recursive: true });
   try {
-    let video: { uri: string; mimeType: string; name: string } | null = null;
-    try { const f = await uploadToGemini(key, orig, `${c.title}.mp4`); video = { uri: f.uri, mimeType: f.mimeType || 'video/mp4', name: f.name }; } catch { video = null; }
+    // Gemini must SEE the clip: without it the words would be a guess that does not match the picture (tries again later).
+    let video: { uri: string; mimeType: string; name: string };
+    try { const f = await uploadToGemini(key, orig, `${c.title}.mp4`); video = { uri: f.uri, mimeType: f.mimeType || 'video/mp4', name: f.name }; }
+    catch (e) { throw new Error(`Gemini could not watch the clip (${e instanceof Error ? e.message : e}) — it tries again, it never guesses`); }
     let script: Script;
-    try { script = await writeScript(db, c, style, info.duration, video); } finally { if (video) void Promise.resolve(deleteGeminiFile(key, video.name)).catch(() => {}); }
+    try { script = await writeScript(db, c, style, info.duration, video); } finally { void Promise.resolve(deleteGeminiFile(key, video.name)).catch(() => {}); }
     const used = (Object.keys(STYLE_INFO) as NarrationStyle[]).includes(script.style as NarrationStyle) ? (script.style as NarrationStyle) : style === 'auto' ? 'story' : style;
 
     const wav = path.join(work, 'voice.wav');
     await speak(key, script.text, n.voice || 'Leda', STYLE_INFO[used].voice, wav);
-    const voiceLen = (await probe(wav)).duration;
-    const room = Math.max(3, info.duration - DELAY - 0.3);
-    const tempo = Math.min(1.35, Math.max(1, voiceLen / room));
-    const spoken = Math.min(voiceLen / tempo, room);
+    // Each line is spoken at its moment in the clip: the voice is cut at its pauses into the lines and each part is placed at its time.
+    const placed = await placeVoice(wav, script.lines, info.duration, work);
+    const track = placed.track;
+    const spoken = placed.pieces.reduce((a, p) => a + p.length, 0);
 
     const ass = path.join(work, 'cap.ass');
-    if (n.captions) await fs.writeFile(ass, captions(script.text, DELAY + 0.05, spoken, info.width, info.height));
+    if (n.captions) await fs.writeFile(ass, captions(placed.pieces, info.width, info.height));
     const vol = Math.min(1, Math.max(0, n.gameVolume));
-    const voice = `[1:a]atempo=${tempo.toFixed(3)},adelay=${Math.round(DELAY * 1000)}|${Math.round(DELAY * 1000)},volume=1.6[nv]`;
+    const voice = `[1:a]volume=1.6[nv]`;
     const audio = info.audio
       ? `[0:a]volume=${vol.toFixed(2)}[ga];${voice};[ga][nv]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`
       : `${voice};[nv]apad=whole_dur=${info.duration.toFixed(2)}[a]`;
     const vid = n.captions ? `[0:v]ass='${ass.replace(/'/g, "\\'").replace(/:/g, '\\:')}'[v]` : '[0:v]null[v]';
     const out = path.join(work, 'out.mp4');
-    await run('ffmpeg', ['-y', '-i', orig, '-i', wav, '-filter_complex', `${vid};${audio}`, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-t', info.duration.toFixed(2), '-movflags', '+faststart', out]);
+    await run('ffmpeg', ['-y', '-i', orig, '-i', track, '-filter_complex', `${vid};${audio}`, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '160k', '-t', info.duration.toFixed(2), '-movflags', '+faststart', out]);
     // The mix must really carry the voice: a quiet or silent result is a failure (it tries again), never a clip with captions and no voice.
-    const vd = await ffReport(['-v', 'info', '-ss', String(DELAY + 0.3), '-t', String(Math.max(1, Math.min(spoken, 6))), '-i', out, '-vn', '-af', 'volumedetect', '-f', 'null', '-']);
+    const first = placed.pieces[0]?.start ?? DELAY;
+    const vd = await ffReport(['-v', 'info', '-ss', String(first + 0.2), '-t', String(Math.max(1, Math.min(spoken, 6))), '-i', out, '-vn', '-af', 'volumedetect', '-f', 'null', '-']);
     const mean = Number(/mean_volume:\s*(-?[\d.]+)/.exec(vd)?.[1]);
     const hasA = (await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out], 30_000)).includes('audio');
     if (!hasA) throw new Error('the narrated clip has no audio track');
     if (Number.isFinite(mean) && mean < -45) throw new Error(`the narration came out silent (${mean} dB)`);
     await fs.rename(out, c.file);
     // keep the voice and its timing: the gamer layout's mouth moves with it
-    await fs.copyFile(wav, voiceOf(c.file)).catch(() => {});
-    await fs.writeFile(voiceInfoOf(c.file), JSON.stringify({ delay: DELAY, tempo })).catch(() => {});
+    await fs.copyFile(track, voiceOf(c.file)).catch(() => {});
+    await fs.writeFile(voiceInfoOf(c.file), JSON.stringify({ delay: 0, tempo: 1 })).catch(() => {}); // the saved voice already sits at the right times
+    await fs.unlink(c.file.replace(/(\.[^.]+)?$/, '.nolayout$1')).catch(() => {}); // the old face-cam base is outdated now
     const st = await fs.stat(c.file);
     return { style: used, script: script.text, size: st.size };
   } finally {
