@@ -1,5 +1,6 @@
-// Gallery: the gamer pictures (and short videos) you upload. Every new Studio clip takes the next
-// picture from Photos as its top layout (see layout.ts). Videos are kept for later and are not used on clips yet.
+// Gallery: the Nova Girl pictures and short videos you upload. Clips from your Google Drive "My game" folder get
+// one as a face cam on top (see layout.ts): narrated clips take a photo with the mouth marked (lip-sync),
+// clips without narration take a video (looped) or a photo with a gentle idle motion. They take turns.
 import { promises as fs } from 'fs';
 import path from 'path';
 import { STORAGE_DIR } from './store';
