@@ -18,7 +18,7 @@ import { readDb, updateDb, type Db, type LibraryClip, type NarrationStyle } from
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
 const TTS_MODELS = ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-tts'];
-const WORDS_PER_SEC = 2.4;
+const WORDS_PER_SEC = 2.2; // relaxed, natural pace
 const DELAY = 0.4; // the voice starts this many seconds in
 const MAX_TRIES = 3;
 
@@ -28,20 +28,30 @@ const g = globalThis as unknown as G;
 export const STYLE_INFO: Record<NarrationStyle, { label: string; write: string; voice: string; about?: string; sample: string }> = {
   auto: { label: 'Auto (AI picks)', write: 'Pick the style below that fits this clip best.', voice: 'naturally, matching the mood', about: 'The AI picks the best style for each clip.', sample: "Hey! This is how I'll sound on your clips. Let's make something people can't scroll past." },
   story: { label: 'Storyteller', write: 'A cinematic storyteller telling what happens as a little story ("Our hero…", "Little did he know…"), building to the moment.', voice: 'like a warm, captivating storyteller', sample: 'Our hero thought it was just another quiet night. Little did he know, something was waiting in the dark.' },
-  funny: { label: 'Making fun', write: 'A playful roast: tease the player’s mistakes and silly moments with witty, sarcastic jokes. Light and friendly, never mean about real people.', voice: 'with playful, teasing sarcasm, laughing a little', sample: 'Oh no. He really jumped without checking. Again. Ten out of ten confidence, zero out of ten skill.' },
+  funny: { label: 'Making fun', write: 'A playful roast: tease the player’s mistakes and silly moments with witty, sarcastic jokes. Light and friendly, never mean about real people.', voice: 'playful and teasing, with a soft little laugh', sample: 'Oh no. He really jumped without checking. Again. Ten out of ten confidence, zero out of ten skill.' },
   love: { label: 'Love', write: 'A sweet, wholesome love-story narration: treat what happens as cute romance or a heartfelt bond (player and pet, two characters, the player and their build).', voice: 'softly and sweetly, full of warmth', sample: 'And just like that, he built her a little house by the river. Some love stories are made of blocks.' },
-  hype: { label: 'Hype', write: 'An excited esports commentator calling the action, building hype to the big moment.', voice: 'with high-energy, excited commentator hype', sample: 'Three enemies, one shot left, and he does it! What a play! Are you kidding me?' },
-  mystery: { label: 'Mystery', write: 'A suspenseful, slightly creepy mystery narration that builds tension and ends on a twist or cliffhanger.', voice: 'in a low, suspenseful, mysterious whisper', sample: 'The door was open. It was never open. And somewhere below, something started to dig.' },
+  hype: { label: 'Hype', write: 'An excited esports commentator calling the action, building hype to the big moment.', voice: 'excited and happy, like a girl cheering her friend on — energetic but still soft and smooth, never shouting', sample: 'Three enemies, one shot left, and he does it! What a play! Are you kidding me?' },
+  mystery: { label: 'Mystery', write: 'A suspenseful, slightly creepy mystery narration that builds tension and ends on a twist or cliffhanger.', voice: 'low and suspenseful, almost a soft whisper', sample: 'The door was open. It was never open. And somewhere below, something started to dig.' },
   kids: { label: 'Kids', write: 'A gentle, simple, cheerful narration for young children. Short easy words, friendly and positive, nothing scary.', voice: 'gently and cheerfully, like reading to a small child', sample: 'Look at the little sheep! Can you count them with me? One, two, three. Yay!' },
 };
-export const VOICES: { id: string; label: string }[] = [
-  { id: 'Leda', label: 'Leda — young, light' },
-  { id: 'Aoede', label: 'Aoede — breezy' },
-  { id: 'Kore', label: 'Kore — clear, firm' },
-  { id: 'Zephyr', label: 'Zephyr — bright' },
-  { id: 'Sulafat', label: 'Sulafat — warm' },
-  { id: 'Achernar', label: 'Achernar — soft' },
+/**
+ * Nova's voices: young Indian women speaking natural Indian English — soft, low and human (never a harsh announcer).
+ * Each one is a Gemini voice plus a direction for who she is and how she speaks.
+ */
+type VoiceDef = { id: string; label: string; base: string; persona: string };
+const VOICE_DEFS: VoiceDef[] = [
+  { id: 'priya', label: 'Priya — soft & warm (Indian English)', base: 'Sulafat',
+    persona: 'Priya, a 24-year-old woman from Bengaluru, India. Natural Indian English accent. Low, soft, warm voice with a gentle smile in it — like she is talking to a friend while playing.' },
+  { id: 'ananya', label: 'Ananya — calm & low (Indian English)', base: 'Achernar',
+    persona: 'Ananya, a 23-year-old woman from Hyderabad, India. Natural Indian English accent. Calm, low-pitched, slightly husky and soft-spoken — relaxed and close to the mic.' },
+  { id: 'meera', label: 'Meera — sweet & smooth (Indian English)', base: 'Despina',
+    persona: 'Meera, a 22-year-old woman from Chennai, India. Natural Indian English accent. Smooth, sweet and friendly voice, lower pitch, expressive but gentle — a cute gamer girl streaming.' },
 ];
+export const VOICES: { id: string; label: string }[] = VOICE_DEFS.map(({ id, label }) => ({ id, label }));
+export const DEFAULT_VOICE = 'priya';
+/** The saved voice, or Priya when it is an old voice that no longer exists. */
+export const voiceId = (v?: string | null) => (VOICE_DEFS.some((x) => x.id === v) ? v! : DEFAULT_VOICE);
+const voiceDef = (v?: string | null) => VOICE_DEFS.find((x) => x.id === voiceId(v))!;
 
 function run(cmd: string, args: string[], timeoutMs = 600_000): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -107,7 +117,7 @@ async function writeScript(db: Db, c: LibraryClip, style: NarrationStyle, secs: 
     'Watch the whole clip first. Then narrate ONLY what really happens on screen, in the order it happens. Never describe something that is not in the clip, never guess.',
     style === 'auto' ? `Style — pick the best one for this clip:\n${styles}` : `Style — ${style}: ${STYLE_INFO[style].write}`,
     `Write 2 to 6 short lines. For each line give "at": the second in the clip (0 to ${(secs - 1).toFixed(1)}) when that line should START — at, or just before, the moment it talks about, so the words match the picture. Lines in time order, at least 1.5 s apart.`,
-    `Rules: spoken by one young woman narrator. English. About ${words} words in total (never more than ${words + 5}). Hook in the first line. Short sentences. No emojis, no hashtags, no stage directions, no sound effects in brackets, no names of real people. End with a punchy line.`,
+    `Rules: spoken by Nova, a young Indian girl gamer, in natural, simple Indian English (the way a friendly Indian streamer talks — warm, casual, never formal or robotic). About ${words} words in total (never more than ${words + 5}). Hook in the first line. Short sentences. No emojis, no hashtags, no stage directions, no sound effects in brackets, no names of real people. End with a punchy line.`,
     'Answer JSON: {"style": the style key you used, "lines": [{"at": seconds, "text": "..."}]}.',
   ].join('\n\n');
   const schema = {
@@ -132,7 +142,9 @@ async function writeScript(db: Db, c: LibraryClip, style: NarrationStyle, secs: 
 // ---------- voice ---------------------------------------------------------------------------
 
 /** Gemini text-to-speech → a .wav file. */
-async function speak(key: string, text: string, voice: string, how: string, out: string) {
+async function speak(key: string, text: string, voiceKey: string, how: string, out: string) {
+  const v = voiceDef(voiceKey);
+  const voice = v.base;
   const errors: string[] = [];
   for (const model of TTS_MODELS) {
     try {
@@ -140,7 +152,12 @@ async function speak(key: string, text: string, voice: string, how: string, out:
         method: 'POST',
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: `Read this ${how}, at a lively pace for a short video:\n${text}` }] }],
+          contents: [{ parts: [{ text: [
+            `Speaker: ${v.persona}`,
+            `Delivery: ${how}. Speak like a real person, not a robot or a news reader: natural Indian English intonation, relaxed natural pace (not rushed), soft and smooth tone, lower pitch, gentle breaths between sentences. No harsh, shrill or shouting sounds.`,
+            'Read exactly this transcript, word for word:',
+            text,
+          ].join('\n') }] }],
           generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
         }),
         signal: AbortSignal.timeout(180_000),
@@ -152,7 +169,13 @@ async function speak(key: string, text: string, voice: string, how: string, out:
       const rate = Number(part.mimeType?.match(/rate=(\d+)/)?.[1]) || 24000;
       const pcm = `${out}.pcm`;
       await fs.writeFile(pcm, Buffer.from(part.data, 'base64'));
-      await run('ffmpeg', ['-y', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', pcm, out], 60_000);
+      // Make it softer: a touch lower (about 4%), warmer lows, no harsh highs or "s" hiss, even loudness.
+      const soft = [
+        `asetrate=${Math.round(rate * 0.96)}`, `aresample=${rate}`, 'atempo=1.0417',
+        'highpass=f=80', 'equalizer=f=220:t=q:w=1.2:g=2', 'equalizer=f=3200:t=q:w=1.5:g=-2.5', 'equalizer=f=7000:t=q:w=2:g=-5', 'lowpass=f=11000',
+        'acompressor=threshold=-22dB:ratio=2.5:attack=15:release=250', 'loudnorm=I=-17:TP=-2.5:LRA=9',
+      ].join(',');
+      await run('ffmpeg', ['-y', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', pcm, '-af', soft, '-ar', '24000', out], 60_000);
       await fs.unlink(pcm).catch(() => {});
       // A voice that is too short or silent is a failure (try the next model), never a clip with captions and no voice.
       const len = (await probe(out)).duration;
@@ -230,7 +253,7 @@ async function pauses(wav: string): Promise<number[]> {
 
 /**
  * Cut the voice into the script's lines (at its pauses) and put each line at its time in the clip
- * (a little faster, up to 1.3×, when it would not fit). Writes one voice track as long as the clip.
+ * (a little faster, up to 1.18×, when it would not fit). Writes one voice track as long as the clip.
  */
 async function placeVoice(wav: string, lines: Line[], dur: number, work: string): Promise<{ track: string; pieces: Piece[] }> {
   const len = (await probe(wav)).duration;
@@ -254,7 +277,7 @@ async function placeVoice(wav: string, lines: Line[], dur: number, work: string)
   const end = dur - 0.3;
   let tempo = 1;
   let starts: number[] = [];
-  for (const t of [1, 1.12, 1.22, 1.3]) {
+  for (const t of [1, 1.06, 1.12, 1.18]) {
     tempo = t;
     starts = [];
     let prevEnd = 0;
@@ -309,7 +332,7 @@ async function narrateClip(c: LibraryClip): Promise<{ style: string; script: str
     const used = (Object.keys(STYLE_INFO) as NarrationStyle[]).includes(script.style as NarrationStyle) ? (script.style as NarrationStyle) : style === 'auto' ? 'story' : style;
 
     const wav = path.join(work, 'voice.wav');
-    await speak(key, script.text, n.voice || 'Leda', STYLE_INFO[used].voice, wav);
+    await speak(key, script.text, voiceId(n.voice), STYLE_INFO[used].voice, wav);
     // Each line is spoken at its moment in the clip: the voice is cut at its pauses into the lines and each part is placed at its time.
     const placed = await placeVoice(wav, script.lines, info.duration, work);
     const track = placed.track;
@@ -318,7 +341,7 @@ async function narrateClip(c: LibraryClip): Promise<{ style: string; script: str
     const ass = path.join(work, 'cap.ass');
     if (n.captions) await fs.writeFile(ass, captions(placed.pieces, info.width, info.height));
     const vol = Math.min(1, Math.max(0, n.gameVolume));
-    const voice = `[1:a]volume=1.6[nv]`;
+    const voice = `[1:a]volume=1.15[nv]`; // the voice is already normalised (a bigger boost clips and sounds harsh)
     const audio = info.audio
       ? `[0:a]volume=${vol.toFixed(2)}[ga];${voice};[ga][nv]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`
       : `${voice};[nv]apad=whole_dur=${info.duration.toFixed(2)}[a]`;
@@ -416,11 +439,11 @@ export async function voiceSample(voice: string, style: NarrationStyle): Promise
   const key = db.secrets.gemini.apiKey;
   if (!key) throw new Error('Add your Gemini key in Settings — the voice comes from Gemini.');
   const dir = path.join(process.cwd(), 'data', 'voice-samples');
-  const mp3 = path.join(dir, `${voice}-${style}.mp3`);
+  const mp3 = path.join(dir, `v2-${voice}-${style}.mp3`);
   const cached = await fs.readFile(mp3).catch(() => null);
   if (cached) return cached;
   await fs.mkdir(dir, { recursive: true });
-  const wav = path.join(dir, `${voice}-${style}.wav`);
+  const wav = path.join(dir, `v2-${voice}-${style}.wav`);
   try {
     await speak(key, STYLE_INFO[style].sample, voice, STYLE_INFO[style].voice, wav);
     await run('ffmpeg', ['-y', '-i', wav, '-c:a', 'libmp3lame', '-b:a', '96k', mp3], 60_000);
