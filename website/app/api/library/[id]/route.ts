@@ -66,7 +66,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         if (!['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) || !c.file) return 'This clip can’t get the character now.';
         if (c.song) return 'Song clips don’t get the character.';
         if (c.watermarked !== true) return 'Wait until the watermark is on this clip.';
-        if (c.layout === 'done' || c.layout === 'pending' || c.layout === 'working') return 'This clip already has the character (or it is being added).';
+        const voiced = c.narration === 'done' || c.narration === 'pending' || c.narration === 'working';
+        if ((c.layout === 'pending' || c.layout === 'working') && voiced) return 'The character is being added to this clip.';
+        if (c.layout === 'done' && voiced) return 'This clip already has the character.';
+        // Nova is the streamer: she talks over the clip. The narrator goes first, then the face cam is made on her voice (lip-sync).
+        if (!voiced) {
+          c.narrationStyle = c.narrationStyle || 'auto';
+          c.narration = 'pending';
+          c.narrationTries = 0;
+          c.narrationAt = null;
+        }
+        c.needsCharacter = true;
         c.layout = 'pending';
         c.layoutRedo = true;
         c.layoutTries = 0;
