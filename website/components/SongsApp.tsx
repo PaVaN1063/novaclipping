@@ -27,7 +27,7 @@ type Clip = {
   safety: Check | null;
   platforms: string[] | null; // this clip's own choice (null = the page's)
 };
-type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null; left?: string[] }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; sound?: Sound; platforms: string[] };
+type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null; left?: string[] }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; sound?: Sound; platforms: string[]; times?: string[]; nextTime?: string };
 type Sound = 'off' | 'echo' | 'reverb' | 'hall' | 'dreamy';
 const SOUNDS: { id: Sound; label: string; hint: string }[] = [
   { id: 'off', label: 'Original', hint: 'The song as it is, no effect.' },
@@ -465,6 +465,12 @@ export default function SongsApp() {
             {s?.songs.map((x) => <option key={x.id} value={x.id}>{x.title || x.name}</option>)}
           </select>
         </div>
+        {s?.times?.length ? (
+          <div className="banner" role="note" style={{ margin: 0 }}>
+            🕒 Song clips post themselves at the best times for Indian viewers: <b>{s.times.join(' · ')}</b> (one song per time, every day).
+            Approve a clip and it takes the next free time{s.nextTime ? <> — right now that’s <b>{fmt(s.nextTime)}</b></> : null}.
+          </div>
+        ) : null}
         {shown.length === 0 ? (
           s ? <div className="empty"><p>Nothing here yet.</p></div> : <ClipGridSkeleton />
         ) : (
@@ -497,7 +503,7 @@ export default function SongsApp() {
                     <span className="st-title">{c.title}</span>
                   )}
                   <span className="hint">{songName(c.song.songId)}{c.duration ? ` · ${Math.round(c.duration)} s` : ''} · {
-                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.line ? 'In the posting plan' : `Made ${fmt(c.createdAt)}`}</span>
+                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `🕒 Posts ${fmt(c.scheduledFor)}` : c.status === 'ready' ? '🕒 Getting its best time…' : `Made ${fmt(c.createdAt)}`}</span>
                   <div className="st-actions">
                     {c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : c.watermarked !== true ? <span className="chip chip-warn">Adding watermark…</span> : null}
                     {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {p === 'youtube' ? 'YouTube' : 'Instagram'}</span>)}

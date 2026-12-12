@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { directLink } from '@/lib/links';
 import { newSong, scanSongDrive, SONGS_AT_ONCE, songsRunning } from '@/lib/songs';
+import { nextSongTime, SONG_TIMES } from '@/lib/song-times';
 import { readDb, SONG_SOUNDS, STORAGE_DIR, updateDb, type SongSound } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,8 @@ export async function GET() {
     autoRisk: db.songsAutoRisk === 'medium' ? 'medium' : 'low',
     sound: db.songsSound ?? 'dreamy',
     platforms: db.songsPlatforms ?? ['instagram'],
+    times: SONG_TIMES.map((t) => t.label),
+    nextTime: new Date(nextSongTime(db)).toISOString(),
   });
 }
 
