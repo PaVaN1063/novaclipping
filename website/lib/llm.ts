@@ -48,7 +48,12 @@ function parseJson(text: string): unknown {
 type Part = { text: string } | { file_data: { mime_type: string; file_uri: string } };
 
 /** One JSON answer. `video` (a Gemini file) is only used by Gemini; Groq gets the text alone. */
-export async function askJson<T>(db: Db, prompt: string, schema: object, opts: { video?: { uri: string; mimeType: string } | null; groqPrompt?: string; timeoutMs?: number } = {}): Promise<{ data: T; by: string }> {
+export async function askJson<T>(db: Db, prompt: string, schema: object, opts: { video?: { uri: string; mimeType: string } | null; groqPrompt?: string; timeoutMs?: number; prefer?: 'groq' } = {}): Promise<{ data: T; by: string }> {
+  // prefer: 'groq' = ask Groq first (keeps work off the Gemini free quota the clipping needs), Gemini only if Groq fails
+  if (opts.prefer === 'groq' && !opts.video) {
+    const first = await askJson<T>({ ...db, secrets: { ...db.secrets, gemini: { ...db.secrets.gemini, apiKey: '' } } } as Db, prompt, schema, { ...opts, prefer: undefined }).catch(() => null);
+    if (first) return first;
+  }
   const errors: string[] = [];
   const key = db.secrets.gemini.apiKey;
   if (key) {

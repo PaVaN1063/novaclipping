@@ -382,13 +382,13 @@ export const NARRATION_STYLES: NarrationStyle[] = ['auto', 'story', 'funny', 'lo
 export type NarrationPrefs = {
   when: 'silent' | 'always' | 'off'; // silent = only clips with (almost) no talking
   style: NarrationStyle;
-  voice: string; // Gemini voice, e.g. Leda (young female)
+  voice: string; // Nova voice: priya | ananya | meera (Indian English girl)
   gameVolume: number; // game sound under the voice, 0–1
   captions: boolean;
   since: string | null; // clips made after this get narrated (older ones are left alone)
 };
 export function defaultNarration(): NarrationPrefs {
-  return { when: 'silent', style: 'auto', voice: 'Leda', gameVolume: 0.3, captions: true, since: null };
+  return { when: 'silent', style: 'auto', voice: 'priya', gameVolume: 0.3, captions: true, since: null };
 }
 
 // Daily posting plan (India time): one clip an hour from startHour to endHour on
@@ -540,7 +540,43 @@ export type Db = {
   pauses?: { studio?: boolean; songs?: boolean }; // Settings → Clipping switches (Clean Cuts uses series.clipping)
   songsSound?: SongSound; // Songs page: echo / reverb on the song's audio in lyric clips (off by default)
   songsPlatforms?: Platform[]; // Songs page: where lyric clips go unless a clip has its own choice (Instagram only by default)
+  songIdeas?: SongIdea[]; // Songs page: songs Nova suggests to clip (free to reuse: Creative Commons / NCS)
+  songIdeasCfg?: SongIdeasCfg;
 };
+
+// ---------- Songs page: daily song suggestions (only songs the uploader lets you reuse) --------------
+export type SongIdea = {
+  id: string;
+  videoId: string;
+  url: string;
+  title: string; // the YouTube video title
+  song: string; // the song's name
+  artist: string;
+  channel: string;
+  language: string; // code: en, te, hi …
+  languageName: string;
+  licence: 'cc-by' | 'ncs';
+  licenceLabel: string;
+  credit: string; // goes into the clip descriptions
+  why: string;
+  views: number | null;
+  duration: number | null;
+  day: string; // India date it was suggested
+  createdAt: string;
+  status: 'new' | 'got' | 'dismissed';
+};
+export type SongIdeasCfg = {
+  languages: { code: string; name: string }[];
+  perDay: number;
+  lastDay: string | null; // India date of the last daily run
+  lastRunAt: string | null;
+  lastError: string | null;
+  lastBy: string | null;
+};
+export const defaultSongIdeasCfg = (): SongIdeasCfg => ({
+  languages: [{ code: 'en', name: 'English' }, { code: 'te', name: 'Telugu' }, { code: 'hi', name: 'Hindi' }],
+  perDay: 6, lastDay: null, lastRunAt: null, lastError: null, lastBy: null,
+});
 
 // ---------- Songs page: lyric clips from full video songs ----------------------------------
 /** The sound of the song in lyric clips: off = as it is, or an echo / reverb mix (lib/lyric-render.ts). */
@@ -559,7 +595,7 @@ export type Song = {
   driveFileId: string | null;
   channel: string | null;
   uploadId: string | null;
-  file: string | null; // the copy on the VM (kept 7 days for lyric fixes)
+  file: string | null; // the copy on the VM (deleted as soon as the clips are made)
   hasVideo: boolean;
   duration: number | null;
   state: 'waiting' | 'downloading' | 'listening' | 'making' | 'done' | 'failed' | 'removed';
@@ -581,6 +617,8 @@ export type Song = {
   startedAt?: string | null; // when Nova started on it (this try)
   doneAt: string | null;
   movedAt?: string | null; // its Drive file was moved out of Raw (to Clipped or Failed); back in Raw = a new song
+  driveLeft?: boolean; // clips are made but Nova could not delete the Drive file (it was moved to Clipped for you to delete)
+  driveDeleted?: boolean; // the Drive file was deleted for good after clipping
   at: string;
 };
 

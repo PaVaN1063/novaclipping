@@ -1,7 +1,7 @@
 // Google Drive through a service account (a robot Google account). You share
 // only the "Nova Clipping" folder with its email, so it sees nothing else.
-// Nova only lists, downloads, moves files and creates folders here — it never
-// deletes or changes your videos.
+// Nova lists, downloads, moves files and creates folders here. The only thing it ever
+// deletes is a song file in Songs / Raw, once its lyric clips are made (to save Drive space).
 import { createSign } from 'crypto';
 import { createWriteStream } from 'fs';
 import { Readable, Transform } from 'stream';
@@ -116,6 +116,17 @@ export async function download(fileId: string, dest: string, onBytes?: (n: numbe
   const counter = new Transform({ transform(c: Buffer, _e, cb) { n += c.length; onBytes?.(n); cb(null, c); } });
   await pipeline(Readable.fromWeb(r.body as import('stream/web').ReadableStream), counter, createWriteStream(dest));
   return n;
+}
+
+/** Delete a file for good (no trash). Only works when the robot account may delete it (owner, or a shared drive manager). */
+export async function deleteFile(fileId: string) {
+  const token = await tokenFor(await savedKey());
+  const r = await fetch(`${API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
+  if (r.status === 404) return; // already gone
+  if (!r.ok) {
+    const j = (await r.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(`Drive did not delete it (${r.status})${j.error?.message ? `: ${j.error.message}` : ''}`);
+  }
 }
 
 /** Check a key works and can see the folder (used when saving it). */

@@ -7,6 +7,7 @@ import { burnWatermark, cleanCopy, gaveUp, isWatermarked } from './watermark';
 import { getSettings } from './gallery';
 import { layoutWaiting, sideFiles } from './layout';
 import { checkClip, emptySafety, postable } from './safety';
+import { nextSongTime } from './song-times';
 import { randomBytes } from 'crypto';
 import { spawn } from 'child_process';
 import { createReadStream, promises as fs } from 'fs';
@@ -479,6 +480,7 @@ export async function runStudio() {
 
   // 4f) Songs page: lyric clips from full video songs (one song at a time, in the background)
   await import('./songs').then(({ runSongs }) => runSongs()).catch((e) => console.error('[nova-songs]', e));
+  void import('./song-ideas').then(({ runSongIdeasIfDue }) => runSongIdeasIfDue()).catch((e) => console.error('[nova-song-ideas]', e));
 
   // 4g) Clean Cuts: series episodes cut into parts while the VM is idle; weekend posting
   await import('./series').then(({ runSeries }) => runSeries()).catch((e) => console.error('[nova-series]', e));
@@ -508,6 +510,9 @@ export async function runStudio() {
   // 9) Previews (one per tick, so clipping keeps the CPU)
   await makeOnePreview().catch((e) => console.error('[nova-preview]', e));
 
+  // 9b) Lyric clips you approved post themselves at the next best time of day (1 PM, 7:30, 9, 10:30 PM)
+  await updateDb(scheduleReadySongs);
+
   // 10) Time rules
   const removeFiles: string[] = [];
   await updateDb((d) => {
@@ -530,8 +535,8 @@ export async function runStudio() {
         c.status = 'on_hold';
         c.statusAt = iso;
       }
-      // Posted more than 7 days ago: delete the files, keep the record.
-      if (c.status === 'posted' && c.postedAt && now - Date.parse(c.postedAt) > 7 * DAY) {
+      // Posted more than 7 days ago (lyric clips: right after posting): delete the files, keep the record.
+      if (c.status === 'posted' && c.postedAt && now - Date.parse(c.postedAt) > (c.song ? 0 : 7 * DAY)) {
         if (c.file) removeFiles.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1')); // + the narrator's untouched copy
         if (c.preview && c.preview !== c.file) removeFiles.push(c.preview);
         c.file = null;
@@ -751,6 +756,34 @@ export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: num
   return scheduleClip(d, c, opts.platforms?.length ? opts.platforms : d.studio.platforms, opts.at ?? null) ? null : 'Connect YouTube or Instagram in Settings first.';
 }
 
+/**
+ * When a lyric clip should go out: the next free best time, and never within 2 days of the
+ * other version of the same part (Telugu / Tinglish…), so the same song isn't posted twice in a row.
+ */
+function songTimeFor(d: Db, c: LibraryClip, skip: number[] = []): number {
+  let from = Date.now();
+  for (const x of d.library) {
+    if (x.id === c.id || x.song?.songId !== c.song?.songId || x.song?.part !== c.song?.part) continue;
+    const t = x.status === 'scheduled' && x.scheduledFor ? Date.parse(x.scheduledFor) : x.status === 'posted' && x.postedAt ? Date.parse(x.postedAt) : 0;
+    if (t) from = Math.max(from, t + 2 * DAY);
+  }
+  return nextSongTime(d, skip, from);
+}
+
+/** Approved lyric clips (status ready) are scheduled at their best time, one song clip per time slot. */
+export function scheduleReadySongs(d: Db) {
+  const picked: number[] = [];
+  const ready = d.library
+    .filter((c) => c.song && c.status === 'ready' && c.file && postable(c).ok)
+    .sort((a, b) => b.viralScore - a.viralScore || a.createdAt.localeCompare(b.createdAt));
+  for (const c of ready) {
+    if (!songPlatforms(d, c).length) continue;
+    const at = songTimeFor(d, c, picked);
+    c.line = null; // songs don't use the hourly posting plan any more
+    if (!postNow(d, c, { at })) picked.push(at);
+  }
+}
+
 /** Copyright / guidelines check for one clip, then apply the rules. */
 async function safetyOne() {
   const db = await readDb();
@@ -811,7 +844,8 @@ async function safetyOne() {
         // only when every chosen platform is at or under the risk you allowed (Songs page; low unless you chose more)
         const allow = d.songsAutoRisk === 'medium' ? ['low', 'medium'] : ['low'];
         const blocked = verdict === 'fail' || songPlatforms(d, x).some((p) => !allow.includes(x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk || 'high'));
-        if (!blocked && !postNow(d, x, { force: true })) x.autoPosted = true;
+        // not right now: at the next best time of day for songs (lib/song-times.ts)
+        if (!blocked && !postNow(d, x, { force: true, at: songTimeFor(d, x) })) x.autoPosted = true;
       }
       return;
     }
