@@ -41,7 +41,7 @@ export async function GET() {
   );
   return NextResponse.json({
     ok: true, songs, clips,
-    drive: { connected: !!db.secrets.drive.privateKey, lastScanAt: db.songsDrive?.lastScanAt || null, lastError: db.songsDrive?.lastError || null },
+    drive: { connected: !!db.secrets.drive.privateKey, lastScanAt: db.songsDrive?.lastScanAt || null, lastError: db.songsDrive?.lastError || null, left: (db.songs || []).filter((x) => x.driveLeft && x.state !== 'removed').map((x) => x.name).slice(0, 20) },
     gemini: !!db.secrets.gemini.apiKey,
     autoPost: !!db.songsAutoPost,
     autoRisk: db.songsAutoRisk === 'medium' ? 'medium' : 'low',

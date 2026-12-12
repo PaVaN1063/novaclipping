@@ -11,15 +11,19 @@
 //     around the screen and stay off faces (see lyric-render.ts). Words light up as they are sung.
 //  6. The clips wait for your OK on the Songs page, then join the posting plan, with the
 //     two versions of a part at least 2 days apart.
+//  7. Storage: as soon as the clips are made, the song file is deleted from the VM AND from
+//     Drive (for good). Posted lyric clips are deleted right after posting (lib/studio-engine.ts).
+//     Songs Nova suggested (lib/song-ideas.ts) get their credit line in the clip descriptions.
 import { promises as fs } from 'fs';
 import path from 'path';
 import { deleteGeminiFile, uploadToGemini } from './ai';
-import { children, download, findRoot, isFolder, isVideo, makeFolder, moveFile, type DriveItem } from './gdrive';
+import { children, deleteFile, download, findRoot, isFolder, isVideo, makeFolder, moveFile, type DriveItem } from './gdrive';
 import { askJson } from './llm';
 import { lookFor, renderLyricClip, run, styleFor } from './lyric-render';
 import { sendMail } from './mail';
 import { APP_URL } from './role';
 import { emptySafety } from './safety';
+import { creditFor } from './song-ideas';
 import { newId, readDb, SONG_MOODS, songPlatforms, STORAGE_DIR, updateDb, type Db, type LibraryClip, type Song, type SongLine, type SongMood, type SongPart } from './store';
 
 const SONG_DIR = path.join(STORAGE_DIR, 'songs');
@@ -27,7 +31,6 @@ const OUT_DIR = path.join(SONG_DIR, 'clips');
 const PARTS = 4;
 const MAX_CLIP = 60;
 const MAX_TRIES = 3;
-const KEEP_SOURCE = 7 * 86_400_000; // the song file stays 7 days so lyric fixes can re-make clips
 const SCAN_EVERY = 30 * 60_000;
 // Songs made at the same time (also while the Studio clips: song renders run at low priority).
 const SONG_PARALLEL = Math.max(1, Math.min(4, Number(process.env.SONG_PARALLEL) || 1));
@@ -255,7 +258,7 @@ async function titlesFor(song: Song, parts: SongPart[]) {
 
 async function makeClips(songId: string, only: number[] | null) {
   let song = (await readDb()).songs?.find((s) => s.id === songId);
-  if (!song?.file) throw new Error('The song file is gone (kept 7 days) — add the song again.');
+  if (!song?.file) throw new Error('The song file is gone (it is deleted right after clipping) — add the song again.');
   const work = path.join(SONG_DIR, `.work-${song.id}`);
   await fs.mkdir(work, { recursive: true });
   await fs.mkdir(OUT_DIR, { recursive: true });
@@ -279,6 +282,8 @@ async function makeClips(songId: string, only: number[] | null) {
     rendering = true;
     await setSong(song.id, { state: 'making', made: 0, total, style: styleFor(song.mood), step: `Making clip 1/${total}` });
     const words = await titlesFor(song, parts);
+    // a song from Nova's suggestions: its licence asks for credit in every clip
+    const credit = creditFor((await readDb()).songIdeas, song.name, song.title);
     let made = 0;
     for (let pi = 0; pi < parts.length; pi++) {
       const p = parts[pi];
@@ -310,7 +315,7 @@ async function makeClips(songId: string, only: number[] | null) {
           const clip: LibraryClip = {
             id: newId(), projectId: songsProject(d), jobId: '', studioJobId: '', index: 2000 + p.n * 10 + versions.indexOf(v),
             title: title.slice(0, 100),
-            description: (t?.description || `${song!.title || 'Song'} lyrics${song!.movie ? ` from ${song!.movie}` : ''}. Follow for daily lyric edits!`).slice(0, 2000),
+            description: `${t?.description || `${song!.title || 'Song'} lyrics${song!.movie ? ` from ${song!.movie}` : ''}. Follow for daily lyric edits!`}${credit ? `\n\n${credit}` : ''}`.slice(0, 2000),
             hashtags: (t?.hashtags || ['#lyrics', '#shorts', '#songlyrics']).map((h) => '#' + String(h).replace(/^#+/, '').replace(/[^\p{L}\p{N}_]/gu, '').toLowerCase()).filter((h) => h.length > 2).slice(0, 8),
             file: out, preview: null, size: st.size, duration: Math.round((p.end - p.start) * 10) / 10,
             viralScore: Math.max(60, 82 - (p.n - 1) * 4),
@@ -456,6 +461,27 @@ async function moveDriveFile(song: Song, to: 'clipped' | 'failed') {
   if (moved) await setSong(song.id, { movedAt: new Date().toISOString() });
 }
 
+/**
+ * The clips are made: delete the song from the VM and, for good, from Drive (saves space on both).
+ * If Drive refuses (the robot account may not delete files you own), the file goes to Songs / Clipped
+ * and the Songs page asks you to delete it there.
+ */
+async function removeSource(song: Song) {
+  if (song.file) {
+    await fs.unlink(song.file).catch(() => {});
+    await setSong(song.id, { file: null });
+  }
+  if (song.from !== 'drive' || !song.driveFileId) return;
+  try {
+    await deleteFile(song.driveFileId);
+    await setSong(song.id, { driveDeleted: true, driveLeft: false, movedAt: new Date().toISOString() });
+  } catch (e) {
+    console.error('[nova-songs] drive delete', e instanceof Error ? e.message : e);
+    await moveDriveFile(song, 'clipped');
+    await setSong(song.id, { driveLeft: true });
+  }
+}
+
 async function processSong(song: Song) {
   await setSong(song.id, { startedAt: new Date().toISOString(), doneAt: null });
   try {
@@ -470,11 +496,16 @@ async function processSong(song: Song) {
       await setSong(song.id, { file: dest });
     }
     await makeClips(song.id, null);
-    await moveDriveFile((await readDb()).songs!.find((s) => s.id === song.id)!, 'clipped');
+    await removeSource((await readDb()).songs!.find((s) => s.id === song.id)!);
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 300);
     const tries = song.tries + 1;
     await setSong(song.id, { state: 'failed', step: null, error: msg, tries });
+    if (tries >= MAX_TRIES) {
+      // gave up: the VM copy goes (the Drive file stays in Songs / Failed so you can try again)
+      const cur = (await readDb()).songs?.find((s) => s.id === song.id);
+      if (cur?.file) { await fs.unlink(cur.file).catch(() => {}); await setSong(song.id, { file: null }); }
+    }
     if (tries >= MAX_TRIES && song.from === 'drive') {
       await moveDriveFile(song, 'failed');
       void mailSafe(`Nova Clipping: song “${song.name}” failed`, `Nova tried 3 times to make lyric clips of “${song.name}” and moved it to Songs / Failed in Drive.\n\nLast error: ${msg}\n\n${APP_URL}/songs`);
@@ -533,9 +564,9 @@ async function songTick() {
   const db = await readDb();
   if (!db.pauses?.songs) void scanSongDrive().catch(() => {});
   const songs = db.songs || [];
-  // Old song files go after 7 days (lyric fixes need them until then).
+  // Song files left on the VM from before (they used to stay 7 days): finished songs don't keep them.
   for (const s of songs) {
-    if (s.file && s.state === 'done' && s.doneAt && Date.now() - Date.parse(s.doneAt) > KEEP_SOURCE && !s.redo.length) {
+    if (s.file && s.state === 'done' && !s.redo.length && !running.has(s.id)) {
       await fs.unlink(s.file).catch(() => {});
       await setSong(s.id, { file: null });
     }
