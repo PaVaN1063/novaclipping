@@ -37,7 +37,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (body?.action === 'lyrics') {
       const p = s.parts.find((x) => x.n === body.part);
       if (!p) return 'Part not found.';
-      if (!s.file) return 'The song file was cleaned up (after 7 days), so this part can’t be made again.';
+      if (!s.file) return 'The song file is deleted right after clipping (to save space), so this part can’t be made again — add the song again to remake it.';
       if (['waiting', 'downloading', 'listening', 'making'].includes(s.state)) return 'Wait until the song is finished.';
       for (const l of body.lines || []) {
         if (!Number.isInteger(l.i) || l.i < p.first || l.i > p.last || !s.lines[l.i]) continue;

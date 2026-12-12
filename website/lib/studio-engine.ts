@@ -479,6 +479,7 @@ export async function runStudio() {
 
   // 4f) Songs page: lyric clips from full video songs (one song at a time, in the background)
   await import('./songs').then(({ runSongs }) => runSongs()).catch((e) => console.error('[nova-songs]', e));
+  void import('./song-ideas').then(({ runSongIdeasIfDue }) => runSongIdeasIfDue()).catch((e) => console.error('[nova-song-ideas]', e));
 
   // 4g) Clean Cuts: series episodes cut into parts while the VM is idle; weekend posting
   await import('./series').then(({ runSeries }) => runSeries()).catch((e) => console.error('[nova-series]', e));
@@ -530,8 +531,8 @@ export async function runStudio() {
         c.status = 'on_hold';
         c.statusAt = iso;
       }
-      // Posted more than 7 days ago: delete the files, keep the record.
-      if (c.status === 'posted' && c.postedAt && now - Date.parse(c.postedAt) > 7 * DAY) {
+      // Posted more than 7 days ago (lyric clips: right after posting): delete the files, keep the record.
+      if (c.status === 'posted' && c.postedAt && now - Date.parse(c.postedAt) > (c.song ? 0 : 7 * DAY)) {
         if (c.file) removeFiles.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1')); // + the narrator's untouched copy
         if (c.preview && c.preview !== c.file) removeFiles.push(c.preview);
         c.file = null;

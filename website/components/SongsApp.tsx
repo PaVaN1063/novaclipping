@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAsk } from './Ask';
 import { ClipGridSkeleton } from './Skeleton';
+import SongIdeas from './SongIdeas';
 
 type Line = { start: number; end: number; native: string; roman: string };
 type Part = { n: number; first: number; last: number; start: number; end: number };
@@ -26,7 +27,7 @@ type Clip = {
   safety: Check | null;
   platforms: string[] | null; // this clip's own choice (null = the page's)
 };
-type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; sound?: Sound; platforms: string[] };
+type State = { songs: Song[]; clips: Clip[]; drive: { connected: boolean; lastScanAt: string | null; lastError: string | null; left?: string[] }; gemini: boolean; autoPost: boolean; autoRisk: 'low' | 'medium'; sound?: Sound; platforms: string[] };
 type Sound = 'off' | 'echo' | 'reverb' | 'hall' | 'dreamy';
 const SOUNDS: { id: Sound; label: string; hint: string }[] = [
   { id: 'off', label: 'Original', hint: 'The song as it is, no effect.' },
@@ -268,6 +269,13 @@ export default function SongsApp() {
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
       {msg ? <div className="banner" role="status">{msg}</div> : null}
       {s && !s.gemini ? <div className="banner banner-warn">Add your Gemini key in <Link href="/settings#ai">Settings</Link> — Nova uses it to write the lyrics.</div> : null}
+      {s?.drive.left?.length ? (
+        <div className="banner banner-warn">
+          Clips are made, but Drive did not let Nova delete {s.drive.left.length === 1 ? 'this song' : `these ${s.drive.left.length} songs`} (the robot account can’t delete files you own): <b>{s.drive.left.join(', ')}</b>. They are in <b>Songs / Clipped</b> — delete them there and empty the Drive trash to free the space. Tip: use <b>Upload a song</b> instead, then nothing is stored in Drive.
+        </div>
+      ) : null}
+
+      <SongIdeas />
 
       {s ? (
         <section className="card">
@@ -327,7 +335,7 @@ export default function SongsApp() {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <p className="hint" style={{ margin: 0 }}>
-              Put full video songs in <b>Nova Clipping / Clipdose / Songs / Raw</b>. Nova checks every 30 minutes, makes one song at a time and moves it to <b>Clipped</b> when done (or <b>Failed</b> after 3 tries).
+              Put full video songs in <b>Nova Clipping / Clipdose / Songs / Raw</b>. Nova checks every 30 minutes and makes one song at a time. When its clips are made, the song is <b>deleted for good</b> from Drive and the VM (after 3 failed tries it goes to <b>Failed</b>). Uploading saves more space: nothing is kept in Drive.
             </p>
             {s?.drive.connected ? (
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -404,7 +412,7 @@ export default function SongsApp() {
 
                 {open[x.id] ? (
                   <div className="song-lyrics">
-                    {!x.canFix ? <p className="hint">The song file was cleaned up (kept 7 days), so parts can’t be made again.</p> : <p className="hint">Fix a wrong word, then press “Save &amp; make again” — only that part’s clips are re-made.</p>}
+                    {!x.canFix ? <p className="hint">The song file is deleted right after clipping (to save space), so parts can’t be re-made — add the song again if a lyric needs fixing.</p> : <p className="hint">Fix a wrong word, then press “Save &amp; make again” — only that part’s clips are re-made.</p>}
                     {x.parts.map((p) => (
                       <div key={p.n} className="song-part">
                         <div className="song-part-head">
