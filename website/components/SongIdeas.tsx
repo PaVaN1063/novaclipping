@@ -13,6 +13,19 @@ type View = { ideas: Idea[]; cfg: { languages: Lang[]; perDay: number; lastRunAt
 
 const fmt = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not yet';
 const mins = (s: number | null) => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+/** Suggestions grouped by the day they were made (newest first). */
+const days = (list: Idea[]): [string, Idea[]][] => {
+  const m = new Map<string, Idea[]>();
+  for (const i of [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) m.set(i.day, [...(m.get(i.day) || []), i]);
+  return Array.from(m.entries());
+};
+const dayLabel = (day: string) => {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const y = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() - 86_400_000));
+  if (day === today) return 'Today';
+  if (day === y) return 'Yesterday';
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+};
 const views = (n: number | null) => n ? (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n)) + ' views' : '';
 
 /** Songs page: songs Nova suggests (free to reuse) + which languages it searches. */
@@ -102,40 +115,56 @@ export default function SongIdeas() {
       </div>
 
       {list.length ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-          {list.map((i) => (
-            <div key={i.id} style={{ border: '1px solid var(--border)', borderRadius: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--surface-2)' }}>
-              <a href={i.url} target="_blank" rel="noreferrer" style={{ display: 'block', position: 'relative' }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`https://i.ytimg.com/vi/${i.videoId}/mqdefault.jpg`} alt="" loading="lazy" style={{ width: '100%', aspectRatio: '16/9', objectFit: 'cover', display: 'block' }} />
-                {i.duration ? <span className="chip" style={{ position: 'absolute', right: 8, bottom: 8, background: 'rgba(0,0,0,.7)', color: '#fff' }}>{mins(i.duration)}</span> : null}
-              </a>
-              <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <b style={{ fontSize: 15 }}>{i.song}</b>
-                  <span className="hint">{i.artist}{i.channel && i.channel !== i.artist ? ` · ${i.channel}` : ''}{i.views ? ` · ${views(i.views)}` : ''}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <span className="chip chip-accent">{i.languageName}</span>
-                  <span className="chip chip-ok" title="What the uploader marked on YouTube">{i.licenceLabel}</span>
-                </div>
-                {i.why ? <span className="hint">{i.why}</span> : null}
-                <code style={{ fontSize: 11.5, background: 'var(--surface)', padding: 8, borderRadius: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{i.credit}</code>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
-                  <a className="btn btn-ghost" href={i.url} target="_blank" rel="noreferrer">Open on YouTube</a>
-                  <button type="button" className="btn btn-ghost" onClick={() => copy(i)}>{copied === i.id ? 'Copied ✓' : 'Copy credit'}</button>
-                  {i.status === 'new'
-                    ? <button type="button" className="btn btn-primary" onClick={() => mark(i.id, 'got')}>I got it ✓</button>
-                    : <button type="button" className="btn btn-ghost" onClick={() => mark(i.id, 'new')}>Move back</button>}
-                  <button type="button" className="btn btn-ghost" onClick={() => mark(i.id, 'dismissed')}>Dismiss</button>
-                </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {days(list).map(([day, items], di) => (
+            <details key={day} open={di === 0} className="si-day">
+              <summary className="si-sum">
+                <b>{dayLabel(day)}</b>
+                <span className="hint">{items.length} song{items.length === 1 ? '' : 's'} · {Array.from(new Set(items.map((i) => i.languageName))).join(', ')}</span>
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 0 4px' }}>
+                {items.map((i) => (
+                  <details key={i.id} className="si-item">
+                    <summary className="si-sum">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={`https://i.ytimg.com/vi/${i.videoId}/default.jpg`} alt="" loading="lazy" style={{ width: 64, height: 48, objectFit: 'cover', borderRadius: 8, flex: 'none' }} />
+                      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+                        <b style={{ fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.song}</b>
+                        <span className="hint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.artist}{i.duration ? ` · ${mins(i.duration)}` : ''}{i.views ? ` · ${views(i.views)}` : ''}</span>
+                      </span>
+                      <span className="chip chip-accent">{i.languageName}</span>
+                      <span className="chip chip-ok">{i.licence === 'ncs' ? 'NCS' : 'CC BY'}</span>
+                    </summary>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 4px 6px' }}>
+                      <span className="hint">{i.licenceLabel}{i.channel && i.channel !== i.artist ? ` · uploaded by ${i.channel}` : ''}</span>
+                      {i.why ? <span className="hint">{i.why}</span> : null}
+                      <code style={{ fontSize: 11.5, background: 'var(--surface)', padding: 8, borderRadius: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{i.credit}</code>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <a className="btn btn-ghost" href={i.url} target="_blank" rel="noreferrer">Open on YouTube</a>
+                        <button type="button" className="btn btn-ghost" onClick={() => copy(i)}>{copied === i.id ? 'Copied ✓' : 'Copy credit'}</button>
+                        {i.status === 'new'
+                          ? <button type="button" className="btn btn-primary" onClick={() => mark(i.id, 'got')}>I got it ✓</button>
+                          : <button type="button" className="btn btn-ghost" onClick={() => mark(i.id, 'new')}>Move back</button>}
+                        <button type="button" className="btn btn-ghost" onClick={() => mark(i.id, 'dismissed')}>Dismiss</button>
+                      </div>
+                    </div>
+                  </details>
+                ))}
               </div>
-            </div>
+            </details>
           ))}
         </div>
       ) : (
         <div className="empty"><p>{showGot ? 'Mark songs with “I got it” after you download them.' : `No new suggestions${v.cfg.lastDay ? '' : ' yet'} — Nova looks every morning at 7 AM, or press Find more now.`}</p></div>
       )}
+      <style>{`
+        .si-day, .si-item { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); padding: 0 12px; }
+        .si-item { background: var(--surface); }
+        .si-sum { display: flex; align-items: center; gap: 10px; padding: 10px 0; cursor: pointer; list-style: none; }
+        .si-sum::-webkit-details-marker { display: none; }
+        .si-sum::after { content: '▸'; margin-left: auto; color: var(--soft); transition: transform .15s; }
+        details[open] > .si-sum::after { transform: rotate(90deg); }
+      `}</style>
       <span className="hint">Last search: {fmt(v.cfg.lastRunAt)}. A licence on YouTube is what the uploader says — Nova filters the obvious fakes, but always keep the credit line and skip anything that looks like a film song.</span>
     </section>
   );
