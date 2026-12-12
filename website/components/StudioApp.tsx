@@ -14,7 +14,7 @@ type Clip = {
   id: string; projectId: string; title: string; description: string; hashtags: string[];
   duration: number | null; viralScore: number; currentScore: number; status: Status;
   createdAt: string; scheduledFor: string | null; postedAt: string | null; postedTo: string[]; autoPosted: boolean;
-  preview: string | null; download: string | null; original: string | null; watermarked: boolean | null; layout?: string | null; layoutPhoto?: string | null; layoutError?: string | null; layoutText?: string | null;
+  preview: string | null; download: string | null; original: string | null; watermarked: boolean | null; layout?: string | null; layoutPhoto?: string | null; layoutError?: string | null; layoutText?: string | null; narration?: string | null;
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
   autoPending: boolean; confirmCode: string | null; size: number;
   montage?: { moments: number; labels: string[] } | null;
@@ -560,7 +560,7 @@ export default function StudioApp() {
                   {(c.layoutText !== undefined ? c.layoutText : layoutText(c.layout)) ? <span className="hint" style={{ fontWeight: 600 }}>{c.layoutText !== undefined ? c.layoutText : layoutText(c.layout)}</span> : null}
                   {c.layoutError && (c.layout === 'failed' || c.layout === 'pending') ? <span className="hint">Reason: {c.layoutError}</span> : null}
                   {c.layout === 'done' && c.layoutPhoto ? <span className="hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{c.layoutPhoto.startsWith('v:') ? <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(c.layoutPhoto.slice(2))}`} muted playsInline preload="metadata" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} /> : <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} />}Character used</span> : null}
-                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working' ? (
+                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && ((c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working') || !['done', 'pending', 'working'].includes(String(c.narration || ''))) ? (
                     <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => act(c.id, 'character')}>🎮 Add character</button>
                   ) : null}
                   {c.status !== 'deleted' && c.status !== 'posted' ? (
