@@ -39,7 +39,8 @@ const isStudio = (c: LibraryClip) => !!c.file && path.resolve(c.file).startsWith
 /** A clip from your Google Drive "My game" folder (or a montage of such a video): these get the face cam. */
 export function isMyGame(db: Db, c: LibraryClip) {
   const j = db.jobs.find((x) => x.id === c.jobId);
-  return !!j?.drive && j.drive.owner === 'own' && !c.song && !c.episode;
+  // the face cam goes on montages only (single clips are montage material, not posted)
+  return !!j?.drive && j.drive.owner === 'own' && !c.song && !c.episode && !!c.montage;
 }
 
 /** True while a clip must wait for its layout (so nothing previews, checks or posts it half done). */

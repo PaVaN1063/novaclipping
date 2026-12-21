@@ -40,6 +40,8 @@ RUN if [ "$GPU" != "1" ]; then \
 # on the CPU. So the GPU build writes onnxruntime-gpu again on top (same
 # version, from the lock) and fails unless the CUDA provider is compiled in.
 # get_available_providers() lists what the build has, no GPU needed at build time.
+# mediapipe 0.10.15 (the oldest still published for ARM) still says numpy<2 but works with numpy 2
+# (tested): pip check may report only that line; anything else still fails the build.
 RUN if [ "$GPU" = "1" ]; then LOCK=requirements-gpu.lock; else LOCK=requirements-cpu.lock; fi \
  && pip install --no-cache-dir --no-deps -r "$LOCK" \
  && if [ "$GPU" = "1" ]; then \
@@ -47,7 +49,9 @@ RUN if [ "$GPU" = "1" ]; then LOCK=requirements-gpu.lock; else LOCK=requirements
         "$(grep -E '^onnxruntime-gpu==' requirements-gpu.lock)" \
       && python -c "import onnxruntime as o, sys; p = o.get_available_providers(); print('onnxruntime providers:', p); sys.exit('CUDAExecutionProvider' not in p)"; \
     fi \
- && pip check \
+ && { pip check > /tmp/pip-check.txt 2>&1 || true; } \
+ && cat /tmp/pip-check.txt \
+ && ! grep -v -e '^No broken requirements found' -e '^mediapipe 0\.10\.15 has requirement numpy<2' /tmp/pip-check.txt | grep -q . \
  && pip install --no-index --no-deps -q -r requirements.txt -r requirements-billing.txt
 
 # osrender (osrender/, Rust): renders a reframed clip in one pass on the GPU

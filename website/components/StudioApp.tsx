@@ -117,7 +117,7 @@ export default function StudioApp() {
   const [err, setErr] = useState('');
   const [project, setProject] = useState<string>('all');
   const [tab, setTab] = useState('needs');
-  const [kind, setKind] = useState<'all' | 'clips' | 'montages'>('all');
+  const [kind, setKind] = useState<'all' | 'clips' | 'montages'>('montages');
   const [jobTab, setJobTab] = useState<'success' | 'failed' | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [newName, setNewName] = useState('');
@@ -589,21 +589,23 @@ export default function StudioApp() {
                     </div>
                   ) : null}
 
-                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) ? (
+                  {!c.montage && !c.postedTo.length ? <span className="hint">🧩 Montage material — single clips aren’t posted; the montages from this video are.</span> : null}
+                  {c.montage && ['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) ? (
                     <input className="input" type="datetime-local" style={{ minHeight: 36, fontSize: 13 }} value={when[c.id] || ''}
                       onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Leave empty to post within minutes (5 minutes after the previous post)" />
                   ) : null}
 
                   <div className="st-actions">
-                    {c.status === 'confirm' || c.status === 'ready' ? (
+                    {c.montage && c.status === 'ready' ? <span className="chip chip-ok">Ready — daily plan</span> : null}
+                    {c.montage && (c.status === 'confirm' || c.status === 'ready') ? (
                       <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'post', { at: when[c.id] ? new Date(when[c.id]).toISOString() : null })}>
                         {when[c.id] ? 'Schedule' : 'Post now'}
                       </button>
                     ) : null}
-                    {c.status === 'approval' || c.status === 'on_hold' ? (
+                    {c.montage && (c.status === 'approval' || c.status === 'on_hold') ? (
                       <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'approve')}>Approve</button>
                     ) : null}
-                    {c.status === 'approval' || c.status === 'confirm' || c.status === 'ready' ? (
+                    {c.montage && (c.status === 'approval' || c.status === 'confirm' || c.status === 'ready') ? (
                       <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'hold')}>Hold</button>
                     ) : null}
                     {c.download ? <a className="btn btn-ghost" href={c.download}>Download</a> : null}
