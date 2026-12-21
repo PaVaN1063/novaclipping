@@ -121,9 +121,8 @@ export function readiness(s: Script, chars: Character[], recordings: VoiceClip[]
   const missing: string[] = [];
   const byId = new Map(chars.map((c) => [c.id, c]));
   const v = { ...DEFAULT_VOICES, ...(s.voices || {}) };
-  if (s.status !== 'saved') missing.push('Press Save so the AI picks the cast');
   const uncast = Array.from(new Set(s.lines.filter((l) => !l.who || (l.who !== NARRATOR && !byId.has(l.who))).map((l) => l.name)));
-  for (const n of uncast) missing.push(`Missing character: ${n} (add them in Gallery → Faceless)`);
+  for (const n of uncast) missing.push(`Missing character: ${n} (add them in Gallery → Faceless and press Refresh, or press Save to let the AI pick one)`);
   const needs = { female: false, male: false };
   for (const l of s.lines) {
     if (l.who === NARRATOR) { needs.female = true; continue; }
@@ -328,6 +327,25 @@ Story: ${s.title} — ${s.logline}`,
   s.savedAt = new Date().toISOString();
   await writeAll(all);
   return s;
+}
+
+/** "Refresh": every speaker without a character (or whose character was deleted) is matched again by name. */
+export async function refreshScripts(): Promise<{ scripts: number; matched: number }> {
+  const all = await readAll();
+  const chars = (await listCharacters()).filter((c) => c.group !== 'background');
+  const ids = new Set(chars.map((c) => c.id));
+  let matched = 0;
+  for (const s of all) {
+    for (const l of s.lines) {
+      if (l.who === NARRATOR || (l.who && ids.has(l.who))) continue;
+      const who = match(l.name, chars);
+      if (who && who !== l.who) { l.who = who; if (who !== NARRATOR) l.name = chars.find((c) => c.id === who)!.name; matched++; }
+      else if (l.who && !ids.has(l.who)) l.who = ''; // its character was deleted
+    }
+    s.cast = castOf(s.lines);
+  }
+  await writeAll(all);
+  return { scripts: all.length, matched };
 }
 
 export async function deleteScript(id: string) {

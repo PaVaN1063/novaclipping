@@ -107,6 +107,17 @@ export default function ScriptsApp() {
     try { setD(await call<Data>({ action: 'build', id: s.id })); setMsg('Building the video… you can leave this page; it shows up in Studio when it’s done.'); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
 
+  async function refresh() {
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      const j = await call<Data & { refreshed?: { scripts: number; matched: number } }>({ action: 'refresh' });
+      setD(j);
+      const r = j.refreshed;
+      const ready = j.scripts.filter((x) => x.readiness.ready).length;
+      setMsg(`Checked ${r?.scripts ?? j.scripts.length} scripts against ${j.characters.length} characters${r?.matched ? ` — ${r.matched} line${r.matched === 1 ? '' : 's'} got their character` : ''}. ${ready} ready to build.`);
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
   async function del(s: Script) {
     if (!(await ask({ title: 'Delete this script?', text: s.title, ok: 'Delete' }))) return;
     setBusy(true);
@@ -125,6 +136,7 @@ export default function ScriptsApp() {
           <h1 className="display">Scripts</h1>
           <p className="muted">A new story script for your faceless series every morning, written for your cast in Gallery → Faceless. Edit any line, ✨ to polish it, then Save — the AI picks who plays each part.</p>
         </div>
+        <button type="button" className="btn btn-ghost" disabled={busy || !d} onClick={refresh} title="Load the scripts again and look for new characters and pictures">{busy ? 'Checking…' : '🔄 Refresh'}</button>
       </div>
 
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
