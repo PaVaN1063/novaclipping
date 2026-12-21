@@ -143,7 +143,14 @@ async function writeScript(db: Db, c: LibraryClip, style: NarrationStyle, secs: 
 
 /** Gemini text-to-speech → a .wav file. */
 async function speak(key: string, text: string, voiceKey: string, how: string, out: string) {
-  const v = voiceDef(voiceKey);
+  return speakAs(key, text, voiceDef(voiceKey), how, out);
+}
+
+/**
+ * Gemini text-to-speech with any voice: `base` is the Gemini voice, `persona` who is speaking.
+ * Male voices get a deeper, warm delivery and keep more of their low end. Also used by the Scripts video builder.
+ */
+export async function speakAs(key: string, text: string, v: { base: string; persona: string; male?: boolean }, how: string, out: string) {
   const voice = v.base;
   const errors: string[] = [];
   for (const model of TTS_MODELS) {
@@ -154,7 +161,9 @@ async function speak(key: string, text: string, voiceKey: string, how: string, o
         body: JSON.stringify({
           contents: [{ parts: [{ text: [
             `Speaker: ${v.persona}`,
-            `Delivery: ${how}. Speak like a real person, not a robot or a news reader: natural Indian English intonation, relaxed natural pace (not rushed), soft, light and youthful tone (a young girl, not deep and not mature), gentle breaths between sentences. No harsh, shrill or shouting sounds.`,
+            v.male
+              ? `Delivery: ${how}. Speak like a real person in a movie scene, not a robot or a news reader: natural intonation, relaxed natural pace (not rushed), warm and clear male voice, small natural breaths. No shouting.`
+              : `Delivery: ${how}. Speak like a real person, not a robot or a news reader: natural Indian English intonation, relaxed natural pace (not rushed), soft, light and youthful tone (a young girl, not deep and not mature), gentle breaths between sentences. No harsh, shrill or shouting sounds.`,
             'Read exactly this transcript, word for word:',
             text,
           ].join('\n') }] }],
@@ -171,7 +180,7 @@ async function speak(key: string, text: string, voiceKey: string, how: string, o
       await fs.writeFile(pcm, Buffer.from(part.data, 'base64'));
       // Make it softer: no muddy bass, no harsh highs or "s" hiss, even loudness (pitch stays natural and young).
       const soft = [
-        'highpass=f=120', 'equalizer=f=200:t=q:w=1.2:g=-3', 'equalizer=f=3200:t=q:w=1.5:g=-2', 'equalizer=f=7000:t=q:w=2:g=-5', 'lowpass=f=11500',
+        v.male ? 'highpass=f=70' : 'highpass=f=120', v.male ? 'equalizer=f=200:t=q:w=1.2:g=-1' : 'equalizer=f=200:t=q:w=1.2:g=-3', 'equalizer=f=3200:t=q:w=1.5:g=-2', 'equalizer=f=7000:t=q:w=2:g=-5', 'lowpass=f=11500',
         'acompressor=threshold=-22dB:ratio=2.5:attack=15:release=250', 'loudnorm=I=-17:TP=-2.5:LRA=9',
       ].join(',');
       await run('ffmpeg', ['-y', '-f', 's16le', '-ar', String(rate), '-ac', '1', '-i', pcm, '-af', soft, '-ar', '24000', out], 60_000);
