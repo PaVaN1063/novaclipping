@@ -46,7 +46,29 @@ async function writeAll(list: Character[]) {
   await fs.rename(tmp, INDEX);
 }
 
+// Characters you confirmed in chat are added once (names, roles, looks, voices); you upload their pictures.
+const SEED_FLAG = path.join(ROOT, '.seeded-cast-1');
+const CONFIRMED: Omit<Character, 'id' | 'images' | 'createdAt'>[] = [
+  { name: 'Leo', group: 'main', voice: 'male', role: 'The underestimated hero: looks ordinary, turns out rich, kind or successful',
+    look: 'About 20, boyish face, messy dark-brown hair with a soft fringe, light freckles, hazel eyes, slim; plain black t-shirt, dark blue jeans, white sneakers, black watch; calm half-smile' },
+  { name: 'Victoria Hale', group: 'main', voice: 'female', role: 'The snob / ex-girlfriend: judges people by money, gets shocked at the end',
+    look: 'About 24, bold glamorous look: auburn hair in a sleek high ponytail, green eyes, winged eyeliner, red lipstick, gold hoops; fitted red knee-length dress, black heels, small black designer bag; smug smirk' },
+];
+async function seedOnce() {
+  if (await fs.stat(SEED_FLAG).catch(() => null)) return;
+  const list = await readAll();
+  for (const c of CONFIRMED) {
+    if (list.some((x) => x.name.toLowerCase() === c.name.toLowerCase())) continue;
+    const id = newId();
+    await fs.mkdir(path.join(ROOT, id), { recursive: true });
+    list.push({ id, ...c, images: [], createdAt: new Date().toISOString() });
+  }
+  await writeAll(list);
+  await fs.writeFile(SEED_FLAG, new Date().toISOString());
+}
+
 export async function listCharacters(): Promise<Character[]> {
+  await seedOnce();
   return (await readAll()).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || a.name.localeCompare(b.name));
 }
 
