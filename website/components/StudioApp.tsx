@@ -18,6 +18,7 @@ type Clip = {
   safety: { status: string; score: number | null; verdict: 'pass' | 'warn' | 'fail' | null; guidelines: number | null; copyright: number | null; reasons: string[]; source: string; by: string | null; override: boolean } | null;
   autoPending: boolean; confirmCode: string | null; size: number;
   montage?: { moments: number; labels: string[] } | null;
+  story?: { series: string; episode: string } | null;
 };
 const layoutText = (l?: string | null) => l === 'done' ? '🎮 Character on top ✓' : l === 'pending' || l === 'working' ? '🎮 Adding character on top…' : l === 'skipped' ? '🎮 No character on this clip — press Add character' : l === 'failed' ? '🎮 Character could not be added' : '';
 type Job = {
@@ -117,7 +118,9 @@ export default function StudioApp() {
   const [err, setErr] = useState('');
   const [project, setProject] = useState<string>('all');
   const [tab, setTab] = useState('needs');
-  const [kind, setKind] = useState<'all' | 'clips' | 'montages'>('montages');
+  const [kind, setKind] = useState<'all' | 'clips' | 'montages' | 'stories'>('montages');
+  // /studio?kind=stories (from Scripts → "waiting for your approval in Studio") opens the stories
+  useEffect(() => { const k = new URLSearchParams(window.location.search).get('kind'); if (k === 'stories' || k === 'all') { setKind(k); setTab('needs' as typeof tab); tabTouched.current = true; } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [jobTab, setJobTab] = useState<'success' | 'failed' | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [newName, setNewName] = useState('');
@@ -218,8 +221,9 @@ export default function StudioApp() {
   }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const montageCount = lib.filter((c) => c.montage && c.status !== 'deleted').length;
+  const storyCount = lib.filter((c) => c.story && c.status !== 'deleted').length;
   const shown = lib.filter((c) => TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
-    .filter((c) => (kind === 'all' ? true : kind === 'montages' ? !!c.montage : !c.montage))
+    .filter((c) => (kind === 'all' ? true : kind === 'montages' ? !!c.montage : kind === 'stories' ? !!c.story : !c.montage && !c.story))
     .sort((a, b) => (tab === 'all' ? b.createdAt.localeCompare(a.createdAt) : b.currentScore - a.currentScore));
   const shownBytes = shown.reduce((n, c) => n + (c.size || 0), 0);
   const deletable = (c: Clip) => ['posted', 'on_hold', 'ready', 'approval', 'confirm', 'scheduled'].includes(c.status);
@@ -501,11 +505,11 @@ export default function StudioApp() {
             </button>
           ))}
         </div>
-        {montageCount ? (
+        {montageCount || storyCount ? (
           <div className="st-kind" role="group" aria-label="Show">
-            {(['all', 'clips', 'montages'] as const).map((k) => (
+            {(['all', 'clips', 'montages', 'stories'] as const).filter((k) => k !== 'stories' || storyCount).map((k) => (
               <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
-                {k === 'all' ? 'All' : k === 'clips' ? 'Clips' : `🎬 Montages · ${montageCount}`}
+                {k === 'all' ? 'All' : k === 'clips' ? 'Clips' : k === 'stories' ? `🎭 Stories · ${storyCount}` : `🎬 Montages · ${montageCount}`}
               </button>
             ))}
           </div>
@@ -589,23 +593,24 @@ export default function StudioApp() {
                     </div>
                   ) : null}
 
-                  {!c.montage && !c.postedTo.length ? <span className="hint">🧩 Montage material — single clips aren’t posted; the montages from this video are.</span> : null}
-                  {c.montage && ['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) ? (
+                  {c.story ? <span className="st-montage">🎭 Story · {c.story.episode}</span> : null}
+                  {!c.montage && !c.story && !c.postedTo.length ? <span className="hint">🧩 Montage material — single clips aren’t posted; the montages from this video are.</span> : null}
+                  {(c.montage || c.story) && ['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) ? (
                     <input className="input" type="datetime-local" style={{ minHeight: 36, fontSize: 13 }} value={when[c.id] || ''}
                       onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Leave empty to post within minutes (5 minutes after the previous post)" />
                   ) : null}
 
                   <div className="st-actions">
-                    {c.montage && c.status === 'ready' ? <span className="chip chip-ok">Ready — daily plan</span> : null}
-                    {c.montage && (c.status === 'confirm' || c.status === 'ready') ? (
+                    {(c.montage || c.story) && c.status === 'ready' ? <span className="chip chip-ok">Ready — daily plan</span> : null}
+                    {(c.montage || c.story) && (c.status === 'confirm' || c.status === 'ready') ? (
                       <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'post', { at: when[c.id] ? new Date(when[c.id]).toISOString() : null })}>
                         {when[c.id] ? 'Schedule' : 'Post now'}
                       </button>
                     ) : null}
-                    {c.montage && (c.status === 'approval' || c.status === 'on_hold') ? (
+                    {(c.montage || c.story) && (c.status === 'approval' || c.status === 'on_hold') ? (
                       <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'approve')}>Approve</button>
                     ) : null}
-                    {c.montage && (c.status === 'approval' || c.status === 'confirm' || c.status === 'ready') ? (
+                    {(c.montage || c.story) && (c.status === 'approval' || c.status === 'confirm' || c.status === 'ready') ? (
                       <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'hold')}>Hold</button>
                     ) : null}
                     {c.download ? <a className="btn btn-ghost" href={c.download}>Download</a> : null}

@@ -498,6 +498,8 @@ export async function runStudio() {
   // In the background: the AI can take a minute and must not hold up posting. (The old Ideas emails were replaced by Scripts.)
   void import('./scripts').then(({ runScriptsIfDue }) => runScriptsIfDue()).catch((e) => console.error('[nova-scripts]', e));
   void import('./categories').then(({ runCategoriesIfDue }) => runCategoriesIfDue()).catch((e) => console.error('[nova-categories]', e));
+  // Scripts → Build video (after your approval): one story video at a time, in the background.
+  void import('./story-build').then(({ runStoryBuilds }) => runStoryBuilds()).catch((e) => console.error('[nova-story]', e));
   // Nova AI: daily research + Auto-pilot picks (campaigns were removed in Dec 2026).
   void import('./nova-ai').then(({ runNovaAiIfDue }) => runNovaAiIfDue()).catch((e) => console.error('[nova-ai]', e));
 
