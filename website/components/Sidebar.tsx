@@ -9,9 +9,9 @@ import { AskProvider } from './Ask';
 import Splash from './Splash';
 import { IconCalendar, IconGrid, IconLibrary, IconLogout, IconMenu, IconPanel, IconScissors, IconSettings, IconX, NovaMark } from './Icons';
 
-const IconBulb = () => (
+const IconScript = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z" />
+    <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z" /><path d="M14 3v5h5M8.5 12.5h7M8.5 16h4.5" />
   </svg>
 );
 const IconTag = () => (
@@ -52,7 +52,7 @@ const links: { href: string; label: string; icon: ReactNode }[] = [
   { href: '/songs', label: 'Songs', icon: <IconMusic /> },
   { href: '/library', label: 'Library', icon: <IconLibrary /> },
   { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
-  { href: '/ideas', label: 'Ideas', icon: <IconBulb /> },
+  { href: '/scripts', label: 'Scripts', icon: <IconScript /> },
   { href: '/settings', label: 'Settings', icon: <IconSettings /> },
 ];
 
