@@ -244,7 +244,15 @@ export async function writeScript(auto: boolean, idea = ''): Promise<Script> {
   const chars = await listCharacters();
   const past = (await readAll()).slice(0, 20).map((s) => `- ${s.title}`).join('\n');
   const prompt = `You write scripts for a faceless animated YouTube Shorts / Instagram Reels story series (Pixar-like 3D characters, English, Western setting).
-The same cast appears in standalone episodes. Style of the channel: short emotional stories with a twist — someone is judged or underestimated (by money, looks, job, age) and the ending reveals the truth (the "poor" man owns the place, the quiet kid is the hero, kindness wins). Clean, family friendly, no real brands or people.
+The same cast appears in standalone episodes. Clean, family friendly, no real brands or people.
+
+THE SERIES RULE — every episode is a Leo episode:
+- Leo is the hero of EVERY episode. He is secretly very rich and successful (owns buildings, companies, hotels, the car brand, the restaurant…), but he looks simple and ordinary (plain t-shirt, jeans, sometimes a delivery jacket) and he is humble, calm and kind. He never brags.
+- Someone underestimates, mocks or is rude to Leo or to a kind person (by money, looks, job or age), or someone needs help.
+- Leo stays calm and polite. He does not argue or show off.
+- The ending ALWAYS surprises everyone with Leo: the reveal shows who he really is (a manager, boss, staff member or document reveals he is the owner / the rich one / the person behind the help), or Leo quietly does something only a very rich person could do. The rude people are shocked; the kind people are rewarded.
+- Leo's last line is short, calm and classy — never mean (e.g. "Enjoy the fifth floor.").
+- Vary the place and situation every episode (showroom, restaurant, hotel, airport, office, hospital, school, shop, party, street…) and who he meets, so episodes never feel the same.
 
 The cast (use these exact names; pick 2–5 who fit the story; girls are voiced by one female voice and boys by one male voice):
 ${cast.map((c) => `- ${c.name}: ${c.role || 'no description'} (${c.voice === 'none' ? 'no voice' : `${c.voice} voice`})`).join('\n')}
@@ -256,8 +264,8 @@ ${past || '(none yet)'}
 Write ONE episode, 45–70 seconds when spoken (about 110–170 words in total):
 - title: a scroll-stopping Short title (under 60 characters)
 - logline: one sentence on what happens
-- lines: 10–18 lines in order. speaker = a cast name or "Narrator". emotion = one word for how it is said (calm, smug, shocked, crying, angry, happy, whispering…). text = the spoken words only, short natural sentences, no stage directions in the text.
-The first line must hook in 2 seconds. The twist comes near the end. End with a short line that makes people comment or share.`;
+- lines: 10–18 lines in order. Leo must speak and must be in the reveal. speaker = a cast name or "Narrator". emotion = one word for how it is said (calm, smug, shocked, crying, angry, happy, whispering…). text = the spoken words only, short natural sentences, no stage directions in the text.
+The first line must hook in 2 seconds. The reveal about Leo comes near the end (last 25%). End with a short line that makes people comment or share.`;
   const { data, by } = await askJson<{ title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] }>(db, prompt, writeSchema, { prefer: 'groq' });
   const lines: ScriptLine[] = (data.lines || []).slice(0, 30).map((l) => {
     const name = text(l.speaker, 40) || 'Narrator';

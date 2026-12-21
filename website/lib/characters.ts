@@ -52,7 +52,7 @@ const SEED_FLAG = path.join(ROOT, '.seeded-cast-2');
 type Known = Omit<Character, 'id' | 'images' | 'createdAt'>;
 const CAST: Known[] = [
   // ---- main characters
-  { name: 'Leo', group: 'main', voice: 'male', role: 'The underestimated hero: looks ordinary, turns out rich, kind or successful',
+  { name: 'Leo', group: 'main', voice: 'male', role: 'The hero of every episode: secretly very rich and successful, but looks simple and is humble, calm and kind; the ending always reveals who he really is',
     look: 'About 20, boyish face, messy dark-brown hair with a soft fringe, light freckles, hazel eyes, slim; plain black t-shirt, dark blue jeans, white sneakers, black watch; calm half-smile' },
   { name: 'Victoria Hale', group: 'main', voice: 'female', role: 'The snob / ex-girlfriend: judges people by money, gets shocked at the end',
     look: 'About 24, bold glamorous look: auburn hair in a sleek high ponytail, green eyes, winged eyeliner, red lipstick, gold hoops; fitted red knee-length dress, black heels, small black designer bag; smug smirk' },
