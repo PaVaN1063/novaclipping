@@ -46,33 +46,64 @@ async function writeAll(list: Character[]) {
   await fs.rename(tmp, INDEX);
 }
 
-// Characters you confirmed in chat: their name, role, look and voice (added once).
-const SEED_FLAG = path.join(ROOT, '.seeded-cast-1');
+// The series cast: name, group, role, look and voice. Added once (missing names only); you upload the pictures.
+// Your edits on the site are kept: a character that already exists is never changed from here.
+const SEED_FLAG = path.join(ROOT, '.seeded-cast-2');
 type Known = Omit<Character, 'id' | 'images' | 'createdAt'>;
-const CONFIRMED: Known[] = [
+const CAST: Known[] = [
+  // ---- main characters
   { name: 'Leo', group: 'main', voice: 'male', role: 'The underestimated hero: looks ordinary, turns out rich, kind or successful',
     look: 'About 20, boyish face, messy dark-brown hair with a soft fringe, light freckles, hazel eyes, slim; plain black t-shirt, dark blue jeans, white sneakers, black watch; calm half-smile' },
   { name: 'Victoria Hale', group: 'main', voice: 'female', role: 'The snob / ex-girlfriend: judges people by money, gets shocked at the end',
     look: 'About 24, bold glamorous look: auburn hair in a sleek high ponytail, green eyes, winged eyeliner, red lipstick, gold hoops; fitted red knee-length dress, black heels, small black designer bag; smug smirk' },
-];
-// The rest of the planned cast: used when their pictures are imported (see below).
-const PLANNED: Known[] = [
   { name: 'Brad Sterling', group: 'main', voice: 'male', role: 'The show-off: flexes cars, keys and watches, always gets embarrassed',
     look: 'About 26, swept-back light-brown hair, tanned; dark green polo with the collar up, beige chinos, brown loafers, silver watch, aviator sunglasses on his shirt; cocky grin' },
-  { name: 'Richard Blake', group: 'main', voice: 'male', role: 'Rich but lonely businessman, sometimes the secret owner', look: '' },
-  { name: 'Meera', group: 'main', voice: 'female', role: 'The kind heroine: simple life, rich in love, quietly strong', look: '' },
-  { name: 'Ethan', group: 'main', voice: 'male', role: 'Meera’s loving husband: big heart, simple job', look: '' },
-  { name: 'Lily', group: 'main', voice: 'female', role: 'Meera and Ethan’s little daughter', look: '' },
-  { name: 'Max', group: 'main', voice: 'male', role: 'Meera and Ethan’s little son', look: '' },
-  { name: 'Grandma Rose', group: 'main', voice: 'female', role: 'The hidden-rich grandma: looks simple, owns the store or company', look: '' },
-  { name: 'Mr. Hayes', group: 'npc', voice: 'male', role: 'Building / hotel manager who does the reveals', look: '' },
-  { name: 'Chloe', group: 'npc', voice: 'female', role: 'Rude salesgirl / receptionist', look: '' },
-  { name: 'Officer Mike', group: 'npc', voice: 'male', role: 'Security guard / police', look: '' },
+  { name: 'Meera', group: 'main', voice: 'female', role: 'The kind heroine: simple life, rich in love, quietly strong',
+    look: 'About 28, warm brown skin, long wavy black hair, gentle brown eyes; purple top under a soft cream cardigan, dark trousers, simple gold bangles, flat shoes; soft warm smile' },
+  { name: 'Richard Blake', group: 'main', voice: 'male', role: 'Rich but lonely businessman: success without happiness, sometimes the secret owner',
+    look: 'About 45, slicked silver-grey hair, clean-shaven; sharp navy blue suit and tie, luxury watch, polished black shoes; tired eyes' },
+  { name: 'Ethan', group: 'main', voice: 'male', role: 'Meera’s loving husband: big heart, simple job',
+    look: 'About 32, tall, light-brown hair, short full beard, blue eyes; blue checked flannel shirt, jeans, work boots; warm smile' },
+  { name: 'Lily', group: 'main', voice: 'female', role: 'Meera and Ethan’s daughter: pure joy, runs to hug',
+    look: 'About 4, blonde pigtails, freckles, big blue eyes; pink dress, white sandals' },
+  { name: 'Max', group: 'main', voice: 'male', role: 'Meera and Ethan’s son: funny and loyal',
+    look: 'About 3, messy brown hair, chubby cheeks; light blue star-print pyjamas, bare feet or small slippers' },
+  { name: 'Grandma Rose', group: 'main', voice: 'female', role: 'The hidden-rich grandma: looks simple, owns the store or company',
+    look: 'About 70, white curly hair in a soft bun, round glasses, warm wrinkles; pastel yellow cardigan over a simple dress, comfy shoes, small handbag' },
+  { name: 'Nora Quinn', group: 'main', voice: 'female', role: 'Calm, powerful CEO: kind to the humble, strict with the rude',
+    look: 'About 35, sleek black bob haircut, sharp brown eyes; white tailored blazer and trousers, pearl earrings, slim watch; calm confident look' },
+  { name: 'Emma', group: 'main', voice: 'female', role: 'Spoiled rich girl: rude at first, learns a lesson',
+    look: 'About 19, long platinum-blonde hair with a headband, blue eyes; pink designer top, white skirt, sunglasses on her head, phone in hand; bored, spoiled look' },
+  { name: 'Sophie', group: 'main', voice: 'female', role: 'Friendly college girl: honest, helps others, the audience’s eyes',
+    look: 'About 20, light-brown hair in a messy bun, round glasses, freckles; oversized cozy sweater, jeans, sneakers, backpack; friendly smile' },
+  // ---- side characters (NPC)
+  { name: 'Mr. Hayes', group: 'npc', voice: 'male', role: 'Building / hotel manager: the classic reveal character ("Your penthouse is ready, sir")',
+    look: 'About 50, neat grey hair with grey temples, thin-framed glasses, clean-shaven; charcoal grey suit, white shirt, dark blue tie, name badge, tablet in hand; respectful smile' },
+  { name: 'Chloe', group: 'npc', voice: 'female', role: 'Rude salesgirl / receptionist: judges customers by their clothes',
+    look: 'About 24, sleek high ponytail, sharp makeup; black store uniform with a name badge, black flats; arms crossed, unimpressed look' },
+  { name: 'Grace', group: 'npc', voice: 'female', role: 'Caring nurse: kind, calm, always helps',
+    look: 'About 30, curly dark hair tied back, warm brown skin, kind eyes; light blue nurse scrubs, stethoscope around her neck, white shoes' },
+  { name: 'Mia', group: 'npc', voice: 'female', role: 'Hard-working waitress: tired but kind, often the one kindness is repaid to',
+    look: 'About 23, auburn hair in a braid, freckles; white blouse, black apron with a notepad, black trousers; tired but warm smile' },
+  { name: 'Officer Mike', group: 'npc', voice: 'male', role: 'Security guard / police officer',
+    look: 'About 40, broad build, short dark hair, light stubble; dark blue security or police uniform with a cap and badge; serious but fair look' },
+  { name: 'Sam', group: 'npc', voice: 'male', role: 'Friendly café owner',
+    look: 'About 35, short beard, rolled-up sleeves; checked shirt under a brown apron, towel over his shoulder; friendly grin' },
+  { name: 'Mrs. Parker', group: 'npc', voice: 'female', role: 'Gossiping neighbour',
+    look: 'About 55, short curly reddish hair, reading glasses on a chain; floral dress, cardigan, holding a watering can; nosy look' },
+  { name: 'Daniel', group: 'npc', voice: 'male', role: 'Office colleague / rude boss',
+    look: 'About 35, slicked-back dark hair; light blue shirt and striped tie, grey trousers, coffee cup in hand; arrogant look' },
+  { name: 'Tommy', group: 'npc', voice: 'male', role: 'Street kid: kindness stories, big heart',
+    look: 'About 10, messy brown hair, big eyes, small bandage on his cheek; worn grey hoodie, patched jeans, old sneakers; shy hopeful look' },
+  { name: 'Ms. Clara', group: 'npc', voice: 'female', role: 'Kind school teacher',
+    look: 'About 40, brown hair in a low bun, glasses; soft green cardigan over a blouse, long skirt, holding books; gentle smile' },
+  { name: 'Mr. Brown', group: 'npc', voice: 'male', role: 'Shopkeeper',
+    look: 'About 60, bald with a grey moustache; brown vest over a white shirt, rolled sleeves, reading glasses; friendly but tired look' },
 ];
 async function seedOnce() {
   if (await fs.stat(SEED_FLAG).catch(() => null)) return;
   const list = await readAll();
-  for (const c of CONFIRMED) {
+  for (const c of CAST) {
     if (list.some((x) => x.name.toLowerCase() === c.name.toLowerCase())) continue;
     const id = newId();
     await fs.mkdir(path.join(ROOT, id), { recursive: true });
@@ -119,7 +150,7 @@ async function importPictures() {
     const name = text(f.name, 40);
     let c = list.find((x) => x.name.toLowerCase() === name.toLowerCase());
     if (!c) {
-      const known = [...CONFIRMED, ...PLANNED].find((k) => k.name.toLowerCase() === name.toLowerCase());
+      const known = CAST.find((k) => k.name.toLowerCase() === name.toLowerCase());
       c = { id: newId(), name, group: known?.group || f.group, voice: known?.voice || 'none', role: known?.role || '', look: known?.look || '', images: [], createdAt: new Date().toISOString() };
       list.push(c);
     }
