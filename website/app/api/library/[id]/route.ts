@@ -30,6 +30,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const result = await updateDb((d) => {
     const c = d.library.find((x) => x.id === id);
     if (!c) return 'Clip not found.';
+    // Single Studio clips are montage material: only montages, lyric clips and stories are posted.
+    if ((action === 'post' || action === 'approve') && !c.montage && !c.song && !c.story && !c.postedTo.length) return 'Single clips aren’t posted any more — post the montages made from this video.';
     const now = new Date().toISOString();
     switch (action) {
       case 'remove':

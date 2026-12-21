@@ -371,6 +371,8 @@ export type LibraryClip = {
   narrationAt?: string | null;
   // A highlight montage (several best moments joined, with effects + sounds) instead of one clip
   montage?: { moments: number; labels: string[] } | null;
+  // An animated story episode (Stories studio): posted on story days, into its series playlist
+  story?: { series: string; episode: string } | null;
   // A lyric clip from the Songs page: which song, which part (1–4) and which version (te, te-en, hi, hi-en, en…)
   song?: { songId: string; part: number; version: string; label: string; platforms?: Platform[] } | null; // platforms: this clip's own choice
   // A part of a series episode from Clean Cuts (Instagram only, posted on the weekend days in order)
@@ -391,14 +393,14 @@ export function defaultNarration(): NarrationPrefs {
   return { when: 'silent', style: 'auto', voice: 'priya', gameVolume: 0.3, captions: true, since: null };
 }
 
-// Daily posting plan (India time): one clip an hour from startHour to endHour on
-// YouTube + Instagram. A few spare clips are kept as backups; when an hour has
-// nothing to post (no new clips, a clipping error) or a post fails, a backup
-// goes out every backupGapHours instead.
+// Daily posting plan (India time, lib/planner.ts): postsPerDay posts a day (1 by default) at the
+// best times for Indian viewers, on YouTube + Instagram. Each post is the best ready story,
+// montage or lyric clip — stories on storyDays, montages and songs taking turns on the others.
+// (startHour … mailedDay are from the old hourly plan and no longer used.)
 export type PlanSlot = {
-  key: string; // "2026-12-02 09" (India time) or "backup <iso>"
+  key: string; // "2026-12-02 19:30" (India time)
   at: string;
-  kind: 'normal' | 'backup' | 'empty';
+  kind: 'normal' | 'backup' | 'empty' | 'montage' | 'song' | 'story';
   libraryId: string | null;
   postClipId: string | null;
   title: string | null;
@@ -421,12 +423,14 @@ export type PostPlan = {
   modeSince: string | null;
   mailedDay: string | null; // "backups are going out" email (once a day)
   slots: PlanSlot[];
+  postsPerDay?: number; // 1–4 posts a day per platform (default 1)
+  storyDays?: number[]; // days for animated stories (0 = Sunday … 6); default Mon, Wed, Fri
 };
 export function defaultPlan(): PostPlan {
   return {
     enabled: true, platforms: ['youtube', 'instagram'], startHour: 9, endHour: 21, backupMax: 12, backupPerDay: 3,
     backupGapHours: 2, minScore: 50, lastSlot: null, lastBackupAt: null, needBackup: false, mode: 'normal', modeSince: null,
-    mailedDay: null, slots: [],
+    mailedDay: null, slots: [], postsPerDay: 1, storyDays: [1, 3, 5],
   };
 }
 
@@ -537,6 +541,7 @@ export type Db = {
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
   songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
   songsAutoRisk?: 'low' | 'medium'; // auto-post only when the check expects at most this: low = no claim, medium = a claim but not a block
+  cleanCutsRemoved?: boolean; // Clean Cuts' episode parts + storage were deleted (Dec 2026)
   pauses?: { studio?: boolean; songs?: boolean }; // Settings → Clipping switches (Clean Cuts uses series.clipping)
   songsSound?: SongSound; // Songs page: echo / reverb on the song's audio in lyric clips (off by default)
   songsPlatforms?: Platform[]; // Songs page: where lyric clips go unless a clip has its own choice (Instagram only by default)

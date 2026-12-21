@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useAsk } from './Ask';
+import FacelessCharacters from './FacelessCharacters';
 
 type Item = { id: string; kind: 'photos' | 'videos'; name: string; size: number; at: string };
 type Mouth = { x: number; y: number; w: number };
@@ -51,7 +52,7 @@ const readFile = (f: File) => new Promise<string>((ok, no) => { const r = new Fi
 export default function GalleryApp() {
   const ask = useAsk();
   const [d, setD] = useState<Data | null>(null);
-  const [tab, setTab] = useState<'photos' | 'videos'>('photos');
+  const [tab, setTab] = useState<'photos' | 'videos' | 'faceless'>('photos');
   const [enabled, setEnabled] = useState<boolean | null>(null); // the switch, until you press Save
   const [mouth, setMouth] = useState<{ id: string; x: number; y: number; w: number } | null>(null); // mouth being marked
   const [err, setErr] = useState('');
@@ -103,30 +104,30 @@ export default function GalleryApp() {
   }
 
   const dirty = !!d && enabled !== null && enabled !== d.settings.enabled;
-  const items = d ? (tab === 'photos' ? d.photos : d.videos) : [];
+  const items = d && tab !== 'faceless' ? (tab === 'photos' ? d.photos : d.videos) : [];
 
   return (
     <>
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">Gallery</h1>
-          <p className="muted">Your gamer layout pictures. Every Studio clip gets the next one covering its top at full width, with the gameplay below. The watermark sits at the bottom.</p>
+          <p className="muted">Nova Images and Nova Videos: the Nova face cam pictures for montages. Faceless: the characters of your animated story series.</p>
         </div>
       </div>
 
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
       {msg ? <div className="banner" role="status">{msg}</div> : null}
 
-      {enabled !== null ? (
+      {enabled !== null && tab !== 'faceless' ? (
         <section className="card">
           <div className="sg-settings">
             <div className="sg-setting">
-              <span className="sg-label">Gamer layout on Studio clips</span>
+              <span className="sg-label">Nova face cam on montages</span>
               <button type="button" role="switch" className="sg-switch" aria-checked={enabled} disabled={busy} onClick={() => setEnabled(!enabled)}>
-                {enabled ? 'On — your layout picture covers the top, gameplay below' : 'Off — clips only get the watermark at the bottom'}
+                {enabled ? 'On — the Nova face cam covers the top, gameplay below' : 'Off — montages only get the watermark'}
                 <span className="knob" aria-hidden />
               </button>
-              <span className="hint">Each new Studio clip takes the next picture from Photos, in turn. Older clips stay as they are. When the narrator speaks on a clip, the mouth you marked on the picture moves with the voice.</span>
+              <span className="hint">Each new montage from your Drive “My game” folder takes the next Nova picture or video, in turn. Older montages stay as they are.</span>
             </div>
           </div>
           <div className="sg-actions">
@@ -138,12 +139,14 @@ export default function GalleryApp() {
 
       <section className="card">
         <div className="gal-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'photos'} className={`btn ${tab === 'photos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('photos')}>📁 Photos{d ? ` (${d.photos.length})` : ''}</button>
-          <button type="button" role="tab" aria-selected={tab === 'videos'} className={`btn ${tab === 'videos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('videos')}>📁 Videos{d ? ` (${d.videos.length})` : ''}</button>
+          <button type="button" role="tab" aria-selected={tab === 'photos'} className={`btn ${tab === 'photos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('photos')}>📁 Nova Images{d ? ` (${d.photos.length})` : ''}</button>
+          <button type="button" role="tab" aria-selected={tab === 'videos'} className={`btn ${tab === 'videos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('videos')}>📁 Nova Videos{d ? ` (${d.videos.length})` : ''}</button>
+          <button type="button" role="tab" aria-selected={tab === 'faceless'} className={`btn ${tab === 'faceless' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('faceless')}>🎭 Faceless</button>
         </div>
+        {tab === 'faceless' ? <FacelessCharacters /> : <>
         <p className="hint">
           {tab === 'photos'
-            ? 'Your finished layout picture: the border with the gamer inside it. It covers the top of every Studio clip at full width. Use “Mark mouth” so she talks with the narration.'
+            ? 'Your finished layout picture: the border with the gamer inside it. It covers the top of each montage at full width. Use “Mark mouth” so she can talk with a voice.'
             : 'Character videos up to 60 MB (MP4, WebM or MOV). They play looped on top of the clips; videos are used before photos.'}
         </p>
         <div className="sg-actions">
@@ -181,6 +184,7 @@ export default function GalleryApp() {
             </figure>
           ))}
         </div>
+        </>}
       </section>
     </>
   );

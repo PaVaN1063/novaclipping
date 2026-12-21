@@ -1,8 +1,9 @@
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAsk } from './Ask';
+import KeywordsApp from './KeywordsApp';
 
 type Kind = 'trending' | 'cc' | 'approved';
 type Cand = {
@@ -11,126 +12,20 @@ type Cand = {
   status: 'new' | 'clipping' | 'skipped'; jobId: string | null; foundAt: string;
   job: { status: string; progress: number; clipCount: number; position: number | null; stage: string | null } | null;
 };
-type Camp = {
-  id: string; name: string; platform: string; url: string; footage: string[]; clipped: string[]; brief: string;
-  hashtags: string; disclosure: string; rate: string; active: boolean; createdAt: string; clips: number; posted: number;
-  overlayAt?: string | null; overlayPos?: string; overlaySize?: number;
-  cr?: { status: string; org: string; budgetCents: number; spentCents: number; creators: number; views: number; rates: { platform: string; rate: number; min: number; max: number; budget?: number }[]; checkedAt: string; error: string | null } | null;
-};
-
-const usd = (cents: number) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
-const PNAME: Record<string, string> = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'TikTok', x: 'X' };
-
-/** Live numbers from Content Rewards: budget bar, status, pay per platform. */
-function CrLive({ cr }: { cr: NonNullable<Camp['cr']> }) {
-  const pct = cr.budgetCents ? Math.min(100, Math.round((cr.spentCents / cr.budgetCents) * 100)) : 0;
-  const left = cr.budgetCents - cr.spentCents;
-  const tone = cr.status !== 'active' || pct >= 97 ? 'bad' : pct >= 85 ? 'warn' : 'ok';
-  return (
-    <div className="cr-live">
-      <div className="cr-live-top">
-        <span className={`chip ${cr.status === 'active' ? 'chip-ok' : 'chip-danger'}`}>{cr.status === 'active' ? 'Accepting clips' : cr.status}</span>
-        <span className="hint"><b>{usd(left)}</b> left of {usd(cr.budgetCents)} · {cr.creators} clippers · checked {new Date(cr.checkedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
-      </div>
-      <span className={`cr-bar ${tone}`}><span style={{ width: `${pct}%` }} /></span>
-      <div className="cr-rates">
-        {cr.rates.map((r) => (
-          <span key={r.platform} className={`chip ${r.platform === 'youtube' || r.platform === 'instagram' ? '' : 'chip-muted'}`} title={r.platform === 'youtube' || r.platform === 'instagram' ? 'Nova posts here' : 'Nova doesn’t post here — you would post it yourself'}>
-            {PNAME[r.platform] || r.platform} ${(r.rate / 100).toFixed(2)}/1K · min ${(r.min / 100).toFixed(0)}{r.budget ? ` · ${usd(r.budget)}` : ''}
-          </span>
-        ))}
-      </div>
-      {cr.error ? <span className="error" style={{ fontSize: 12 }}>Last check: {cr.error}</span> : null}
-    </div>
-  );
-}
-
-const POS: [string, string][] = [['full', 'Full frame'], ['top', 'Top'], ['bottom', 'Bottom'], ['center', 'Center'], ['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']];
-
-// The campaign's required overlay: upload it once, pick where it sits; Nova burns it into every clip.
-function OverlayBox({ c, onDone, toast }: { c: Camp; onDone: () => void; toast: (t: string, tone?: 'ok' | 'warn') => void }) {
-  const [busy, setBusy] = useState(false);
-  const [pos, setPos] = useState(c.overlayPos || 'full');
-  const [size, setSize] = useState(c.overlaySize || 100);
-  const ask = useAsk();
-  const src = c.overlayAt ? `/api/nova-ai/overlay?id=${c.id}&v=${encodeURIComponent(c.overlayAt)}` : null;
-
-  async function send(body: Blob | null, p = pos, sz = size) {
-    setBusy(true);
-    try {
-      const r = await fetch(`/api/nova-ai/overlay?id=${c.id}&pos=${p}&size=${sz}`, { method: 'POST', headers: body ? { 'Content-Type': body.type || 'application/octet-stream' } : {}, body: body || undefined });
-      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!j.ok) throw new Error(j.error || 'Upload failed.');
-      toast(body ? 'Overlay saved — it goes on every new clip of this campaign.' : 'Overlay position saved.');
-      onDone();
-    } catch (e) { toast((e as Error).message, 'warn'); } finally { setBusy(false); }
-  }
-
-  async function remove() {
-    if (!(await ask({ title: 'Remove this overlay?', text: 'New clips of this campaign will be posted without it.', ok: 'Remove', danger: true }))) return;
-    await fetch(`/api/nova-ai/overlay?id=${c.id}`, { method: 'DELETE' });
-    toast('Overlay removed.');
-    onDone();
-  }
-
-  const place: Record<string, CSSProperties> = {
-    full: { inset: 0, width: '100%', height: '100%', objectFit: 'fill' },
-    top: { top: '3%', left: '50%', transform: 'translateX(-50%)' },
-    bottom: { bottom: '3%', left: '50%', transform: 'translateX(-50%)' },
-    center: { top: '50%', left: '50%', transform: 'translate(-50%,-50%)' },
-    'top-left': { top: '3%', left: '3%' }, 'top-right': { top: '3%', right: '3%' },
-    'bottom-left': { bottom: '3%', left: '3%' }, 'bottom-right': { bottom: '3%', right: '3%' },
-  };
-
-  return (
-    <div className="ai-ov">
-      <div className="ai-ov-phone" aria-label="Where the overlay sits on a clip">
-        {src ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={src} alt="Campaign overlay" style={{ position: 'absolute', ...(pos === 'full' ? {} : { width: `${size}%` }), ...place[pos] }} />
-        ) : <span className="hint" style={{ padding: 8, textAlign: 'center' }}>No overlay</span>}
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 200 }}>
-        <b style={{ fontSize: 14 }}>Required overlay {c.overlayAt ? <span className="chip chip-ok">On every clip</span> : <span className="chip">None</span>}</b>
-        <span className="hint">If the brief asks for an overlay (a Twitch banner, a logo), download it from the brief and upload it here. Nova burns it into every clip of this campaign for the whole video, after your watermark.</span>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <label className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13, cursor: busy ? 'wait' : 'pointer' }}>
-            {busy ? 'Uploading…' : c.overlayAt ? 'Replace image' : 'Upload overlay (PNG)'}
-            <input type="file" accept="image/png,image/webp,image/jpeg" hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) send(f); }} />
-          </label>
-          {c.overlayAt ? <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={remove}>Remove</button> : null}
-        </div>
-        {c.overlayAt ? (
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <select className="select" style={{ width: 'auto' }} value={pos} onChange={(e) => { setPos(e.target.value); send(null, e.target.value, size); }}>
-              {POS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            {pos !== 'full' ? (
-              <label className="hint" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                Width {size}%
-                <input type="range" min={10} max={100} step={5} value={size} onChange={(e) => setSize(Number(e.target.value))} onMouseUp={() => send(null)} onTouchEnd={() => send(null)} onKeyUp={() => send(null)} />
-              </label>
-            ) : <span className="hint">Use “Full frame” for a 1080×1920 transparent overlay.</span>}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; minSubs: number; minTwitchViews?: number; allow: { campaigns: boolean; approved: boolean; cc: boolean; trending: boolean } };
+type Auto = { enabled: boolean; perDay: number; minScore: number; time: string; minSubs: number; minTwitchViews?: number; allow: { campaigns?: boolean; approved: boolean; cc: boolean; trending: boolean } };
 type QItem = { id: string; title: string; state: 'clipping' | 'waiting'; progress: number; stage: string | null; position: number; byNovaAi: boolean };
 type State = {
   queue: QItem[]; maxParallel: number; ranToday: boolean;
   busy: boolean; youtube: boolean; twitch?: boolean; helper?: { set: boolean; online: boolean }; keywords: string[]; auto: Auto;
   approved: { channelId: string; title: string; url: string }[];
   blocked: { channelId: string; title: string }[];
-  campaigns: Camp[]; candidates: Cand[]; lastRunAt: string | null; lastError: string | null;
+  candidates: Cand[]; lastRunAt: string | null; lastError: string | null;
   log: { at: string; kind: 'found' | 'picked' | 'posted' | 'error' | 'info'; text: string }[];
 };
 
 const TABS = [
   { key: 'discover', label: 'Discover' },
-  { key: 'campaigns', label: 'Campaigns' },
+  { key: 'topics', label: 'Topics' },
   { key: 'auto', label: 'Auto-pilot' },
   { key: 'log', label: 'Activity' },
 ] as const;
@@ -150,7 +45,6 @@ const ago = (iso: string | null) => {
 };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'never');
 
-const emptyCamp = { id: '', name: '', platform: 'Content Rewards', url: '', footage: '', brief: '', hashtags: '', disclosure: '#ad', rate: '' };
 
 export default function NovaAiApp() {
   const [s, setS] = useState<State | null>(null);
@@ -158,16 +52,6 @@ export default function NovaAiApp() {
   const [filter, setFilter] = useState<'all' | 'ok' | 'trending' | 'clipping' | 'skipped'>('all');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [form, setForm] = useState<typeof emptyCamp | null>(null);
-  const [crLink, setCrLink] = useState('');
-  const [crBusy, setCrBusy] = useState(false);
-  async function importLink() {
-    if (!crLink.trim()) return;
-    setCrBusy(true);
-    const r = await act({ action: 'campaign-import', url: crLink.trim() });
-    setCrBusy(false);
-    if (r) { toast(r.created ? `Added “${String(r.name)}” — check its rules, add footage if needed, then Resume.` : `Updated “${String(r.name)}” with the latest numbers.`); setCrLink(''); }
-  }
   const [creator, setCreator] = useState('');
   const [auto, setAuto] = useState<Auto | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set()); // clicked, waiting for the server
@@ -248,17 +132,12 @@ export default function NovaAiApp() {
     return c.status === 'skipped';
   }).sort((a, b) => (a.status === 'new' ? 0 : 1) - (b.status === 'new' ? 0 : 1) || b.score - a.score), [s, filter]);
 
-  async function saveCamp() {
-    if (!form) return;
-    if (await act({ action: 'campaign-save', ...form, id: form.id || undefined }, form.id ? 'Campaign saved.' : 'Campaign added.')) setForm(null);
-  }
-
   return (
     <>
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display"><span className="grad-ai">Nova AI</span></h1>
-          <p className="muted">Finds videos worth clipping — trending walkthroughs and full gameplay for your Keywords, Creative Commons videos, creators you approve and campaigns you joined. Turn on Auto-pilot and it picks and clips by itself every day.</p>
+          <p className="muted">Finds videos worth clipping — trending walkthroughs and full gameplay for your Topics, Creative Commons videos and creators you approve. Turn on Auto-pilot and it picks and clips by itself every day.</p>
         </div>
         <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           {s && auto ? (
@@ -316,7 +195,7 @@ export default function NovaAiApp() {
         {TABS.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>
             {tab === t.key ? <motion.span layoutId="ai-seg" className="seg-bg" transition={{ type: 'spring', stiffness: 420, damping: 34 }} /> : null}
-            <span className="seg-t">{t.label}{t.key === 'campaigns' && s?.campaigns.length ? <span className="n">{s.campaigns.length}</span> : null}{t.key === 'discover' && s ? <span className="n">{s.candidates.filter((c) => c.status === 'new').length}</span> : null}</span>
+            <span className="seg-t">{t.label}{t.key === 'discover' && s ? <span className="n">{s.candidates.filter((c) => c.status === 'new').length}</span> : null}</span>
           </button>
         ))}
       </div>
@@ -384,101 +263,10 @@ export default function NovaAiApp() {
           </motion.div>
         ) : null}
 
-        {s && tab === 'campaigns' ? (
-          <motion.div key="campaigns" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
-            <section className="ai-help">
-              <div>
-                <h2 style={{ fontSize: 17 }}>How campaigns work</h2>
-                <ol className="ai-steps">
-                  <li>Find a gaming campaign on a clipping marketplace (Content Rewards is the biggest; Vyro and others too) and press <b>Join</b> with your own account.</li>
-                  <li>Connect the same YouTube / Instagram accounts there that Nova posts to, so your views count.</li>
-                  <li>Add it here: the campaign link, the footage links it gives you, and the hashtags the brief asks for.</li>
-                  <li>Nova clips the footage, puts the ad disclosure first, adds the hashtags, turns on YouTube’s paid-promotion label and posts by your rules.</li>
-                  <li>When a clip goes live, Nova emails you the links — submit them on the campaign page within 30 minutes.</li>
-                </ol>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-                <a className="btn btn-ghost" href="https://contentrewards.com/discover" target="_blank" rel="noreferrer">Browse Content Rewards</a>
-                <button type="button" className="btn btn-primary" onClick={() => setForm({ ...emptyCamp })}>Add a campaign</button>
-              </div>
-            </section>
-
-            <section className="card cr-import">
-              <div style={{ flex: 1, minWidth: 240 }}>
-                <h2 style={{ fontSize: 16 }}>Add from a Content Rewards link</h2>
-                <span className="hint">Paste the campaign link — Nova fills in the name, pay per platform, budget left and the brief. Nova checks every campaign’s budget daily and emails you (and pauses it) when it runs out or stops.</span>
-              </div>
-              <div className="cr-import-row">
-                <input className="input" placeholder="https://contentrewards.com/c/campaigns/…" value={crLink} onChange={(e) => setCrLink(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') importLink(); }} />
-                <button type="button" className="btn btn-primary" disabled={crBusy || !crLink.trim()} onClick={importLink}>{crBusy ? 'Reading…' : 'Add'}</button>
-                <button type="button" className="btn btn-ghost" disabled={crBusy} onClick={async () => { setCrBusy(true); await act({ action: 'campaign-check' }, 'Checked every campaign — budgets are up to date.'); setCrBusy(false); }}>Check budgets now</button>
-              </div>
-            </section>
-
-            <AnimatePresence>
-              {form ? (
-                <motion.section className="card ai-form" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-                  <h2 style={{ fontSize: 17 }}>{form.id ? 'Edit campaign' : 'New campaign'}</h2>
-                  <div className="ai-form-grid">
-                    <label className="field"><span>Name</span><input className="input" value={form.name} placeholder="SEGA Metaphor trailer" onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-                    <label className="field"><span>Where you joined</span><input className="input" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })} /></label>
-                    <label className="field"><span>Campaign page (where you submit links)</span><input className="input" value={form.url} placeholder="https://…" onChange={(e) => setForm({ ...form, url: e.target.value })} /></label>
-                    <label className="field"><span>Pays (for your reference)</span><input className="input" value={form.rate} placeholder="$2 per 1,000 views" onChange={(e) => setForm({ ...form, rate: e.target.value })} /></label>
-                    <label className="field"><span>Ad disclosure (goes first)</span><input className="input" value={form.disclosure} onChange={(e) => setForm({ ...form, disclosure: e.target.value })} /></label>
-                    <label className="field"><span>Required hashtags / mentions</span><input className="input" value={form.hashtags} placeholder="#MetaphorReFantazio @SEGA" onChange={(e) => setForm({ ...form, hashtags: e.target.value })} /></label>
-                  </div>
-                  <label className="field"><span>Footage links (one per line — YouTube, Google Drive or Dropbox file links)</span>
-                    <textarea className="input" rows={3} value={form.footage} onChange={(e) => setForm({ ...form, footage: e.target.value })} />
-                  </label>
-                  <label className="field"><span>Brief / rules to remember</span>
-                    <textarea className="input" rows={3} value={form.brief} placeholder="e.g. no music, strong first second, YouTube + Instagram only" onChange={(e) => setForm({ ...form, brief: e.target.value })} />
-                  </label>
-                  <span className="hint">If the footage is a folder or won’t download, download it and upload the file in Studio with “Rights: Campaign …” selected.</span>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" className="btn btn-primary" onClick={saveCamp}>Save</button>
-                    <button type="button" className="btn btn-ghost" onClick={() => setForm(null)}>Cancel</button>
-                  </div>
-                </motion.section>
-              ) : null}
-            </AnimatePresence>
-
-            {s.campaigns.length === 0 && !form ? <div className="empty"><p>No campaigns yet.</p></div> : null}
-            <div className="ai-camps">
-              {s.campaigns.map((c) => (
-                <motion.section key={c.id} layout className={`ai-camp${c.active ? '' : ' gone'}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-                  <div className="ai-camp-head">
-                    <div style={{ minWidth: 0 }}>
-                      <h3 className="truncate">{c.name}</h3>
-                      <span className="hint">{c.platform}{c.rate ? ` · ${c.rate}` : ''} · {c.clips} clips · {c.posted} posted</span>
-                    </div>
-                    <span style={{ display: 'flex', gap: 6 }}>
-                      {c.url ? <a className="btn btn-ghost" href={c.url} target="_blank" rel="noreferrer">Open</a> : null}
-                      <button type="button" className="btn btn-ghost" onClick={() => setForm({ id: c.id, name: c.name, platform: c.platform, url: c.url, footage: c.footage.join('\n'), brief: c.brief, hashtags: c.hashtags, disclosure: c.disclosure, rate: c.rate })}>Edit</button>
-                      <button type="button" className="btn btn-ghost" onClick={() => act({ action: 'campaign-save', id: c.id, name: c.name, platform: c.platform, url: c.url, footage: c.footage.join('\n'), brief: c.brief, hashtags: c.hashtags, disclosure: c.disclosure, rate: c.rate, active: !c.active })}>{c.active ? 'Pause' : 'Resume'}</button>
-                      <button type="button" className="btn btn-ghost" onClick={async () => (await ask({ title: `Delete “${c.name}”?`, text: 'Its clips stay in your Library.', ok: 'Delete', danger: true })) && act({ action: 'campaign-delete', id: c.id }, 'Campaign deleted.')}>Delete</button>
-                    </span>
-                  </div>
-                  <div className="ai-camp-tags">
-                    {c.disclosure ? <span className="chip chip-accent">{c.disclosure}</span> : null}
-                    {c.overlayAt ? <span className="chip chip-ok">Overlay ✓</span> : null}
-                    {c.hashtags ? <span className="chip">{c.hashtags}</span> : null}
-                  </div>
-                  {c.cr ? <CrLive cr={c.cr} /> : null}
-                  {c.brief ? <p className="hint" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{c.brief}</p> : null}
-                  <OverlayBox c={c} onDone={load} toast={toast} />
-                  <div className="ai-foot">
-                    {c.footage.length === 0 ? <span className="hint">No footage links yet — Edit to add them.</span> : c.footage.map((f) => (
-                      <div key={f} className="ai-foot-row">
-                        <a href={f} target="_blank" rel="noreferrer" className="truncate">{f}</a>
-                        {c.clipped.includes(f) ? <span className="chip chip-ok">Sent to clip</span> : (
-                          <button type="button" className="btn btn-primary" style={{ minHeight: 32 }} onClick={() => act({ action: 'campaign-clip', id: c.id, link: f }, `Added “${c.name}” footage to the clipping queue.`)}>Clip</button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </motion.section>
-              ))}
-            </div>
+        {s && tab === 'topics' ? (
+          <motion.div key="topics" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
+            <p className="hint">The games, movies and topics Nova AI researches (2 per run, taking turns). This used to be the Keywords page.</p>
+            <KeywordsApp />
           </motion.div>
         ) : null}
 
@@ -513,7 +301,6 @@ export default function NovaAiApp() {
                 <span>It may pick from</span>
                 <div className="ai-allow">
                   {([
-                    ['campaigns', 'Campaign footage', 'Campaigns you joined — clips auto-post'],
                     ['approved', 'Approved creators', 'Creators who allow clipping — clips auto-post'],
                     ['cc', 'Creative Commons', 'Reuse allowed with credit — clips auto-post'],
                     ['trending', 'Trending videos', 'Other people’s videos — clipped, but every clip waits for your approval'],

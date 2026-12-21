@@ -48,13 +48,11 @@ const links: { href: string; label: string; icon: ReactNode }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: <IconGrid /> },
   { href: '/nova-ai', label: 'Nova AI', icon: <IconSpark /> },
   { href: '/studio', label: 'Studio', icon: <IconScissors /> },
-  { href: '/clean-cuts', label: 'Clean Cuts', icon: <IconFilm /> },
   { href: '/gallery', label: 'Gallery', icon: <IconImage /> },
   { href: '/songs', label: 'Songs', icon: <IconMusic /> },
   { href: '/library', label: 'Library', icon: <IconLibrary /> },
   { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
   { href: '/ideas', label: 'Ideas', icon: <IconBulb /> },
-  { href: '/keywords', label: 'Keywords', icon: <IconTag /> },
   { href: '/settings', label: 'Settings', icon: <IconSettings /> },
 ];
 

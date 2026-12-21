@@ -467,8 +467,8 @@ export default function SongsApp() {
         </div>
         {s?.times?.length ? (
           <div className="banner" role="note" style={{ margin: 0 }}>
-            🕒 Song clips post themselves at the best times for Indian viewers: <b>{s.times.join(' · ')}</b> (one song per time, every day).
-            Approve a clip and it takes the next free time{s.nextTime ? <> — right now that’s <b>{fmt(s.nextTime)}</b></> : null}.
+            🕒 Approved song clips go out in the daily posting plan at the best times for Indian viewers: <b>{s.times.join(' · ')}</b>, taking turns with montages (stories on Mon / Wed / Fri)
+            {s.nextTime ? <> — next post <b>{fmt(s.nextTime)}</b></> : null}. Change how many a day on the <Link href="/schedule">Schedule</Link> page.
           </div>
         ) : null}
         {shown.length === 0 ? (
@@ -503,7 +503,7 @@ export default function SongsApp() {
                     <span className="st-title">{c.title}</span>
                   )}
                   <span className="hint">{songName(c.song.songId)}{c.duration ? ` · ${Math.round(c.duration)} s` : ''} · {
-                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `🕒 Posts ${fmt(c.scheduledFor)}` : c.status === 'ready' ? '🕒 Getting its best time…' : `Made ${fmt(c.createdAt)}`}</span>
+                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `🕒 Posts ${fmt(c.scheduledFor)}` : c.status === 'ready' ? '🕒 Ready — goes out in the daily plan' : `Made ${fmt(c.createdAt)}`}</span>
                   <div className="st-actions">
                     {c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : c.watermarked !== true ? <span className="chip chip-warn">Adding watermark…</span> : null}
                     {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {p === 'youtube' ? 'YouTube' : 'Instagram'}</span>)}
