@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { listCharacters } from '@/lib/characters';
-import { CLONE_READY, DEFAULT_VOICES, deleteScript, fixLine, listScripts, readiness, requestBuild, saveScript, scriptStatus, setVoices, startScript, STORY_VOICES } from '@/lib/scripts';
+import { CLONE_READY, DEFAULT_VOICES, deleteScript, fixLine, listScripts, readiness, refreshScripts, requestBuild, saveScript, scriptStatus, setVoices, startScript, STORY_VOICES } from '@/lib/scripts';
 import { listVoices } from '@/lib/voices';
 
 export const runtime = 'nodejs';
@@ -28,7 +28,7 @@ export async function GET() {
   return NextResponse.json(await view());
 }
 
-type Body = { action?: 'new' | 'fix' | 'save' | 'delete' | 'voices' | 'build'; id?: string; idea?: string; text?: string; speaker?: string; emotion?: string; title?: string; lines?: unknown; female?: string; male?: string };
+type Body = { action?: 'new' | 'fix' | 'save' | 'delete' | 'voices' | 'build' | 'refresh'; id?: string; idea?: string; text?: string; speaker?: string; emotion?: string; title?: string; lines?: unknown; female?: string; male?: string };
 
 export async function POST(req: Request) {
   const user = await currentUser();
@@ -48,6 +48,9 @@ export async function POST(req: Request) {
       await setVoices(b.id, { female: b.female, male: b.male });
     } else if (b.action === 'build' && b.id) {
       await requestBuild(b.id);
+    } else if (b.action === 'refresh') {
+      const r = await refreshScripts();
+      return NextResponse.json({ ...(await view()), refreshed: r });
     } else return badRequest('Unknown action.');
   } catch (e) {
     return badRequest(e instanceof Error ? e.message : String(e));
