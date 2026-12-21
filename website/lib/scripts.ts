@@ -1,0 +1,229 @@
+// Scripts: one new story script every day for the faceless animated series (the old Ideas page).
+//
+// Each script is a list of dialogue lines: who speaks (a character from Gallery → Faceless, or the
+// narrator), how they say it (an emotion) and the words. You edit any line, let the AI polish it
+// (✨, with undo in the browser), and press Save: the AI then picks the cast — every speaker gets a
+// character — and you can change who says a line from a dropdown. Stored on the VM only
+// (storage/clips/scripts/index.json). Suggestions only: nothing is made or posted from here yet.
+import { promises as fs } from 'fs';
+import path from 'path';
+import { askJson } from './llm';
+import { listCharacters, type Character } from './characters';
+import { newId, readDb, STORAGE_DIR } from './store';
+
+export const NARRATOR = 'narrator';
+export type ScriptLine = { id: string; who: string; name: string; emotion: string; text: string };
+export type Script = {
+  id: string;
+  createdAt: string;
+  day: string; // India date it was written for
+  auto: boolean; // written by the daily run (not the button)
+  title: string;
+  logline: string;
+  lines: ScriptLine[];
+  cast: string[]; // character ids, in order of first line
+  status: 'draft' | 'saved';
+  savedAt: string | null;
+  by: string | null;
+};
+
+const ROOT = path.join(STORAGE_DIR, 'scripts');
+const INDEX = path.join(ROOT, 'index.json');
+const KEEP = 60;
+const DAILY_FROM = 7; // the daily script is written after 7 AM India time
+
+type G = { __novaScriptBusy?: boolean; __novaScriptTriedAt?: number; __novaScriptError?: string | null };
+const g = globalThis as unknown as G;
+
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+const istHour = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+
+async function readAll(): Promise<Script[]> {
+  const j = JSON.parse(await fs.readFile(INDEX, 'utf8').catch(() => '[]')) as Script[];
+  return Array.isArray(j) ? j : [];
+}
+async function writeAll(list: Script[]) {
+  await fs.mkdir(ROOT, { recursive: true });
+  const tmp = `${INDEX}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(list.slice(0, KEEP), null, 1));
+  await fs.rename(tmp, INDEX);
+}
+
+export async function listScripts(): Promise<Script[]> {
+  return (await readAll()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function scriptStatus() {
+  return { running: !!g.__novaScriptBusy, error: g.__novaScriptError || null };
+}
+
+// The cast the AI may use. Backgrounds are scenes, not speakers. With an empty Gallery the series' planned cast is used.
+const PLANNED: Pick<Character, 'name' | 'role' | 'voice'>[] = [
+  { name: 'Leo', role: 'quiet, underestimated young man; the hidden hero of many stories', voice: 'male' },
+  { name: 'Meera', role: 'kind, hard-working mother; Indian look', voice: 'female' },
+  { name: 'Victoria Hale', role: 'rich, arrogant woman who judges people by money', voice: 'female' },
+  { name: 'Brad Sterling', role: 'show-off rich guy, mocks others', voice: 'male' },
+  { name: 'Richard Blake', role: 'wealthy businessman, sometimes the secret owner', voice: 'male' },
+  { name: 'Ethan', role: 'teen boy, curious and honest', voice: 'male' },
+  { name: 'Lily', role: 'little girl, sweet and brave', voice: 'female' },
+  { name: 'Max', role: 'young boy, funny and loyal', voice: 'male' },
+  { name: 'Grandma Rose', role: 'wise grandmother', voice: 'female' },
+  { name: 'Mr. Hayes', role: 'store / office manager, strict', voice: 'male' },
+  { name: 'Chloe', role: 'salesgirl, snobbish at first', voice: 'female' },
+  { name: 'Sophie', role: 'college girl, friendly', voice: 'female' },
+  { name: 'Emma', role: 'spoiled rich girl', voice: 'female' },
+  { name: 'Grace', role: 'caring nurse', voice: 'female' },
+  { name: 'Mia', role: 'waitress, hard-working', voice: 'female' },
+  { name: 'Nora Quinn', role: 'calm, powerful CEO', voice: 'female' },
+];
+
+type Roster = { id: string | null; name: string; role: string; voice: string }[];
+async function roster(): Promise<Roster> {
+  const chars = (await listCharacters()).filter((c) => c.group !== 'background');
+  if (chars.length) return chars.map((c) => ({ id: c.id, name: c.name, role: [c.role, c.look].filter(Boolean).join(' — '), voice: c.voice }));
+  return PLANNED.map((c) => ({ id: null, name: c.name, role: c.role, voice: c.voice }));
+}
+
+/** A speaker's name → a character id from the Gallery (full name or first name), the narrator, or ''. */
+function match(name: string, chars: Character[]): string {
+  const n = name.toLowerCase().replace(/[^a-z .]/g, '').trim();
+  if (!n) return '';
+  if (/^narrat/.test(n)) return NARRATOR;
+  const full = chars.find((c) => c.name.toLowerCase() === n);
+  if (full) return full.id;
+  const first = chars.find((c) => c.name.toLowerCase().split(' ')[0] === n.split(' ')[0]);
+  return first?.id || '';
+}
+
+function castOf(lines: ScriptLine[]): string[] {
+  const out: string[] = [];
+  for (const l of lines) if (l.who && l.who !== NARRATOR && !out.includes(l.who)) out.push(l.who);
+  return out;
+}
+
+const writeSchema = {
+  type: 'OBJECT',
+  properties: {
+    title: { type: 'STRING' },
+    logline: { type: 'STRING' },
+    lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { speaker: { type: 'STRING' }, emotion: { type: 'STRING' }, text: { type: 'STRING' } }, required: ['speaker', 'emotion', 'text'] } },
+  },
+  required: ['title', 'logline', 'lines'],
+};
+
+/** Write a new script and save it as a draft. */
+export async function writeScript(auto: boolean, idea = ''): Promise<Script> {
+  const db = await readDb();
+  const cast = await roster();
+  const chars = await listCharacters();
+  const past = (await readAll()).slice(0, 20).map((s) => `- ${s.title}`).join('\n');
+  const prompt = `You write scripts for a faceless animated YouTube Shorts / Instagram Reels story series (Pixar-like 3D characters, English, Western setting).
+The same cast appears in standalone episodes. Style of the channel: short emotional stories with a twist — someone is judged or underestimated (by money, looks, job, age) and the ending reveals the truth (the "poor" man owns the place, the quiet kid is the hero, kindness wins). Clean, family friendly, no real brands or people.
+
+The cast (use these exact names; pick 2–5 who fit the story; girls are voiced by one female voice and boys by one male voice):
+${cast.map((c) => `- ${c.name}: ${c.role || 'no description'} (${c.voice === 'none' ? 'no voice' : `${c.voice} voice`})`).join('\n')}
+- Narrator: a calm storyteller voice for scene-setting and the final line (use 1–3 times, not more).
+
+${idea ? `Story idea from the creator: ${idea}\n` : ''}Do NOT repeat these earlier episodes:
+${past || '(none yet)'}
+
+Write ONE episode, 45–70 seconds when spoken (about 110–170 words in total):
+- title: a scroll-stopping Short title (under 60 characters)
+- logline: one sentence on what happens
+- lines: 10–18 lines in order. speaker = a cast name or "Narrator". emotion = one word for how it is said (calm, smug, shocked, crying, angry, happy, whispering…). text = the spoken words only, short natural sentences, no stage directions in the text.
+The first line must hook in 2 seconds. The twist comes near the end. End with a short line that makes people comment or share.`;
+  const { data, by } = await askJson<{ title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] }>(db, prompt, writeSchema, { prefer: 'groq' });
+  const lines: ScriptLine[] = (data.lines || []).slice(0, 30).map((l) => {
+    const name = text(l.speaker, 40) || 'Narrator';
+    return { id: newId(), who: match(name, chars), name, emotion: text(l.emotion, 20).toLowerCase(), text: text(l.text, 400) };
+  }).filter((l) => l.text);
+  if (lines.length < 3) throw new Error('The AI wrote too short a script — try again.');
+  const s: Script = {
+    id: newId(), createdAt: new Date().toISOString(), day: istDay(), auto,
+    title: text(data.title, 120) || 'Untitled episode', logline: text(data.logline, 300),
+    lines, cast: castOf(lines), status: 'draft', savedAt: null, by,
+  };
+  await writeAll([s, ...(await readAll())]);
+  return s;
+}
+
+/** ✨ Polish one line: fix grammar and make it sound natural when spoken, same meaning. Nothing is saved. */
+export async function fixLine(line: string, speaker: string, emotion: string): Promise<string> {
+  const t = text(line, 400);
+  if (!t) throw new Error('Write the line first.');
+  const db = await readDb();
+  const { data } = await askJson<{ text: string }>(db,
+    `Correct this line of dialogue from an animated short. Fix spelling, grammar and punctuation, and make it sound natural when spoken aloud in simple English.
+Keep the meaning, the speaker's attitude and roughly the same length. Do not add stage directions, quotes or the speaker's name.
+Speaker: ${speaker || 'unknown'}${emotion ? ` (${emotion})` : ''}
+Line: ${t}`,
+    { type: 'OBJECT', properties: { text: { type: 'STRING' } }, required: ['text'] }, { prefer: 'groq', timeoutMs: 40_000 });
+  return text(data.text, 400).replace(/^["“]|["”]$/g, '') || t;
+}
+
+/** Save your edits. Speakers without a character get one from the AI (the cast), then the cast is listed. */
+export async function saveScript(id: string, p: { title?: unknown; lines?: unknown }): Promise<Script> {
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s) throw new Error('That script is gone.');
+  const chars = (await listCharacters()).filter((c) => c.group !== 'background');
+  const ids = new Set(chars.map((c) => c.id));
+  if (p.title !== undefined) s.title = text(p.title, 120) || s.title;
+  if (Array.isArray(p.lines)) {
+    s.lines = (p.lines as Partial<ScriptLine>[]).slice(0, 40).map((l) => {
+      const name = text(l.name, 40) || 'Narrator';
+      const who = l.who === NARRATOR || (typeof l.who === 'string' && ids.has(l.who)) ? l.who : match(name, chars);
+      return { id: typeof l.id === 'string' && l.id ? l.id.slice(0, 40) : newId(), who, name: who && who !== NARRATOR ? chars.find((c) => c.id === who)!.name : who === NARRATOR ? 'Narrator' : name, emotion: text(l.emotion, 20).toLowerCase(), text: text(l.text, 400) };
+    }).filter((l) => l.text);
+    if (!s.lines.length) throw new Error('A script needs at least one line.');
+  }
+  // AI casting: every speaker name that isn't a Gallery character yet gets the best-fitting one.
+  const missing = Array.from(new Set(s.lines.filter((l) => !l.who).map((l) => l.name)));
+  if (missing.length && chars.length) {
+    const db = await readDb();
+    const { data } = await askJson<{ picks: { speaker: string; character: string }[] }>(db,
+      `Cast an animated short. For each speaker, pick the best-fitting character from the list (by role, age and gender of the voice). Different speakers should get different characters when possible.
+Characters:
+${chars.map((c) => `- ${c.name}: ${[c.role, c.look].filter(Boolean).join(' — ') || 'no description'} (${c.voice} voice)`).join('\n')}
+Speakers and their lines:
+${missing.map((m) => `- ${m}: ${s.lines.filter((l) => l.name === m).slice(0, 3).map((l) => `"${l.text}"`).join(' ')}`).join('\n')}
+Story: ${s.title} — ${s.logline}`,
+      { type: 'OBJECT', properties: { picks: { type: 'ARRAY', items: { type: 'OBJECT', properties: { speaker: { type: 'STRING' }, character: { type: 'STRING' } }, required: ['speaker', 'character'] } } }, required: ['picks'] },
+      { prefer: 'groq', timeoutMs: 60_000 }).catch(() => ({ data: { picks: [] as { speaker: string; character: string }[] } }));
+    for (const pick of data.picks || []) {
+      const who = match(pick.character, chars);
+      if (!who || who === NARRATOR) continue;
+      for (const l of s.lines) if (!l.who && l.name.toLowerCase() === String(pick.speaker).toLowerCase()) { l.who = who; l.name = chars.find((c) => c.id === who)!.name; }
+    }
+  }
+  s.cast = castOf(s.lines);
+  s.status = 'saved';
+  s.savedAt = new Date().toISOString();
+  await writeAll(all);
+  return s;
+}
+
+export async function deleteScript(id: string) {
+  await writeAll((await readAll()).filter((s) => s.id !== id));
+}
+
+/** The "Write a new script" button: runs in the background, the page polls. */
+export function startScript(idea = ''): boolean {
+  if (g.__novaScriptBusy) return false;
+  g.__novaScriptBusy = true;
+  g.__novaScriptError = null;
+  void writeScript(false, idea).catch((e) => { g.__novaScriptError = e instanceof Error ? e.message : String(e); }).finally(() => { g.__novaScriptBusy = false; });
+  return true;
+}
+
+/** Engine tick: one new script a day, after 7 AM India time. A failure is retried 30 minutes later. */
+export async function runScriptsIfDue() {
+  if (g.__novaScriptBusy || istHour() < DAILY_FROM) return;
+  const today = istDay();
+  if ((await readAll()).some((s) => s.auto && s.day === today)) return;
+  if (g.__novaScriptTriedAt && Date.now() - g.__novaScriptTriedAt < 30 * 60_000) return;
+  g.__novaScriptTriedAt = Date.now();
+  g.__novaScriptBusy = true;
+  try { await writeScript(true); g.__novaScriptError = null; } catch (e) { g.__novaScriptError = e instanceof Error ? e.message : String(e); } finally { g.__novaScriptBusy = false; }
+}

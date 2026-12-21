@@ -1,0 +1,216 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { useAsk } from './Ask';
+
+type Line = { id: string; who: string; name: string; emotion: string; text: string };
+type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null };
+type Char = { id: string; name: string; group: string; voice: string; image: string | null };
+type Data = { scripts: Script[]; characters: Char[]; running: boolean; error: string | null };
+type EditLine = Line & { prev: string | null; fixing?: boolean };
+type Draft = { title: string; lines: EditLine[] };
+
+const NARRATOR = 'narrator';
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+async function call<T>(body?: object): Promise<T> {
+  const r = await fetch('/api/scripts', body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  const j = (await r.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+  if (!r.ok || j.ok === false) throw new Error(j.error || `Something went wrong (${r.status}).`);
+  return j;
+}
+
+function Avatar({ c, size = 36 }: { c: Char | null; size?: number }) {
+  const s = { width: size, height: size, borderRadius: '50%', flex: 'none', objectFit: 'cover' as const, background: 'var(--surface-2)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: size * 0.4, fontWeight: 700 };
+  if (!c) return <span style={s} aria-hidden>🎙️</span>;
+  if (c.image) return <img src={`/api/characters/file?id=${encodeURIComponent(c.id)}&file=${encodeURIComponent(c.image)}`} alt="" style={s} />;
+  return <span style={s} aria-hidden>{c.name.slice(0, 1)}</span>;
+}
+
+// Scripts: a new story script every day for the faceless series. Edit lines, ✨ polish them, Save = AI picks the cast.
+export default function ScriptsApp() {
+  const ask = useAsk();
+  const [d, setD] = useState<Data | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [editing, setEditing] = useState<Record<string, boolean>>({}); // line ids with the text box open
+  const [idea, setIdea] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+
+  const load = useCallback(async () => {
+    try { const j = await call<Data>(); setD(j); setOpen((o) => o ?? j.scripts[0]?.id ?? null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!d?.running) return;
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [d?.running, load]);
+
+  const charOf = (id: string) => d?.characters.find((c) => c.id === id) || null;
+
+  async function write() {
+    setErr(''); setMsg('');
+    try { setD(await call<Data>({ action: 'new', idea })); setIdea(''); setMsg('Writing a new script… about 30 seconds.'); setOpen(null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  function draftOf(s: Script): Draft {
+    return drafts[s.id] || { title: s.title, lines: s.lines.map((l) => ({ ...l, prev: null })) };
+  }
+  function change(s: Script, fn: (dr: Draft) => Draft) {
+    setDrafts((all) => ({ ...all, [s.id]: fn(all[s.id] || { title: s.title, lines: s.lines.map((l) => ({ ...l, prev: null })) }) }));
+  }
+  const setLine = (s: Script, id: string, p: Partial<EditLine>) => change(s, (dr) => ({ ...dr, lines: dr.lines.map((l) => (l.id === id ? { ...l, ...p } : l)) }));
+
+  async function fix(s: Script, l: EditLine) {
+    setErr('');
+    setLine(s, l.id, { fixing: true });
+    try {
+      const j = await call<{ text: string }>({ action: 'fix', text: l.text, speaker: l.name, emotion: l.emotion });
+      setLine(s, l.id, { prev: l.text, text: j.text, fixing: false });
+    } catch (e) { setLine(s, l.id, { fixing: false }); setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
+  function speaker(s: Script, l: EditLine, v: string) {
+    const c = charOf(v);
+    setLine(s, l.id, { who: v, name: v === NARRATOR ? 'Narrator' : c ? c.name : l.name });
+  }
+
+  async function save(s: Script) {
+    const dr = drafts[s.id];
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      const j = await call<Data>({ action: 'save', id: s.id, title: dr?.title ?? s.title, lines: (dr?.lines ?? s.lines).map(({ id, who, name, emotion, text }) => ({ id, who, name, emotion, text })) });
+      setD(j);
+      setDrafts((all) => { const n = { ...all }; delete n[s.id]; return n; });
+      setEditing({});
+      setMsg('Script saved — the AI picked the cast. Change anyone with the dropdowns (press ✏️ on a line).');
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
+  async function del(s: Script) {
+    if (!(await ask({ title: 'Delete this script?', text: s.title, ok: 'Delete' }))) return;
+    setBusy(true);
+    try { setD(await call<Data>({ action: 'delete', id: s.id })); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
+  function cancel(s: Script) {
+    setDrafts((all) => { const n = { ...all }; delete n[s.id]; return n; });
+    setEditing((e) => { const n = { ...e }; for (const l of s.lines) delete n[l.id]; return n; });
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <h1 className="display">Scripts</h1>
+          <p className="muted">A new story script for your faceless series every morning, written for your cast in Gallery → Faceless. Edit any line, ✨ to polish it, then Save — the AI picks who plays each part.</p>
+        </div>
+      </div>
+
+      {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
+      {msg ? <div className="banner" role="status">{msg}</div> : null}
+      {d?.error && !d.running ? <p className="error">Last try failed: {d.error}</p> : null}
+      {d && !d.characters.length ? <p className="hint">No characters in Gallery → Faceless yet, so scripts use the planned cast names. Add the characters to see their pictures here and pick them in the dropdowns.</p> : null}
+
+      <section className="card" style={{ gap: 10 }}>
+        <label className="field"><span>Story idea (optional)</span>
+          <input className="input" value={idea} maxLength={400} placeholder="e.g. Leo is laughed at in a car showroom, then pays cash" onChange={(e) => setIdea(e.target.value)} />
+        </label>
+        <div className="sg-actions">
+          <button type="button" className="btn btn-primary" disabled={!d || d.running} onClick={write}>{d?.running ? 'Writing…' : '✨ Write a new script'}</button>
+          <span className="hint">Leave the idea empty and the AI picks a fresh story.</span>
+        </div>
+      </section>
+
+      {!d ? <p className="muted">Loading…</p> : !d.scripts.length ? (
+        <section className="card"><p className="muted">No scripts yet. Today’s script is written after 7 AM, or press “Write a new script”.</p></section>
+      ) : d.scripts.map((s) => {
+        const dr = drafts[s.id];
+        const view = draftOf(s);
+        const cast = s.cast.map(charOf).filter(Boolean) as Char[];
+        const isOpen = open === s.id;
+        return (
+          <section key={s.id} className="card" style={{ gap: 12 }}>
+            <button type="button" onClick={() => setOpen(isOpen ? null : s.id)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <span>
+                <strong>{s.title}</strong>{' '}
+                <span className={`chip ${s.status === 'saved' ? 'chip-ok' : 'chip-accent'}`}>{s.status === 'saved' ? 'Saved' : 'Draft'}</span>
+                {dr ? <span className="chip chip-warn" style={{ marginLeft: 6 }}>Not saved</span> : null}
+                <br /><span className="muted" style={{ fontSize: 13 }}>{when(s.createdAt)} · {s.lines.length} lines · {s.auto ? 'daily' : 'on demand'}{s.by ? ` · ${s.by}` : ''}</span>
+              </span>
+              <span className="muted">{isOpen ? '▲' : '▼'}</span>
+            </button>
+
+            {isOpen ? (
+              <>
+                {s.logline ? <p style={{ margin: 0 }}>{s.logline}</p> : null}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span className="hint">{s.status === 'saved' ? 'Cast (picked by the AI)' : 'Cast — press Save and the AI picks a character for every speaker'}</span>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    {cast.length ? cast.map((c) => (
+                      <span key={c.id} className="chip" style={{ display: 'inline-flex', gap: 6, alignItems: 'center', padding: '4px 10px 4px 4px' }}><Avatar c={c} size={28} />{c.name}</span>
+                    )) : <span className="muted" style={{ fontSize: 13 }}>Nobody cast yet.</span>}
+                  </div>
+                </div>
+
+                {dr ? (
+                  <label className="field"><span>Title</span>
+                    <input className="input" value={dr.title} maxLength={120} onChange={(e) => change(s, (x) => ({ ...x, title: e.target.value }))} />
+                  </label>
+                ) : null}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {view.lines.map((l) => {
+                    const c = l.who && l.who !== NARRATOR ? charOf(l.who) : null;
+                    const open = !!editing[l.id];
+                    return (
+                      <article key={l.id} className="card" style={{ gap: 8, background: 'var(--surface-2)', padding: 12 }}>
+                        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <Avatar c={c} size={32} />
+                          {dr ? (
+                            <select className="select" style={{ minHeight: 34, width: 'auto' }} value={l.who || ''} aria-label="Who says this line" onChange={(e) => speaker(s, l, e.target.value)}>
+                              {!l.who ? <option value="">{l.name} (not cast yet)</option> : null}
+                              <option value={NARRATOR}>🎙️ Narrator</option>
+                              {d.characters.map((ch) => <option key={ch.id} value={ch.id}>{ch.name}</option>)}
+                            </select>
+                          ) : <strong>{l.who === NARRATOR ? 'Narrator' : l.name}</strong>}
+                          {l.emotion ? <span className="chip">{l.emotion}</span> : null}
+                          <span style={{ flex: 1 }} />
+                          <button type="button" className="btn btn-ghost" style={{ minHeight: 32, padding: '0 10px' }} title={open ? 'Done editing' : 'Edit this line'} aria-label={open ? 'Done editing' : 'Edit this line'}
+                            onClick={() => { if (!dr) change(s, (x) => x); setEditing((e) => ({ ...e, [l.id]: !open })); }}>{open ? '✓' : '✏️'}</button>
+                        </div>
+                        {open ? (
+                          <>
+                            <textarea className="input" rows={2} value={l.text} maxLength={400} style={{ resize: 'vertical', minHeight: 60 }} onChange={(e) => setLine(s, l.id, { text: e.target.value })} />
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                              <input className="input" style={{ minHeight: 32, width: 130 }} value={l.emotion} maxLength={20} placeholder="emotion" aria-label="How it is said" onChange={(e) => setLine(s, l.id, { emotion: e.target.value })} />
+                              <button type="button" className="btn btn-ghost" style={{ minHeight: 32 }} disabled={l.fixing || !l.text.trim()} title="AI: fix and polish this line" onClick={() => fix(s, l)}>{l.fixing ? '✨ Fixing…' : '✨ AI fix'}</button>
+                              <button type="button" className="btn btn-ghost" style={{ minHeight: 32 }} disabled={l.prev === null} title="Undo the AI fix" onClick={() => setLine(s, l.id, { text: l.prev ?? l.text, prev: null })}>↶ Undo</button>
+                              <button type="button" className="btn btn-ghost" style={{ minHeight: 32 }} title="Remove this line" onClick={() => change(s, (x) => ({ ...x, lines: x.lines.filter((y) => y.id !== l.id) }))}>🗑 Remove</button>
+                            </div>
+                          </>
+                        ) : <p style={{ margin: 0 }}>{l.text}</p>}
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <div className="sg-actions">
+                  {dr ? <button type="button" className="btn btn-ghost" onClick={() => { const id = newId(); change(s, (x) => ({ ...x, lines: [...x.lines, { id, who: NARRATOR, name: 'Narrator', emotion: '', text: '', prev: null }] })); setEditing((e) => ({ ...e, [id]: true })); }}>+ Add a line</button> : null}
+                  <button type="button" className="btn btn-primary" disabled={busy || (!dr && s.status === 'saved')} onClick={() => save(s)}>{busy ? 'Saving…' : 'Save script'}</button>
+                  {dr ? <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => cancel(s)}>Cancel changes</button> : null}
+                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => del(s)}>Delete</button>
+                </div>
+              </>
+            ) : null}
+          </section>
+        );
+      })}
+    </>
+  );
+}

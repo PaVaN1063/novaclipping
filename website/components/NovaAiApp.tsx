@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAsk } from './Ask';
+import CategoryIdeas from './CategoryIdeas';
 import KeywordsApp from './KeywordsApp';
 
 type Kind = 'trending' | 'cc' | 'approved';
@@ -26,6 +27,7 @@ type State = {
 const TABS = [
   { key: 'discover', label: 'Discover' },
   { key: 'topics', label: 'Topics' },
+  { key: 'categories', label: 'New categories' },
   { key: 'auto', label: 'Auto-pilot' },
   { key: 'log', label: 'Activity' },
 ] as const;
@@ -267,6 +269,12 @@ export default function NovaAiApp() {
           <motion.div key="topics" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
             <p className="hint">The games, movies and topics Nova AI researches (2 per run, taking turns). This used to be the Keywords page.</p>
             <KeywordsApp />
+          </motion.div>
+        ) : null}
+
+        {s && tab === 'categories' ? (
+          <motion.div key="categories" className="page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }}>
+            <CategoryIdeas />
           </motion.div>
         ) : null}
 

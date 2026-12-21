@@ -149,14 +149,18 @@ async function envelope(wav: string): Promise<number[]> {
 
 type Cam = { file: string; kind: Kind; id: string };
 
-/** Talking clips get a photo with the mouth marked; quiet clips get the Gallery video (else a photo). They take turns. */
+// Photo lip-sync looked bad (Dec 2026): the face cam uses your Gallery video, talking or not. Photos are only
+// used when there is no video, and then without the moving mouth. Set to true to bring the lip-sync back.
+const LIP_SYNC = false;
+
+/** The Gallery video first (they take turns); photos only when there is no video. */
 async function pickCharacter(talking: boolean, noVideo: boolean): Promise<Cam | null> {
   const s = await getSettings();
   if (!s.enabled) return null;
   const photos = (await galleryList('photos')).sort((a, b) => a.id.localeCompare(b.id));
   const videos = noVideo ? [] : (await galleryList('videos')).sort((a, b) => a.id.localeCompare(b.id));
   const withMouth = photos.filter((p) => s.mouths[p.id]);
-  const order: { kind: Kind; items: typeof photos }[] = talking
+  const order: { kind: Kind; items: typeof photos }[] = LIP_SYNC && talking
     ? [{ kind: 'photos', items: withMouth }, { kind: 'photos', items: photos }, { kind: 'videos', items: videos }]
     : [{ kind: 'videos', items: videos }, { kind: 'photos', items: photos }];
   for (const o of order) {
@@ -228,7 +232,7 @@ async function layoutClip(c: LibraryClip): Promise<{ r: 'skipped' | 'done'; phot
       let stream = '[1:v]';
 
       // lip-sync: the mouth area opens and closes with the narrator's voice
-      if (mouth && talking) {
+      if (LIP_SYNC && mouth && talking) {
         const pw = even(clamp(mouth.w * sw, 24, W * 0.4));
         const ph = even(pw * 0.6);
         const px = clamp(Math.round(mouth.x * sw - cx - pw / 2), 0, W - pw);

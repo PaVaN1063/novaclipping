@@ -1,5 +1,6 @@
-import IdeasApp from '@/components/IdeasApp';
+import { redirect } from 'next/navigation';
 
+// The Ideas page became Scripts (Dec 2026).
 export default function IdeasPage() {
-  return <IdeasApp />;
+  redirect('/scripts');
 }

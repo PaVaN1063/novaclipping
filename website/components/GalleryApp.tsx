@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useAsk } from './Ask';
 import FacelessCharacters from './FacelessCharacters';
+import VoicesTab from './VoicesTab';
 
 type Item = { id: string; kind: 'photos' | 'videos'; name: string; size: number; at: string };
 type Mouth = { x: number; y: number; w: number };
@@ -52,7 +53,7 @@ const readFile = (f: File) => new Promise<string>((ok, no) => { const r = new Fi
 export default function GalleryApp() {
   const ask = useAsk();
   const [d, setD] = useState<Data | null>(null);
-  const [tab, setTab] = useState<'photos' | 'videos' | 'faceless'>('photos');
+  const [tab, setTab] = useState<'photos' | 'videos' | 'faceless' | 'voices'>('videos');
   const [enabled, setEnabled] = useState<boolean | null>(null); // the switch, until you press Save
   const [mouth, setMouth] = useState<{ id: string; x: number; y: number; w: number } | null>(null); // mouth being marked
   const [err, setErr] = useState('');
@@ -104,21 +105,21 @@ export default function GalleryApp() {
   }
 
   const dirty = !!d && enabled !== null && enabled !== d.settings.enabled;
-  const items = d && tab !== 'faceless' ? (tab === 'photos' ? d.photos : d.videos) : [];
+  const items = d && (tab === 'photos' || tab === 'videos') ? (tab === 'photos' ? d.photos : d.videos) : [];
 
   return (
     <>
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">Gallery</h1>
-          <p className="muted">Nova Images and Nova Videos: the Nova face cam pictures for montages. Faceless: the characters of your animated story series.</p>
+          <p className="muted">Nova Videos: your face cam video for montages. Faceless: the characters of your animated story series. Voices: the recordings for voice cloning.</p>
         </div>
       </div>
 
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
       {msg ? <div className="banner" role="status">{msg}</div> : null}
 
-      {enabled !== null && tab !== 'faceless' ? (
+      {enabled !== null && (tab === 'photos' || tab === 'videos') ? (
         <section className="card">
           <div className="sg-settings">
             <div className="sg-setting">
@@ -127,7 +128,7 @@ export default function GalleryApp() {
                 {enabled ? 'On — the Nova face cam covers the top, gameplay below' : 'Off — montages only get the watermark'}
                 <span className="knob" aria-hidden />
               </button>
-              <span className="hint">Each new montage from your Drive “My game” folder takes the next Nova picture or video, in turn. Older montages stay as they are.</span>
+              <span className="hint">Each new montage from your Drive “My game” folder gets your Nova video on top (several videos take turns). Photos are only used when there is no video. Older montages stay as they are.</span>
             </div>
           </div>
           <div className="sg-actions">
@@ -139,15 +140,16 @@ export default function GalleryApp() {
 
       <section className="card">
         <div className="gal-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'photos'} className={`btn ${tab === 'photos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('photos')}>📁 Nova Images{d ? ` (${d.photos.length})` : ''}</button>
           <button type="button" role="tab" aria-selected={tab === 'videos'} className={`btn ${tab === 'videos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('videos')}>📁 Nova Videos{d ? ` (${d.videos.length})` : ''}</button>
+          <button type="button" role="tab" aria-selected={tab === 'photos'} className={`btn ${tab === 'photos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('photos')}>📁 Nova Images{d ? ` (${d.photos.length})` : ''}</button>
           <button type="button" role="tab" aria-selected={tab === 'faceless'} className={`btn ${tab === 'faceless' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('faceless')}>🎭 Faceless</button>
+          <button type="button" role="tab" aria-selected={tab === 'voices'} className={`btn ${tab === 'voices' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('voices')}>🎙️ Voices</button>
         </div>
-        {tab === 'faceless' ? <FacelessCharacters /> : <>
+        {tab === 'faceless' ? <FacelessCharacters /> : tab === 'voices' ? <VoicesTab /> : <>
         <p className="hint">
           {tab === 'photos'
-            ? 'Your finished layout picture: the border with the gamer inside it. It covers the top of each montage at full width. Use “Mark mouth” so she can talk with a voice.'
-            : 'Character videos up to 60 MB (MP4, WebM or MOV). They play looped on top of the clips; videos are used before photos.'}
+            ? 'Backup pictures: only used when there is no Nova video. They show still (the moving-mouth lip-sync is off for now).'
+            : 'Your face cam video, up to 60 MB (MP4, WebM or MOV). It plays looped (muted) on top of every montage while the narrator talks. Several videos take turns.'}
         </p>
         <div className="sg-actions">
           <label className="btn btn-primary" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
@@ -178,8 +180,7 @@ export default function GalleryApp() {
               {it.kind === 'photos'
                 ? <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(it.id)}`} alt={it.name} loading="lazy" />
                 : <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(it.id)}`} controls preload="metadata" playsInline />}
-              <figcaption className="hint">{it.name}{it.kind === 'photos' ? (d?.settings.mouths[it.id] ? ' · mouth marked' : ' · no mouth marked') : ''}</figcaption>
-              {it.kind === 'photos' ? <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setMouth({ id: it.id, ...(d?.settings.mouths[it.id] || { x: 0.5, y: 0.5, w: 0.14 }) })}>Mark mouth</button> : null}
+              <figcaption className="hint">{it.name}</figcaption>
               <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => del(it)}>Delete</button>
             </figure>
           ))}
