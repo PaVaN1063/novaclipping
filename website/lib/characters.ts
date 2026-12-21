@@ -46,13 +46,28 @@ async function writeAll(list: Character[]) {
   await fs.rename(tmp, INDEX);
 }
 
-// Characters you confirmed in chat are added once (names, roles, looks, voices); you upload their pictures.
+// Characters you confirmed in chat: their name, role, look and voice (added once).
 const SEED_FLAG = path.join(ROOT, '.seeded-cast-1');
-const CONFIRMED: Omit<Character, 'id' | 'images' | 'createdAt'>[] = [
+type Known = Omit<Character, 'id' | 'images' | 'createdAt'>;
+const CONFIRMED: Known[] = [
   { name: 'Leo', group: 'main', voice: 'male', role: 'The underestimated hero: looks ordinary, turns out rich, kind or successful',
     look: 'About 20, boyish face, messy dark-brown hair with a soft fringe, light freckles, hazel eyes, slim; plain black t-shirt, dark blue jeans, white sneakers, black watch; calm half-smile' },
   { name: 'Victoria Hale', group: 'main', voice: 'female', role: 'The snob / ex-girlfriend: judges people by money, gets shocked at the end',
     look: 'About 24, bold glamorous look: auburn hair in a sleek high ponytail, green eyes, winged eyeliner, red lipstick, gold hoops; fitted red knee-length dress, black heels, small black designer bag; smug smirk' },
+];
+// The rest of the planned cast: used when their pictures are imported (see below).
+const PLANNED: Known[] = [
+  { name: 'Brad Sterling', group: 'main', voice: 'male', role: 'The show-off: flexes cars, keys and watches, always gets embarrassed',
+    look: 'About 26, swept-back light-brown hair, tanned; dark green polo with the collar up, beige chinos, brown loafers, silver watch, aviator sunglasses on his shirt; cocky grin' },
+  { name: 'Richard Blake', group: 'main', voice: 'male', role: 'Rich but lonely businessman, sometimes the secret owner', look: '' },
+  { name: 'Meera', group: 'main', voice: 'female', role: 'The kind heroine: simple life, rich in love, quietly strong', look: '' },
+  { name: 'Ethan', group: 'main', voice: 'male', role: 'Meera’s loving husband: big heart, simple job', look: '' },
+  { name: 'Lily', group: 'main', voice: 'female', role: 'Meera and Ethan’s little daughter', look: '' },
+  { name: 'Max', group: 'main', voice: 'male', role: 'Meera and Ethan’s little son', look: '' },
+  { name: 'Grandma Rose', group: 'main', voice: 'female', role: 'The hidden-rich grandma: looks simple, owns the store or company', look: '' },
+  { name: 'Mr. Hayes', group: 'npc', voice: 'male', role: 'Building / hotel manager who does the reveals', look: '' },
+  { name: 'Chloe', group: 'npc', voice: 'female', role: 'Rude salesgirl / receptionist', look: '' },
+  { name: 'Officer Mike', group: 'npc', voice: 'male', role: 'Security guard / police', look: '' },
 ];
 async function seedOnce() {
   if (await fs.stat(SEED_FLAG).catch(() => null)) return;
@@ -67,8 +82,62 @@ async function seedOnce() {
   await fs.writeFile(SEED_FLAG, new Date().toISOString());
 }
 
+// ---------- pictures sent with the deploy ------------------------------------------------------
+// website/import/characters/<main|npc|background>/<Name>/<expression>.png  (or <group>/<Name>.png = the base picture)
+// is copied to the VM with every deploy (it is not on GitHub). New pictures are added to that character
+// (made if missing) once; a picture you later delete on the site is not added again.
+const IMPORT_DIR = path.join(process.cwd(), 'import', 'characters');
+const IMPORTED = path.join(ROOT, '.imported.json');
+const IMG_EXT = /\.(png|jpe?g|webp)$/i;
+type GI = { __novaCharImport?: boolean };
+async function importPictures() {
+  const gi = globalThis as unknown as GI;
+  if (gi.__novaCharImport) return; // once per start (each deploy starts the website again)
+  gi.__novaCharImport = true;
+  const found: { group: Group; name: string; label: string; file: string }[] = [];
+  for (const group of GROUPS) {
+    const dir = path.join(IMPORT_DIR, group);
+    for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isFile() && IMG_EXT.test(entry.name)) found.push({ group, name: entry.name.replace(IMG_EXT, ''), label: 'base', file: path.join(dir, entry.name) });
+      else if (entry.isDirectory()) {
+        for (const f of await fs.readdir(path.join(dir, entry.name)).catch(() => [] as string[])) {
+          if (!IMG_EXT.test(f)) continue;
+          const label = f.replace(IMG_EXT, '').toLowerCase().trim();
+          found.push({ group, name: entry.name, label: EXPRESSIONS.includes(label) ? label : 'base', file: path.join(dir, entry.name, f) });
+        }
+      }
+    }
+  }
+  if (!found.length) return;
+  const done = new Set<string>(JSON.parse(await fs.readFile(IMPORTED, 'utf8').catch(() => '[]')) as string[]);
+  const list = await readAll();
+  let changed = false;
+  for (const f of found) {
+    const st = await fs.stat(f.file).catch(() => null);
+    const key = `${f.group}/${f.name}/${path.basename(f.file)}:${st?.size}`;
+    if (!st || done.has(key) || st.size > MAX_IMAGE * 2) continue;
+    const name = text(f.name, 40);
+    let c = list.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!c) {
+      const known = [...CONFIRMED, ...PLANNED].find((k) => k.name.toLowerCase() === name.toLowerCase());
+      c = { id: newId(), name, group: known?.group || f.group, voice: known?.voice || 'none', role: known?.role || '', look: known?.look || '', images: [], createdAt: new Date().toISOString() };
+      list.push(c);
+    }
+    await fs.mkdir(path.join(ROOT, c.id), { recursive: true });
+    const ext = path.extname(f.file).toLowerCase().replace('.jpeg', '.jpg');
+    const file = `${Date.now().toString(36)}-${f.label}${ext}`;
+    await fs.copyFile(f.file, path.join(ROOT, c.id, file));
+    c.images.push({ file, label: f.label, at: new Date().toISOString(), size: st.size });
+    done.add(key);
+    changed = true;
+  }
+  if (changed) await writeAll(list);
+  await fs.writeFile(IMPORTED, JSON.stringify([...done]));
+}
+
 export async function listCharacters(): Promise<Character[]> {
   await seedOnce();
+  await importPictures().catch((e) => console.error('[nova-characters] import', e));
   return (await readAll()).sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || a.name.localeCompare(b.name));
 }
 
