@@ -9,10 +9,32 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { askJson } from './llm';
 import { listCharacters, type Character } from './characters';
+import { listVoices, type VoiceClip } from './voices';
 import { newId, readDb, STORAGE_DIR } from './store';
 
 export const NARRATOR = 'narrator';
 export type ScriptLine = { id: string; who: string; name: string; emotion: string; text: string };
+export type ScriptVoices = { female: string; male: string }; // 'clone' or an AI voice id (see STORY_VOICES)
+export type ScriptBuild = { state: 'queued' | 'building' | 'done' | 'failed'; step: string | null; error: string | null; clipId: string | null; at: string };
+
+/** The voices a script can use. 'clone' = the cloned voice from Gallery → Voices (once cloning is set up). */
+export const STORY_VOICES: Record<'female' | 'male', { id: string; label: string }[]> = {
+  female: [
+    { id: 'clone', label: 'Cloned voice (your friend)' },
+    { id: 'priya', label: 'Priya — soft & young (AI)' },
+    { id: 'diya', label: 'Diya — light & cute (AI)' },
+    { id: 'meera', label: 'Meera — sweet & smooth (AI)' },
+  ],
+  male: [
+    { id: 'clone', label: 'Cloned voice (male recording)' },
+    { id: 'jack', label: 'Jack — young & calm (AI)' },
+    { id: 'ryan', label: 'Ryan — bright & cocky (AI)' },
+    { id: 'henry', label: 'Henry — deep & older (AI)' },
+  ],
+};
+export const DEFAULT_VOICES: ScriptVoices = { female: 'priya', male: 'jack' };
+/** Cloned voices can't speak yet: the cloning step on the VM comes next. */
+export const CLONE_READY = false;
 export type Script = {
   id: string;
   createdAt: string;
@@ -25,6 +47,8 @@ export type Script = {
   status: 'draft' | 'saved';
   savedAt: string | null;
   by: string | null;
+  voices?: ScriptVoices;
+  build?: ScriptBuild | null;
 };
 
 const ROOT = path.join(STORAGE_DIR, 'scripts');
@@ -51,7 +75,109 @@ async function writeAll(list: Script[]) {
 }
 
 export async function listScripts(): Promise<Script[]> {
+  await seedOnce();
   return (await readAll()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+// ---------- "The Keys": the first sample script, added once -------------------------------------
+
+const SEED_FLAG = path.join(ROOT, '.seeded-the-keys');
+const THE_KEYS: [string, string, string][] = [
+  ['Narrator', 'calm', 'Sunset at the Grandview Residences. Leo walks up in a plain black t-shirt.'],
+  ['Victoria Hale', 'smug', 'Leo? Wow… you haven’t changed at all.'],
+  ['Brad Sterling', 'smug', 'Babe, tell him. We just got an apartment here. Fifth floor.'],
+  ['Victoria Hale', 'smug', 'It’s a really nice building, Leo. Expensive, you know.'],
+  ['Leo', 'calm', 'Yeah… I know.'],
+  ['Brad Sterling', 'smug', 'You visiting someone? Delivery, maybe?'],
+  ['Leo', 'smiling', 'Something like that.'],
+  ['Narrator', 'calm', 'The glass doors open. The manager hurries out — straight past them.'],
+  ['Mr. Hayes', 'respectful', 'Mr. Leo! Welcome back, sir. Your penthouse is ready. I just need your signature for the new building.'],
+  ['Victoria Hale', 'shocked', 'The… new building?'],
+  ['Mr. Hayes', 'happy', 'Oh, Mr. Leo owns the Grandview, ma’am. All of it.'],
+  ['Brad Sterling', 'shocked', '…All of it?'],
+  ['Leo', 'smiling', 'Enjoy the fifth floor.'],
+];
+async function seedOnce() {
+  if (await fs.stat(SEED_FLAG).catch(() => null)) return;
+  const chars = await listCharacters();
+  const lines: ScriptLine[] = THE_KEYS.map(([name, emotion, t]) => ({ id: newId(), who: match(name, chars), name, emotion, text: t }));
+  const s: Script = {
+    id: 'the-keys', createdAt: new Date().toISOString(), day: istDay(), auto: false,
+    title: 'The Keys', logline: 'Leo’s ex and her show-off boyfriend mock him outside a luxury building — then the manager reveals Leo owns it.',
+    lines, cast: castOf(lines), status: 'draft', savedAt: null, by: 'Written with Claude', voices: { ...DEFAULT_VOICES }, build: null,
+  };
+  const all = await readAll();
+  if (!all.some((x) => x.id === s.id)) await writeAll([s, ...all]);
+  await fs.mkdir(ROOT, { recursive: true });
+  await fs.writeFile(SEED_FLAG, new Date().toISOString());
+}
+
+// ---------- ready to build? -----------------------------------------------------------------
+
+export type Readiness = { ready: boolean; missing: string[]; needs: { female: boolean; male: boolean } };
+
+/** What a script still needs before it can become a video: cast, pictures, voices. */
+export function readiness(s: Script, chars: Character[], recordings: VoiceClip[]): Readiness {
+  const missing: string[] = [];
+  const byId = new Map(chars.map((c) => [c.id, c]));
+  const v = { ...DEFAULT_VOICES, ...(s.voices || {}) };
+  if (s.status !== 'saved') missing.push('Press Save so the AI picks the cast');
+  const uncast = Array.from(new Set(s.lines.filter((l) => !l.who || (l.who !== NARRATOR && !byId.has(l.who))).map((l) => l.name)));
+  for (const n of uncast) missing.push(`Missing character: ${n} (add them in Gallery → Faceless)`);
+  const needs = { female: false, male: false };
+  for (const l of s.lines) {
+    if (l.who === NARRATOR) { needs.female = true; continue; }
+    const c = byId.get(l.who);
+    if (!c) continue;
+    if (c.voice === 'male') needs.male = true; else needs.female = true;
+  }
+  for (const id of s.cast) {
+    const c = byId.get(id);
+    if (c && !c.images.length) missing.push(`Missing pictures: ${c.name} (upload in Gallery → Faceless)`);
+  }
+  for (const g of ['female', 'male'] as const) {
+    if (!needs[g] || v[g] !== 'clone' || CLONE_READY) continue;
+    const rec = recordings.some((r) => r.voice === g && r.use);
+    missing.push(`Missing ${g} voice: the cloned voice isn’t ready yet${rec ? ' (recording uploaded ✓ — cloning comes next)' : ` (upload the ${g} recording in Gallery → Voices)`} — pick an AI voice for now`);
+  }
+  return { ready: !missing.length, missing, needs };
+}
+
+export async function setVoices(id: string, p: { female?: unknown; male?: unknown }) {
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s) throw new Error('That script is gone.');
+  const v = { ...DEFAULT_VOICES, ...(s.voices || {}) };
+  for (const g of ['female', 'male'] as const) {
+    const val = p[g];
+    if (typeof val === 'string' && STORY_VOICES[g].some((o) => o.id === val)) v[g] = val;
+  }
+  s.voices = v;
+  await writeAll(all);
+}
+
+/** "Build video" (after you approve): checks it's ready, then queues it. The engine builds one at a time. */
+export async function requestBuild(id: string) {
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s) throw new Error('That script is gone.');
+  if (s.build && (s.build.state === 'queued' || s.build.state === 'building')) throw new Error('This video is already being built.');
+  const r = readiness(s, await listCharacters(), await listVoices());
+  if (!r.ready) throw new Error(`Not ready yet: ${r.missing[0]}`);
+  s.build = { state: 'queued', step: null, error: null, clipId: null, at: new Date().toISOString() };
+  await writeAll(all);
+}
+
+export async function setBuild(id: string, p: Partial<ScriptBuild>) {
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s) return;
+  s.build = { state: 'queued', step: null, error: null, clipId: null, ...(s.build || {}), ...p, at: new Date().toISOString() };
+  await writeAll(all);
+}
+
+export async function getScript(id: string): Promise<Script | null> {
+  return (await readAll()).find((x) => x.id === id) || null;
 }
 
 export function scriptStatus() {
@@ -142,7 +268,7 @@ The first line must hook in 2 seconds. The twist comes near the end. End with a 
   const s: Script = {
     id: newId(), createdAt: new Date().toISOString(), day: istDay(), auto,
     title: text(data.title, 120) || 'Untitled episode', logline: text(data.logline, 300),
-    lines, cast: castOf(lines), status: 'draft', savedAt: null, by,
+    lines, cast: castOf(lines), status: 'draft', savedAt: null, by, voices: { ...DEFAULT_VOICES }, build: null,
   };
   await writeAll([s, ...(await readAll())]);
   return s;
