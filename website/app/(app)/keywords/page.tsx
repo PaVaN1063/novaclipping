@@ -1,5 +1,6 @@
-import KeywordsApp from '@/components/KeywordsApp';
+import { redirect } from 'next/navigation';
 
+// Keywords now live in Nova AI → Topics.
 export default function KeywordsPage() {
-  return <KeywordsApp />;
+  redirect('/nova-ai');
 }

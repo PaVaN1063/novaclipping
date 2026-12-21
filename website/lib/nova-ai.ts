@@ -293,7 +293,7 @@ export async function autoPick(): Promise<string[]> {
   const picked: string[] = [];
 
   // 1) Campaign footage not clipped yet.
-  if (a.allow.campaigns) {
+  if (false && a.allow.campaigns) { // campaigns were removed (Dec 2026)
     for (const camp of db.novaAi.campaigns.filter((x) => x.active)) {
       for (const link of camp.footage.filter((l) => !camp.clipped.includes(l))) {
         if (!budget) break;

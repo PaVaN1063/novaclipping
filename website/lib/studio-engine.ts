@@ -7,7 +7,6 @@ import { burnWatermark, cleanCopy, gaveUp, isWatermarked } from './watermark';
 import { getSettings } from './gallery';
 import { layoutWaiting, sideFiles } from './layout';
 import { checkClip, emptySafety, postable } from './safety';
-import { nextSongTime } from './song-times';
 import { randomBytes } from 'crypto';
 import { spawn } from 'child_process';
 import { createReadStream, promises as fs } from 'fs';
@@ -427,13 +426,9 @@ export async function runStudio() {
     await updateDb((d) => {
       const now = new Date().toISOString();
       for (const c of clips) {
-        const rule = statusForScore(c.viralScore, d.studio.autoPost);
-        const lib: LibraryClip = { ...c, status: rule === 'auto' ? 'ready' : rule, statusAt: now, safety: emptySafety() };
-        // No watermark (it could not be added): never posted until you check it.
-        if (!lib.watermarked) lib.status = lib.status === 'on_hold' ? 'on_hold' : 'approval';
-        // 85+ posts by itself once the safety check passes (step 5).
-        lib.autoPending = rule === 'auto' && !!lib.watermarked;
-        if (lib.status === 'confirm' || lib.autoPending) lib.confirmCode = randomBytes(2).toString('hex').toUpperCase();
+        // Single clips are not posted any more: they are montage material (the montages made
+        // from the same video are what goes out). They stay in the Library to watch or download.
+        const lib: LibraryClip = { ...c, status: 'on_hold', statusAt: now, safety: emptySafety(), autoPending: false, narration: 'skipped' };
         d.library.push(lib);
       }
       const j = d.jobs.find((x) => x.id === job.id);
@@ -482,8 +477,8 @@ export async function runStudio() {
   await import('./songs').then(({ runSongs }) => runSongs()).catch((e) => console.error('[nova-songs]', e));
   void import('./song-ideas').then(({ runSongIdeasIfDue }) => runSongIdeasIfDue()).catch((e) => console.error('[nova-song-ideas]', e));
 
-  // 4g) Clean Cuts: series episodes cut into parts while the VM is idle; weekend posting
-  await import('./series').then(({ runSeries }) => runSeries()).catch((e) => console.error('[nova-series]', e));
+  // 4g) Clean Cuts was removed (Dec 2026): free its storage once
+  await removeCleanCuts().catch((e) => console.error('[nova-clean-cuts]', e));
 
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
@@ -502,16 +497,11 @@ export async function runStudio() {
   // 8) Content ideas: 8 AM and 6 PM (India time)
   // In the background: research + AI can take a minute and must not hold up posting.
   void import('./ideas').then(({ runIdeasIfDue }) => runIdeasIfDue()).catch((e) => console.error('[nova-ideas]', e));
-  // Nova AI: daily research + Auto-pilot picks, and "submit now" emails for campaign posts.
-  void import('./nova-ai').then(async ({ runNovaAiIfDue, campaignAlerts }) => { await campaignAlerts(); await runNovaAiIfDue(); }).catch((e) => console.error('[nova-ai]', e));
-  // Once a day: re-read Content Rewards campaigns (budget left, paused, pay changes) and email what changed.
-  void import('./contentrewards').then(({ checkCampaignsIfDue }) => checkCampaignsIfDue()).catch((e) => console.error('[nova-cr]', e));
+  // Nova AI: daily research + Auto-pilot picks (campaigns were removed in Dec 2026).
+  void import('./nova-ai').then(({ runNovaAiIfDue }) => runNovaAiIfDue()).catch((e) => console.error('[nova-ai]', e));
 
   // 9) Previews (one per tick, so clipping keeps the CPU)
   await makeOnePreview().catch((e) => console.error('[nova-preview]', e));
-
-  // 9b) Lyric clips you approved post themselves at the next best time of day (1 PM, 7:30, 9, 10:30 PM)
-  await updateDb(scheduleReadySongs);
 
   // 10) Time rules
   const removeFiles: string[] = [];
@@ -730,8 +720,7 @@ function nextStep(c: LibraryClip): string {
   if (c.status === 'confirm') return `Reply “Confirm ${c.confirmCode || ''}” to post`;
   if (c.status === 'approval') return c.watermarked === false ? 'Check it — no watermark' : c.safety?.verdict === 'warn' ? 'Safety warning — check it' : 'Needs your approval';
   if (c.status === 'on_hold') return c.safety?.verdict === 'fail' ? 'On hold — failed the safety check' : 'On hold (low score)';
-  if (c.status === 'ready' && c.line === 'normal') return 'In the hourly posting line';
-  if (c.status === 'ready' && c.line === 'backup') return 'Kept as a backup clip';
+  if (c.status === 'ready' && (c.montage || c.song || c.story)) return 'Ready — goes out in the daily posting plan';
   if (c.status === 'ready') return 'Ready to post';
   return c.status;
 }
@@ -756,32 +745,25 @@ export function postNow(d: Db, c: LibraryClip, opts: { force?: boolean; at?: num
   return scheduleClip(d, c, opts.platforms?.length ? opts.platforms : d.studio.platforms, opts.at ?? null) ? null : 'Connect YouTube or Instagram in Settings first.';
 }
 
-/**
- * When a lyric clip should go out: the next free best time, and never within 2 days of the
- * other version of the same part (Telugu / Tinglish…), so the same song isn't posted twice in a row.
- */
-function songTimeFor(d: Db, c: LibraryClip, skip: number[] = []): number {
-  let from = Date.now();
-  for (const x of d.library) {
-    if (x.id === c.id || x.song?.songId !== c.song?.songId || x.song?.part !== c.song?.part) continue;
-    const t = x.status === 'scheduled' && x.scheduledFor ? Date.parse(x.scheduledFor) : x.status === 'posted' && x.postedAt ? Date.parse(x.postedAt) : 0;
-    if (t) from = Math.max(from, t + 2 * DAY);
-  }
-  return nextSongTime(d, skip, from);
-}
-
-/** Approved lyric clips (status ready) are scheduled at their best time, one song clip per time slot. */
-export function scheduleReadySongs(d: Db) {
-  const picked: number[] = [];
-  const ready = d.library
-    .filter((c) => c.song && c.status === 'ready' && c.file && postable(c).ok)
-    .sort((a, b) => b.viralScore - a.viralScore || a.createdAt.localeCompare(b.createdAt));
-  for (const c of ready) {
-    if (!songPlatforms(d, c).length) continue;
-    const at = songTimeFor(d, c, picked);
-    c.line = null; // songs don't use the hourly posting plan any more
-    if (!postNow(d, c, { at })) picked.push(at);
-  }
+/** Clean Cuts was removed: delete its episode parts (not yet posted) and its storage folder, once. */
+async function removeCleanCuts() {
+  const db = await readDb();
+  if (db.cleanCutsRemoved) return;
+  const files: string[] = [];
+  await updateDb((d) => {
+    const iso = new Date().toISOString();
+    for (const c of d.library) {
+      if (!c.episode || c.status === 'deleted') continue;
+      if (c.file) files.push(c.file, ...sideFiles(c.file));
+      if (c.preview) files.push(c.preview);
+      c.file = null; c.preview = null;
+      if (c.status !== 'posted') { c.status = 'deleted'; c.statusAt = iso; }
+    }
+    if (d.series) { d.series.clipping = false; d.series.posting = false; }
+    d.cleanCutsRemoved = true;
+  });
+  for (const f of files) await fs.unlink(f).catch(() => {});
+  await fs.rm(path.join(STORAGE_DIR, 'series'), { recursive: true, force: true }).catch(() => {});
 }
 
 /** Copyright / guidelines check for one clip, then apply the rules. */
@@ -791,6 +773,8 @@ async function safetyOne() {
   const now = Date.now();
   const c = db.library.find((x) => {
     if (!x.file || x.watermarked !== true || ['posted', 'deleted'].includes(x.status)) return false;
+    // only what can be posted is checked: montages, lyric clips, stories (single clips are montage material)
+    if (!x.montage && !x.song && !x.story) return false;
     if (x.overlay === 'pending') return false; // checked once the campaign overlay is on
     if (layoutWaiting(x, layoutSince)) return false; // checked once the gamer layout is on
     if (x.narration === 'pending' || x.narration === 'working') return false; // checked once the narrator is done
@@ -844,8 +828,8 @@ async function safetyOne() {
         // only when every chosen platform is at or under the risk you allowed (Songs page; low unless you chose more)
         const allow = d.songsAutoRisk === 'medium' ? ['low', 'medium'] : ['low'];
         const blocked = verdict === 'fail' || songPlatforms(d, x).some((p) => !allow.includes(x.safety?.platforms?.[p as 'youtube' | 'instagram']?.risk || 'high'));
-        // not right now: at the next best time of day for songs (lib/song-times.ts)
-        if (!blocked && !postNow(d, x, { force: true, at: songTimeFor(d, x) })) x.autoPosted = true;
+        // not right now: ready for the daily posting plan (best time of day, lib/planner.ts)
+        if (!blocked) { x.status = 'ready'; x.statusAt = iso; x.autoPosted = true; }
       }
       return;
     }
@@ -855,7 +839,7 @@ async function safetyOne() {
       if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = iso; }
       x.autoPending = false;
     } else if (d.plan.enabled) {
-      // The posting plan picks it up and posts it in its hourly slot.
+      // The daily posting plan picks it up at the next best time.
       x.autoPending = false;
     } else if (x.autoPending && d.studio.autoPost) {
       x.autoPending = false;

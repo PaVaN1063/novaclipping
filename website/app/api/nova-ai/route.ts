@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
-import { checkCampaignsIfDue, importCr } from '@/lib/contentrewards';
-import { autoPick, clipCampaign, clipCandidate, novaAiBusy, startManualDiscover } from '@/lib/nova-ai';
-import { newId, readDb, updateDb, type Campaign } from '@/lib/store';
+import { autoPick, clipCandidate, novaAiBusy, startManualDiscover } from '@/lib/nova-ai';
+import { readDb, updateDb } from '@/lib/store';
 import { accessToken } from '@/lib/youtube';
 
 export const dynamic = 'force-dynamic';
@@ -41,11 +40,6 @@ export async function GET() {
       const j = c.jobId ? jobs.get(c.jobId) : null;
       return { ...c, job: j ? { status: j.status, progress: j.progress, clipCount: j.clipCount, position: pos.get(j.id) ?? null, stage: j.stage } : null };
     }),
-    campaigns: db.novaAi.campaigns.map((c) => ({
-      ...c,
-      clips: db.library.filter((l) => l.campaignId === c.id && l.status !== 'deleted').length,
-      posted: db.library.filter((l) => l.campaignId === c.id && l.status === 'posted').length,
-    })),
   });
 }
 
@@ -100,51 +94,6 @@ export async function POST(req: Request) {
         });
         return ok();
 
-      case 'campaign-save': {
-        const name = clean(b.name, 80);
-        if (!name) return badRequest('Give the campaign a name.');
-        const data = {
-          name,
-          platform: clean(b.platform, 60) || 'Content Rewards',
-          url: /^https?:\/\//.test(clean(b.url, 500)) ? clean(b.url, 500) : '',
-          footage: links(b.footage),
-          brief: clean(b.brief, 2000),
-          hashtags: clean(b.hashtags, 300),
-          disclosure: typeof b.disclosure === 'string' ? clean(b.disclosure, 40) : '#ad',
-          rate: clean(b.rate, 60),
-          active: b.active !== false,
-        };
-        let id = typeof b.id === 'string' ? b.id : '';
-        await updateDb((d) => {
-          const c = id ? d.novaAi.campaigns.find((x) => x.id === id) : null;
-          if (c) Object.assign(c, data);
-          else {
-            id = newId();
-            const camp: Campaign = { id, ...data, clipped: [], createdAt: new Date().toISOString() };
-            d.novaAi.campaigns = [camp, ...d.novaAi.campaigns];
-          }
-        });
-        return ok({ id });
-      }
-      case 'campaign-import': {
-        // Add (or refresh) a campaign from its Content Rewards link: name, pay, budget, rules.
-        const r = await importCr(clean(b.url, 500));
-        return ok({ id: r.id, created: r.created, name: r.name });
-      }
-      case 'campaign-check':
-        // Re-read every Content Rewards campaign now (it also runs by itself once a day).
-        await checkCampaignsIfDue(true);
-        return ok();
-      case 'campaign-delete':
-        await updateDb((d) => { d.novaAi.campaigns = d.novaAi.campaigns.filter((x) => x.id !== b.id); });
-        return ok();
-      case 'campaign-clip': {
-        const link = links(b.link)[0];
-        if (!link) return badRequest('That footage link doesn’t look right.');
-        const job = await clipCampaign(String(b.id), link);
-        return ok({ jobId: job.id });
-      }
-
       case 'approved-add': {
         const ch = await resolveChannel(clean(b.input, 300));
         const db = await readDb();
@@ -189,7 +138,7 @@ export async function POST(req: Request) {
             d.novaAi.candidates = d.novaAi.candidates.filter((c) => c.status !== 'new' || c.platform !== 'twitch' || (c.views ?? 0) >= x.minTwitchViews);
           }
           if (time) { if (time !== x.time) d.novaAi.lastRunDay = null; x.time = time; }
-          for (const k of ['campaigns', 'approved', 'cc', 'trending'] as const) if (typeof allow[k] === 'boolean') x.allow[k] = allow[k] as boolean;
+          for (const k of ['approved', 'cc', 'trending'] as const) if (typeof allow[k] === 'boolean') x.allow[k] = allow[k] as boolean;
         });
         return ok();
       }

@@ -1,33 +1,21 @@
 // The daily posting plan (India time).
 //
-//  - Every clip that passes the checks (safety pass, viral score >= minScore)
-//    joins the posting line by itself. Risky clips still wait for your OK.
-//  - One clip goes out every hour from startHour to endHour (9 AM – 9 PM),
-//    on YouTube + Instagram.
-//  - When there are plenty of clips, a few each day are kept as backups
-//    (at most backupMax).
-//  - When an hour has nothing to post (no new clips, a clipping error) or a
-//    post fails, a backup goes out instead — every backupGapHours (2 h) until
-//    normal clips are back. You get one email the day that happens.
-import { sendMail } from './mail';
-import { APP_URL } from './role';
+// One post a day per platform by default (postsPerDay, up to 4), at the best times for
+// Indian viewers (lib/song-times.ts: 7:30 PM first, then 9 PM, 1 PM, 10:30 PM). Each post
+// is the best ready video of the day's kind:
+//   • story days (Mon / Wed / Fri by default): an animated story episode,
+//   • the other days: montages and lyric clips taking turns,
+// and when the day's kind has nothing ready, whatever else is ready goes out instead.
+// "Ready" = you approved it, or it passed the auto-post rules and the safety check.
+// Single Studio clips are not posted any more (they are montage material).
 import { postable } from './safety';
 import { scheduleClip } from './studio-engine';
+import { PLAN_TIMES } from './song-times';
 import { readDb, updateDb, type Db, type LibraryClip, type PlanSlot, type PostPlan } from './store';
 
 const DAY = 86_400_000;
-
-/** A Clean Cuts posting day (Fri–Sun by default, from its start date, while weekend posting is on). */
-export function seriesDay(d: Db, at = new Date()) {
-  const s = d.series;
-  if (!s?.posting) return false;
-  const t = ist(at);
-  if (t.day < s.startFrom) return false;
-  const dow = new Date(`${t.day}T12:00:00Z`).getUTCDay();
-  return s.days.includes(dow);
-}
-const LINE_MAX_AGE = 7 * DAY; // normal clips: same 7-day rule as before
-const BACKUP_MAX_AGE = 30 * DAY;
+const MAX_AGE = 30 * DAY; // ready videos older than this leave the plan
+const IST = 5.5 * 3_600_000;
 
 /** India date + hour + minute. */
 export function ist(d = new Date()) {
@@ -38,72 +26,54 @@ export function ist(d = new Date()) {
   );
   return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), minute: Number(parts.minute) };
 }
-const istDayOf = (iso: string) => ist(new Date(iso)).day;
-const hh = (h: number) => String(h).padStart(2, '0');
 export const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
 
-/** Can this clip join the line by itself? */
-function eligible(d: Db, c: LibraryClip, now: number) {
-  const p = d.plan;
-  if (c.line || !c.file) return false;
-  if (c.episode) return false; // Clean Cuts parts have their own weekend schedule
-  if (!['ready', 'confirm', 'approval'].includes(c.status)) return false;
-  if (now - Date.parse(c.createdAt) > LINE_MAX_AGE) return false;
-  // Someone else's video from your Drive (Movies, Others): only once you approved it.
-  const job = d.jobs.find((j) => j.id === c.jobId);
-  if (job?.drive?.owner === 'others' && !c.safety?.override) return false;
-  if (c.song) return false; // lyric clips post at their own best times of day (lib/song-times.ts)
-  // Clips you approved yourself join whatever their score; the rest need minScore.
-  const approvedByYou = c.status === 'ready' && !c.autoPending && !c.autoPosted && c.viralScore < 85;
-  if (!approvedByYou && c.viralScore < p.minScore) return false;
-  return postable(c).ok; // watermark + overlay + safety pass (warnings wait for you)
+export type Kind = 'story' | 'montage' | 'song';
+export const kindOf = (c: LibraryClip): Kind | null => (c.story ? 'story' : c.montage ? 'montage' : c.song ? 'song' : null);
+const KIND_LABEL: Record<Kind, string> = { story: 'Story', montage: 'Montage', song: 'Song' };
+
+const perDay = (p: PostPlan) => Math.max(1, Math.min(4, p.postsPerDay || 1));
+const storyDays = (p: PostPlan) => (p.storyDays?.length ? p.storyDays : [1, 3, 5]);
+
+/** Today's post times (ms), earliest first: the best postsPerDay of PLAN_TIMES. */
+export function dayTimes(p: PostPlan, day: string): { at: number; label: string }[] {
+  const midnight = Date.parse(`${day}T00:00:00Z`) - IST;
+  return PLAN_TIMES.slice(0, perDay(p))
+    .map((t) => ({ at: midnight + (t.h * 60 + t.m) * 60_000, label: t.label }))
+    .sort((a, b) => a.at - b.at);
+}
+const slotKey = (day: string, label: string) => `${day} ${label}`;
+
+/** Which kinds go first on this day. */
+export function kindsFor(p: PostPlan, day: string): Kind[] {
+  const dow = new Date(`${day}T12:00:00Z`).getUTCDay();
+  if (storyDays(p).includes(dow)) return ['story', 'montage', 'song'];
+  const n = Math.floor(Date.parse(`${day}T12:00:00Z`) / DAY);
+  return n % 2 ? ['song', 'montage', 'story'] : ['montage', 'song', 'story'];
 }
 
-/** Hours still to come today (including the one starting now), or a full day once today's are over. */
-function slotsAhead(p: PostPlan, nowIst: ReturnType<typeof ist>) {
-  const from = Math.max(p.startHour, nowIst.minute < 50 ? nowIst.hour : nowIst.hour + 1);
-  const left = Math.max(0, p.endHour - from + 1);
-  return left || p.endHour - p.startHour + 1;
+/** The other version of the same song part was posted (or is going out) less than 2 days ago. */
+function twinTooClose(d: Db, c: LibraryClip, now: number) {
+  if (!c.song) return false;
+  return d.library.some((x) => x.id !== c.id && x.song?.songId === c.song!.songId && x.song.part === c.song!.part &&
+    ((x.status === 'scheduled' && x.scheduledFor && Math.abs(Date.parse(x.scheduledFor) - now) < 2 * DAY) ||
+     (x.status === 'posted' && x.postedAt && now - Date.parse(x.postedAt) < 2 * DAY)));
 }
 
-const lineOf = (d: Db, kind: 'normal' | 'backup') => d.library.filter((c) => c.line === kind && c.status === 'ready' && c.file);
-const byLineOrder = (a: LibraryClip, b: LibraryClip) => (a.lineAt || '').localeCompare(b.lineAt || '') || b.viralScore - a.viralScore;
+/** Videos ready to go out, best first. */
+export function readyQueue(d: Db, now = Date.now()) {
+  return d.library
+    .filter((c) => !!kindOf(c) && c.status === 'ready' && !!c.file && now - Date.parse(c.createdAt) < MAX_AGE && postable(c).ok && !twinTooClose(d, c, now))
+    .sort((a, b) => b.viralScore - a.viralScore || a.createdAt.localeCompare(b.createdAt));
+}
 
-/** New clips into the line; spare ones (when the line already covers today) into the backups. */
-function assign(d: Db, now: number) {
-  const p = d.plan;
-  const today = ist(new Date(now));
-  const fresh = d.library.filter((c) => eligible(d, c, now)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || b.viralScore - a.viralScore);
-  if (!fresh.length) return;
-  const need = slotsAhead(p, today);
-  const iso = new Date(now).toISOString();
-  for (const c of fresh) {
-    // the other version of a song part may have joined the line a moment ago in this same pass
-    if (c.song && !eligible(d, c, now)) continue;
-    const normal = lineOf(d, 'normal').length;
-    const backups = lineOf(d, 'backup');
-    const backupToday = backups.filter((b) => b.lineAt && istDayOf(b.lineAt) === today.day).length;
-    // Night-time Google Drive videos fill the backups first; otherwise only spare clips go there.
-    const backupFirst = !!d.jobs.find((j) => j.id === c.jobId)?.backupFirst;
-    const spare = backups.length < p.backupMax && (backupFirst || (normal >= need && backupToday < p.backupPerDay));
-    c.line = spare ? 'backup' : 'normal';
-    c.lineAt = iso;
-    c.status = 'ready';
-    c.statusAt = iso;
-    c.autoPending = false;
+function pick(d: Db, day: string, now: number): LibraryClip | null {
+  const q = readyQueue(d, now);
+  for (const k of kindsFor(d.plan, day)) {
+    const c = q.find((x) => kindOf(x) === k);
+    if (c) return c;
   }
-}
-
-/** Old clips leave the line (normal after 7 days, backups after 30). */
-function expire(d: Db, now: number) {
-  const iso = new Date(now).toISOString();
-  for (const c of d.library) {
-    if (!c.line || c.status !== 'ready') continue;
-    const age = now - Date.parse(c.createdAt);
-    if ((c.line === 'normal' && age > LINE_MAX_AGE) || (c.line === 'backup' && age > BACKUP_MAX_AGE)) {
-      c.line = null; c.status = 'on_hold'; c.statusAt = iso;
-    }
-  }
+  return null;
 }
 
 function push(p: PostPlan, s: Omit<PlanSlot, 'at'>) {
@@ -111,26 +81,14 @@ function push(p: PostPlan, s: Omit<PlanSlot, 'at'>) {
   if (p.slots.length > 80) p.slots.length = 80;
 }
 
-/** Send one clip now. Returns null, or why it could not go. */
-function send(d: Db, c: LibraryClip, kind: 'normal' | 'backup', key: string): string | null {
-  const platforms = d.plan.platforms.length ? d.plan.platforms : d.studio.platforms;
-  const at = scheduleClip(d, c, platforms, Date.now() + 30_000);
-  if (!at) return c.song ? 'Pick Instagram or YouTube for this clip, and connect it in Settings.' : 'Connect YouTube or Instagram in Settings.';
-  c.autoPosted = true;
-  push(d.plan, { key, kind, libraryId: c.id, postClipId: c.postClipId, title: c.title, result: 'pending', note: null });
-  return null;
-}
-
-/** Did the posts of earlier slots go out? A failed one asks for a backup. */
+/** Did the earlier posts go out? A post that failed on every platform puts the video back once. */
 function follow(d: Db) {
-  const p = d.plan;
   const iso = new Date().toISOString();
-  for (const s of p.slots) {
+  for (const s of d.plan.slots) {
     if (s.result !== 'pending' || !s.postClipId) continue;
     const posts = d.posts.filter((x) => x.clipId === s.postClipId);
     if (!posts.length) { s.result = 'failed'; s.note = 'The post was removed.'; continue; }
-    const open = posts.some((x) => ['queued', 'working', 'waiting_file'].includes(x.status));
-    if (open) continue;
+    if (posts.some((x) => ['queued', 'working', 'waiting_file'].includes(x.status))) continue;
     const done = posts.filter((x) => x.status === 'done');
     const bad = posts.filter((x) => x.status !== 'done');
     if (done.length) {
@@ -140,135 +98,87 @@ function follow(d: Db) {
     }
     s.result = 'failed';
     s.note = (bad[0]?.error || bad[0]?.status || 'Failed').slice(0, 160);
-    if (s.kind === 'normal' || s.kind === 'backup') p.needBackup = true;
-    // Nothing went out: put the clip back once, so it is not lost.
     const c = s.libraryId ? d.library.find((x) => x.id === s.libraryId) : null;
-    const tries = p.slots.filter((x) => x.libraryId === s.libraryId && x.result === 'failed').length;
+    const tries = d.plan.slots.filter((x) => x.libraryId === s.libraryId && x.result === 'failed').length;
     if (c && c.status === 'scheduled' && c.postClipId === s.postClipId && c.file) {
       c.postClipId = null; c.scheduledFor = null; c.statusAt = iso;
-      if (tries < 2 && s.kind) { c.status = 'ready'; c.line = s.kind === 'backup' ? 'backup' : 'normal'; }
-      else { c.status = 'approval'; c.line = null; }
+      c.status = tries < 2 ? 'ready' : 'approval';
     }
   }
 }
-
-type Mail = { subject: string; text: string } | null;
 
 /** One step: runs every worker tick (20 s). */
 export async function runPlan() {
   const db = await readDb();
   if (!db.plan.enabled) return;
-  const mail = await updateDb((d): Mail => {
+  await updateDb((d) => {
     const p = d.plan;
     const now = Date.now();
-    const t = ist(new Date(now));
-    expire(d, now);
     follow(d);
-    assign(d, now);
-    if (t.hour < p.startHour || t.hour > p.endHour) return null;
-    // Clean Cuts weekend days: only episodes go out (gaming clips and songs wait for the weekdays)
-    if (seriesDay(d, new Date(now))) return null;
-
-    const key = `${t.day} ${hh(t.hour)}`;
-    const newHour = p.lastSlot !== key && t.minute < 50;
-    if (!newHour && !p.needBackup) return null;
-    let why: string | null = null;
-
-    if (newHour) {
-      p.lastSlot = key;
-      // Montages are kept for the evening (7–9 PM, when most people watch); clips go first in the day.
-      const ready = lineOf(d, 'normal').filter((c) => postable(c).ok).sort(byLineOrder);
-      const evening = t.hour >= 19;
-      const next = ready.find((c) => (evening ? !!c.montage : !c.montage)) || ready[0];
-      if (next) {
-        const err = send(d, next, 'normal', key);
-        if (!err) {
-          if (p.mode !== 'normal') { p.mode = 'normal'; p.modeSince = new Date().toISOString(); }
-          p.needBackup = false;
-          return null;
-        }
-        why = err;
-      } else {
-        why = 'No new clips in the line (nothing uploaded, or the clipping failed).';
+    // old leftovers of the hourly plan
+    for (const c of d.library) if (c.line) c.line = null;
+    const today = ist(new Date(now)).day;
+    for (const t of dayTimes(p, today)) {
+      if (now < t.at - 60_000 || now > t.at + 3 * 3_600_000) continue; // its time came (missed by >3 h: skip it)
+      const key = slotKey(today, t.label);
+      if (p.slots.some((s) => s.key === key)) continue;
+      const c = pick(d, today, now);
+      if (!c) {
+        push(p, { key, kind: 'empty', libraryId: null, postClipId: null, title: null, result: 'none', note: 'Nothing ready — approve a story, montage or song clip.' });
+        continue;
       }
-    } else {
-      why = 'A post failed.';
-    }
-
-    // Backup time: one every backupGapHours.
-    const gapOk = !p.lastBackupAt || now - Date.parse(p.lastBackupAt) >= p.backupGapHours * 3600_000 - 5 * 60_000;
-    if (!gapOk) {
-      if (newHour) {
-        const nextAt = new Date(Date.parse(p.lastBackupAt!) + p.backupGapHours * 3600_000);
-        push(p, { key, kind: 'empty', libraryId: null, postClipId: null, title: null, result: 'none', note: `${why} Next backup ~${nextAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}.` });
+      const platforms = p.platforms.length ? p.platforms : d.studio.platforms;
+      const at = scheduleClip(d, c, platforms, now + 30_000);
+      if (!at) {
+        push(p, { key, kind: kindOf(c)!, libraryId: c.id, postClipId: null, title: c.title, result: 'none', note: 'Connect YouTube or Instagram in Settings.' });
+        continue;
       }
-      return null;
+      c.autoPosted = true;
+      push(p, { key, kind: kindOf(c)!, libraryId: c.id, postClipId: c.postClipId, title: c.title, result: 'pending', note: null });
     }
-    const backup = lineOf(d, 'backup').filter((c) => postable(c).ok).sort((a, b) => b.viralScore - a.viralScore)[0];
-    const entering = p.mode !== 'backup';
-    if (!backup) {
-      push(p, { key, kind: 'empty', libraryId: null, postClipId: null, title: null, result: 'none', note: `${why} No backups left.` });
-      p.needBackup = false;
-      if (p.mailedDay === t.day) return null;
-      p.mailedDay = t.day;
-      return {
-        subject: 'Nova Clipping: nothing left to post today',
-        text: `${why}\nThere are no backup clips left either, so nothing is going out.\n\nUpload a few links in the Studio to fill the line again.\n${APP_URL || ''}/studio\n`,
-      };
-    }
-    const err = send(d, backup, 'backup', key);
-    if (err) {
-      push(p, { key, kind: 'empty', libraryId: null, postClipId: null, title: null, result: 'none', note: err });
-      return null;
-    }
-    p.lastBackupAt = new Date().toISOString();
-    p.needBackup = false;
-    if (entering) { p.mode = 'backup'; p.modeSince = p.lastBackupAt; }
-    if (!entering || p.mailedDay === t.day) return null;
-    p.mailedDay = t.day;
-    const left = lineOf(d, 'backup').length;
-    return {
-      subject: `Nova Clipping: posting backup clips (${left} left)`,
-      text: [
-        `${why}`,
-        `So Nova is posting backup clips instead: one every ${p.backupGapHours} hours until new clips are ready.`,
-        `Just posted: “${backup.title}”.`,
-        `Backups left: ${left}.`,
-        '',
-        `Upload links in the Studio and the normal hourly posts start again by themselves.`,
-        `${APP_URL || ''}/schedule`,
-      ].join('\n'),
-    };
   });
-  if (mail) await sendMail(mail).catch((e) => console.error('[nova-plan] mail', e));
+}
+
+/** When the next plan post goes out, and what it will be (Songs / Schedule pages). */
+export function nextPost(d: Db, now = Date.now()) {
+  for (let i = 0; i < 3; i++) {
+    const day = ist(new Date(now + i * DAY)).day;
+    for (const t of dayTimes(d.plan, day)) {
+      if (t.at < now - 60_000) continue;
+      if (d.plan.slots.some((s) => s.key === slotKey(day, t.label))) continue;
+      return { at: new Date(t.at).toISOString(), label: t.label, kinds: kindsFor(d.plan, day) };
+    }
+  }
+  return null;
 }
 
 /** What the Schedule page shows. */
 export function planView(d: Db) {
   const p = d.plan;
-  const t = ist();
-  const pick = (c: LibraryClip) => ({ id: c.id, title: c.title, score: c.viralScore, createdAt: c.createdAt, lineAt: c.lineAt || null, preview: !!c.preview, montage: !!c.montage });
-  const normal = lineOf(d, 'normal').sort(byLineOrder);
-  const hours: { hour: number; label: string; state: 'done' | 'now' | 'next'; slot: PlanSlot | null }[] = [];
-  for (let h = p.startHour; h <= p.endHour; h++) {
-    const key = `${t.day} ${hh(h)}`;
-    const slot = p.slots.find((s) => s.key === key) || null;
-    hours.push({ hour: h, label: hourLabel(h), state: h < t.hour ? 'done' : h === t.hour ? 'now' : 'next', slot });
-  }
+  const now = Date.now();
+  const today = ist(new Date(now)).day;
+  const card = (c: LibraryClip) => ({ id: c.id, title: c.title, score: c.viralScore, kind: kindOf(c), createdAt: c.createdAt, preview: !!c.preview });
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const day = ist(new Date(now + i * DAY)).day;
+    return {
+      day,
+      label: new Date(`${day}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
+      first: KIND_LABEL[kindsFor(p, day)[0]],
+      times: dayTimes(p, day).map((t) => {
+        const slot = p.slots.find((s) => s.key === slotKey(day, t.label)) || null;
+        return { label: t.label, at: new Date(t.at).toISOString(), slot };
+      }),
+    };
+  });
+  const q = readyQueue(d, now);
   return {
-    settings: {
-      enabled: p.enabled, platforms: p.platforms, startHour: p.startHour, endHour: p.endHour, backupMax: p.backupMax,
-      backupPerDay: p.backupPerDay, backupGapHours: p.backupGapHours, minScore: p.minScore,
-    },
-    mode: p.mode,
-    modeSince: p.modeSince,
-    lastBackupAt: p.lastBackupAt,
-    today: t.day,
-    hours,
-    extra: p.slots.filter((s) => s.key.startsWith(t.day) && !hours.some((h) => h.slot === s)).slice(0, 12),
-    normal: normal.map(pick),
-    backup: lineOf(d, 'backup').sort((a, b) => b.viralScore - a.viralScore).map(pick),
-    waiting: d.library.filter((c) => !c.line && ['confirm', 'approval'].includes(c.status) && c.file).length,
+    settings: { enabled: p.enabled, platforms: p.platforms, postsPerDay: perDay(p), storyDays: storyDays(p) },
+    times: PLAN_TIMES.map((t) => t.label),
+    today,
+    next: nextPost(d, now),
+    week,
+    ready: { story: q.filter((c) => c.story).map(card), montage: q.filter((c) => c.montage).map(card), song: q.filter((c) => c.song).map(card) },
+    waiting: d.library.filter((c) => !!kindOf(c) && ['confirm', 'approval'].includes(c.status) && c.file).length,
     recent: p.slots.slice(0, 20),
     connected: { youtube: d.connections.youtube?.connected ?? false, instagram: d.connections.instagram?.connected ?? false },
   };

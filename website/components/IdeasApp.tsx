@@ -61,7 +61,7 @@ export default function IdeasApp() {
           <label className="field"><span>Your channel’s niche</span>
             <input className="input" value={agent.niche} onChange={(e) => setAgent({ ...agent, niche: e.target.value })} />
           </label>
-          <span className="hint">Which games, movies and topics it researches (2 per run, taking turns): <a href="/keywords">Keywords</a>.</span>
+          <span className="hint">Which games, movies and topics it researches (2 per run, taking turns): <a href="/nova-ai">Nova AI → Topics</a>.</span>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <label className="field" style={{ minWidth: 140 }}><span>Trending in</span>
               <select className="select" value={agent.region} onChange={(e) => setAgent({ ...agent, region: e.target.value })}>

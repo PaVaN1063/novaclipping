@@ -3,36 +3,34 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAsk } from './Ask';
 
-type Slot = { key: string; at: string; kind: 'normal' | 'backup' | 'empty'; title: string | null; result: 'pending' | 'posted' | 'failed' | 'none'; note: string | null };
-type Item = { id: string; title: string; score: number; createdAt: string; lineAt: string | null; preview: boolean; montage?: boolean };
-type Settings = { enabled: boolean; platforms: string[]; startHour: number; endHour: number; backupMax: number; backupPerDay: number; backupGapHours: number; minScore: number };
+type Kind = 'story' | 'montage' | 'song';
+type Slot = { key: string; at: string; kind: string; title: string | null; result: 'pending' | 'posted' | 'failed' | 'none'; note: string | null };
+type Item = { id: string; title: string; score: number; kind: Kind | null; createdAt: string; preview: boolean };
+type Settings = { enabled: boolean; platforms: string[]; postsPerDay: number; storyDays: number[] };
 type View = {
   settings: Settings;
-  mode: 'normal' | 'backup';
-  modeSince: string | null;
-  lastBackupAt: string | null;
-  hours: { hour: number; label: string; state: 'done' | 'now' | 'next'; slot: Slot | null }[];
-  extra: Slot[];
-  normal: Item[];
-  backup: Item[];
+  times: string[];
+  next: { at: string; label: string; kinds: Kind[] } | null;
+  week: { day: string; label: string; first: string; times: { label: string; at: string; slot: Slot | null }[] }[];
+  ready: Record<Kind, Item[]>;
   waiting: number;
   recent: Slot[];
   connected: { youtube: boolean; instagram: boolean };
 };
 
-const hourName = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
-const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const KIND: Record<Kind, string> = { story: '📖 Story', montage: '🎬 Montage', song: '🎵 Song' };
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
-function slotChip(s: Slot | null, state: string) {
-  if (!s) return state === 'done' ? <span className="chip">Missed</span> : state === 'now' ? <span className="chip chip-accent">Now</span> : <span className="chip">Up next</span>;
-  if (s.kind === 'empty') return <span className="chip chip-warn">Nothing posted</span>;
-  const tag = s.kind === 'backup' ? 'Backup · ' : '';
-  if (s.result === 'posted') return <span className="chip chip-ok">{tag}Posted</span>;
-  if (s.result === 'failed') return <span className="chip chip-danger">{tag}Failed</span>;
-  return <span className="chip chip-accent">{tag}Posting…</span>;
+function slotChip(s: Slot | null, at: string) {
+  if (!s) return Date.parse(at) < Date.now() - 3 * 3_600_000 ? <span className="chip">Skipped</span> : <span className="chip">Up next</span>;
+  if (s.kind === 'empty' || s.result === 'none') return <span className="chip chip-warn" title={s.note || ''}>Nothing posted</span>;
+  if (s.result === 'posted') return <span className="chip chip-ok">Posted</span>;
+  if (s.result === 'failed') return <span className="chip chip-danger" title={s.note || ''}>Failed</span>;
+  return <span className="chip chip-accent">Posting…</span>;
 }
 
-// Today's hourly posting plan + the posting line and the backup clips.
+// The daily posting plan: best-time posts of stories, montages and lyric clips.
 export default function PostingPlan() {
   const ask = useAsk();
   const [v, setV] = useState<View | null>(null);
@@ -60,13 +58,14 @@ export default function PostingPlan() {
   }
 
   async function hold(it: Item) {
-    if (!(await ask({ title: 'Take this clip out?', text: `“${it.title}” is put on hold and won’t be posted by itself.`, ok: 'Take out' }))) return;
+    if (!(await ask({ title: 'Take this out of the plan?', text: `“${it.title}” is put on hold and won’t be posted by itself.`, ok: 'Take out' }))) return;
     post({ action: 'hold', id: it.id });
   }
 
   if (!v) return <section className="card plan"><p className="muted">Loading the posting plan…</p></section>;
   const s = v.settings;
   const noPlatform = !s.platforms.some((p) => v.connected[p as 'youtube' | 'instagram']);
+  const where = s.platforms.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ');
 
   return (
     <section className="card plan">
@@ -75,20 +74,17 @@ export default function PostingPlan() {
           <h2 style={{ fontSize: 20 }}>Daily posting plan</h2>
           <span className="muted" style={{ fontSize: 14 }}>
             {s.enabled
-              ? `One clip every hour, ${hourName(s.startHour)} – ${hourName(s.endHour)} (India time), on ${s.platforms.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ')}. When there’s nothing new, a backup clip goes out every ${s.backupGapHours} hours.`
-              : 'Off — clips are not posted by the plan.'}
+              ? `${s.postsPerDay} post${s.postsPerDay === 1 ? '' : 's'} a day on ${where} at the best times for Indian viewers (${v.times.slice(0, s.postsPerDay).join(' · ')}). Stories on ${s.storyDays.map((d) => DAYS[d]).join(', ') || 'no days'}; montages and songs take turns on the other days.`
+              : 'Off — nothing is posted by the plan.'}
           </span>
         </div>
-        {s.enabled ? (
-          v.mode === 'backup'
-            ? <span className="chip chip-warn" title={v.modeSince ? `Since ${time(v.modeSince)}` : ''}>Posting backups</span>
-            : <span className="chip chip-ok">Normal posting</span>
-        ) : <span className="chip">Off</span>}
+        {s.enabled ? <span className="chip chip-ok">On</span> : <span className="chip">Off</span>}
         <button type="button" className="btn btn-ghost" onClick={() => setEdit(edit ? null : { ...s })}>{edit ? 'Close settings' : 'Settings'}</button>
       </div>
 
       {noPlatform && s.enabled ? <p className="error">Connect {s.platforms.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' or ')} in Settings, or nothing can be posted.</p> : null}
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
+      {v.next && s.enabled ? <p className="hint">🕒 Next post: <b>{when(v.next.at)}</b> — {KIND[v.next.kinds[0]]} first, otherwise whatever is ready.</p> : null}
 
       {edit ? (
         <div className="plan-settings">
@@ -102,93 +98,66 @@ export default function PostingPlan() {
               <option value="youtube,instagram">YouTube + Instagram</option><option value="youtube">YouTube only</option><option value="instagram">Instagram only</option>
             </select>
           </label>
-          <label className="field"><span>First post</span>
-            <select className="select" value={edit.startHour} onChange={(e) => setEdit({ ...edit, startHour: Number(e.target.value) })}>
-              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourName(h)}</option>)}
+          <label className="field"><span>Posts a day</span>
+            <select className="select" value={edit.postsPerDay} onChange={(e) => setEdit({ ...edit, postsPerDay: Number(e.target.value) })}>
+              {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n} — {v.times.slice(0, n).join(', ')}</option>)}
             </select>
           </label>
-          <label className="field"><span>Last post</span>
-            <select className="select" value={edit.endHour} onChange={(e) => setEdit({ ...edit, endHour: Number(e.target.value) })}>
-              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourName(h)}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>Backup clips kept (max)</span>
-            <select className="select" value={edit.backupMax} onChange={(e) => setEdit({ ...edit, backupMax: Number(e.target.value) })}>
-              {[0, 6, 12, 20, 30].map((n) => <option key={n} value={n}>{n || 'None'}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>Saved as backups each day</span>
-            <select className="select" value={edit.backupPerDay} onChange={(e) => setEdit({ ...edit, backupPerDay: Number(e.target.value) })}>
-              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} (when there are spare clips)</option>)}
-            </select>
-          </label>
-          <label className="field"><span>Backup posts every</span>
-            <select className="select" value={edit.backupGapHours} onChange={(e) => setEdit({ ...edit, backupGapHours: Number(e.target.value) })}>
-              {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n} hour{n > 1 ? 's' : ''}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>Post by itself from viral score</span>
-            <select className="select" value={edit.minScore} onChange={(e) => setEdit({ ...edit, minScore: Number(e.target.value) })}>
-              {[40, 50, 60, 70, 85].map((n) => <option key={n} value={n}>{n}+</option>)}
-            </select>
-          </label>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'end' }}>
+          <div className="field"><span>Story days</span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {DAYS.map((d, i) => {
+                const on = edit.storyDays.includes(i);
+                return <button key={d} type="button" className={`chip ${on ? 'chip-accent' : ''}`} style={{ cursor: 'pointer', border: 0 }}
+                  onClick={() => setEdit({ ...edit, storyDays: on ? edit.storyDays.filter((x) => x !== i) : [...edit.storyDays, i] })}>{d}</button>;
+              })}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, gridColumn: '1 / -1' }}>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={async () => { if (await post({ action: 'settings', ...edit }, 'Saved.')) setEdit(null); }}>Save</button>
           </div>
-          <span className="hint" style={{ gridColumn: '1 / -1' }}>Clips with a safety warning (someone else’s video you haven’t got permission for) still wait for your OK on the Studio page — {v.waiting} waiting now.</span>
+          <span className="hint" style={{ gridColumn: '1 / -1' }}>Only approved stories, montages and lyric clips are posted. Single Studio clips are montage material and never posted. {v.waiting} waiting for your OK now.</span>
         </div>
       ) : null}
 
       <div className="plan-hours">
-        {v.hours.map((h) => (
-          <div key={h.hour} className={`plan-hour ${h.state}`} title={h.slot?.note || ''}>
-            <b>{h.label}</b>
-            {slotChip(h.slot, h.state)}
-            <span className="plan-hour-title">{h.slot?.title || (h.slot?.note ? h.slot.note : '')}</span>
+        {v.week.map((w) => (
+          <div key={w.day} className="plan-hour next" style={{ alignItems: 'flex-start' }}>
+            <span className="plan-hour-label" style={{ minWidth: 110 }}><b>{w.label}</b><br /><span className="hint">{w.first} day</span></span>
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+              {w.times.map((t) => (
+                <span key={t.label} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="hint" style={{ minWidth: 64 }}>{t.label}</span>
+                  {slotChip(t.slot, t.at)}
+                  <span className="plan-hour-title">{t.slot?.title || ''}</span>
+                </span>
+              ))}
+            </span>
           </div>
         ))}
       </div>
-      {v.extra.length ? (
-        <p className="hint">Extra backups today: {v.extra.map((x) => `${time(x.at)} ${x.title || ''} (${x.result})`).join(' · ')}</p>
-      ) : null}
 
       <div className="plan-lists">
-        <div>
-          <h3 className="plan-h">Posting line · {v.normal.length}</h3>
-          {v.normal.length ? (
-            <ol className="plan-list">
-              {v.normal.map((c, i) => (
-                <li key={c.id}>
-                  <span className="plan-score">{c.score}</span>
-                  <span className="plan-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }}>🎬 Montage</span> : null}{c.title}</span>
-                  <span className="plan-acts">
-                    {i > 0 ? <button type="button" className="link-btn" disabled={busy} onClick={() => post({ action: 'first', id: c.id })}>Next</button> : <span className="hint">next</span>}
-                    <button type="button" className="link-btn" disabled={busy} onClick={() => post({ action: 'to-backup', id: c.id })}>To backups</button>
-                    <button type="button" className="link-btn" disabled={busy} onClick={() => hold(c)}>Take out</button>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : <p className="hint">Empty — upload links in the Studio. Until then, backups go out every {s.backupGapHours} hours.</p>}
-        </div>
-        <div>
-          <h3 className="plan-h">Backup clips · {v.backup.length} of {s.backupMax}</h3>
-          {v.backup.length ? (
-            <ol className="plan-list">
-              {v.backup.map((c) => (
-                <li key={c.id}>
-                  <span className="plan-score">{c.score}</span>
-                  <span className="plan-title">{c.montage ? <span className="chip chip-accent" style={{ marginRight: 6 }}>🎬 Montage</span> : null}{c.title}</span>
-                  <span className="plan-acts">
-                    <button type="button" className="link-btn" disabled={busy} onClick={() => post({ action: 'to-line', id: c.id })}>To line</button>
-                    <button type="button" className="link-btn" disabled={busy} onClick={() => hold(c)}>Take out</button>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : <p className="hint">None yet. When a batch gives more clips than today’s hours need, up to {s.backupPerDay} a day are saved here.</p>}
-        </div>
+        {(['story', 'montage', 'song'] as Kind[]).map((k) => (
+          <div key={k}>
+            <h3 className="plan-h">{KIND[k]} · ready {v.ready[k].length}</h3>
+            {v.ready[k].length ? (
+              <ol className="plan-list">
+                {v.ready[k].map((c) => (
+                  <li key={c.id}>
+                    <span className="plan-score">{c.score}</span>
+                    <span className="plan-title">{c.title}</span>
+                    <span className="plan-acts"><button type="button" className="link-btn" disabled={busy} onClick={() => hold(c)}>Take out</button></span>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="hint">{k === 'story' ? 'No story episodes yet (Stories studio comes next).' : k === 'montage' ? 'No approved montages — approve them in the Library.' : 'No approved song clips — approve them on the Songs page.'}</p>}
+          </div>
+        ))}
       </div>
+
+      {v.recent.length ? (
+        <p className="hint">Recent: {v.recent.slice(0, 6).map((x) => `${x.key} ${x.title || x.note || ''} (${x.result})`).join(' · ')}</p>
+      ) : null}
     </section>
   );
 }

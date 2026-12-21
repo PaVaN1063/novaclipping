@@ -25,7 +25,6 @@ export default function ClippingSwitches(p: Props) {
   const rows: { key: keyof Props; name: string; about: string }[] = [
     { key: 'studio', name: 'Studio', about: 'Videos from Google Drive, links and uploads, and their montages.' },
     { key: 'songs', name: 'Songs', about: 'Lyric clips from your songs.' },
-    { key: 'clean', name: 'Clean Cuts', about: 'Series episodes cut into parts.' },
   ];
 
   return (

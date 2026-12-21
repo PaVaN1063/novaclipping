@@ -117,6 +117,9 @@ if [ ! -f deploy/studio-login.txt ]; then
   $DOCKER run --rm caddy:2 caddy hash-password --plaintext "$PASS" > deploy/.studio-hash
 fi
 HASH=$(cat deploy/.studio-hash)
+# Other apps on this VM (Nova Forge) add their own marked site blocks ("# >>> name" ... "# <<< name")
+# to this Caddyfile. Keep them, so a Nova Clipping update never takes those sites offline.
+EXTRA_SITES=$(awk '/^# >>> /{k=1} k{print} /^# <<< /{k=0}' deploy/Caddyfile.live 2>/dev/null || true)
 cat > deploy/Caddyfile.live <<CADDY
 # Website (Netlify forwards novaclipping.netlify.app here)
 nova.129-225-74-22.sslip.io {
@@ -128,6 +131,7 @@ nova.129-225-74-22.sslip.io {
 }
 
 CADDY
+[ -n "$EXTRA_SITES" ] && printf '%s\n' "$EXTRA_SITES" >> deploy/Caddyfile.live
 
 # 5b. VM health before the update (in deploy-oracle.log): CPUs, memory, out-of-memory kills and the
 # website's face cam / narrator log lines (they are lost when the container is rebuilt).
@@ -143,6 +147,14 @@ $DOCKER logs --since 48h novaclipping-website 2>&1 | grep -E 'nova-layout|nova-n
 echo "--- building and starting (first time takes 15-30 minutes on ARM)"
 $DOCKER compose -f docker-compose.yml -f docker-compose.oracle.yml up -d --build
 $DOCKER compose -f docker-compose.yml -f docker-compose.oracle.yml ps
+
+# 6b. Nova Forge (its own containers) is reached through this Caddy: keep it on Caddy's network
+#     and make Caddy read the kept site blocks. Nothing here touches Forge's containers or data.
+if $DOCKER ps --format '{{.Names}}' | grep -qx nova-forge-api; then
+  CNET=$($DOCKER inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' novaclipping-caddy | awk '{print $1}')
+  $DOCKER network connect "$CNET" nova-forge-api 2>/dev/null || true
+fi
+$DOCKER exec novaclipping-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || true
 
 IP=$(curl -s --max-time 5 https://api.ipify.org || echo "129.225.74.22")
 echo
