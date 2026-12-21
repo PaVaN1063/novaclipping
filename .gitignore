@@ -29,3 +29,6 @@ studio/deploy/engine-secret.txt
 studio/deploy/netlify-secrets.txt
 studio/deploy/vm-logs.txt
 studio/push-dev-here.bat
+
+# Character pictures sent to the VM with the deploy (not on GitHub)
+website/import/
