@@ -10,6 +10,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { askJson } from './llm';
 import { listCharacters, type Character } from './characters';
+import { DIRECTED } from './leo-stories';
 import type { VoiceClip } from './voices';
 import { newId, readDb, STORAGE_DIR } from './store';
 
@@ -231,11 +232,12 @@ function castOf(lines: ScriptLine[]): string[] {
 const writeSchema = {
   type: 'OBJECT',
   properties: {
+    plan: { type: 'STRING' }, // thinking first makes a much better story; not saved
     title: { type: 'STRING' },
     logline: { type: 'STRING' },
     lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { speaker: { type: 'STRING' }, emotion: { type: 'STRING' }, text: { type: 'STRING' } }, required: ['speaker', 'emotion', 'text'] } },
   },
-  required: ['title', 'logline', 'lines'],
+  required: ['plan', 'title', 'logline', 'lines'],
 };
 
 // Ways the world finds out who Leo is. Every new story gets one the last stories didn't use.
@@ -251,9 +253,9 @@ const REVEALS: [string, string][] = [
   ['the phone call', 'the rude person calls the boss to get him thrown out, and the phone rings in Leo’s pocket'],
 ];
 
-type Draft = { title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] };
+type Draft = { plan?: string; title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] };
 /** What is wrong with the ending (an empty list = good). Checked in code, because the AI often lets Leo just say it himself. */
-export function endingProblems(d: Draft): string[] {
+export function endingProblems(d: Draft, reveal = ''): string[] {
   const out: string[] = [];
   const lines = d.lines || [];
   const isLeo = (x: { speaker: string }) => /^leo\b/i.test((x.speaker || '').trim());
@@ -262,6 +264,8 @@ export function endingProblems(d: Draft): string[] {
   if (!end.some((l) => !isLeo(l) && /shock|stun|speechless|horrif|panic|gasp|disbelief/i.test(l.emotion))) out.push('Nobody who was rude to him has a line with the emotion "shocked" near the end.');
   if (!end.some((l) => !isLeo(l) && /\b(leo|owns?|owner|boss|sir|chairman|founder)\b/i.test(l.text))) out.push('Nobody else says near the end who Leo really is.');
   if (!lines.length || !isLeo(lines[lines.length - 1])) out.push('The last line must be Leo’s short, calm line.');
+  if (reveal && reveal !== 'private jet' && lines.some((l) => /\b(jet|airline|helicopter)\b/i.test(l.text))) out.push('A jet or airline is mentioned, but this story has none. Everything people say must fit this place and this reveal.');
+  if (lines.some((l) => l.text.split(/\s+/).length > 14)) out.push('Some lines are too long. At most 12 words each.');
   if (lines.some((l) => /^narrat/i.test(l.speaker || ''))) out.push('There is a narrator. Remove it.');
   return out;
 }
@@ -276,6 +280,7 @@ async function compose(o: { idea?: string; base?: Script }): Promise<{ data: Dra
   const free = REVEALS.filter(([k]) => !recent.includes(k) && k !== o.base?.reveal);
   const reveal = free[Math.floor(Math.random() * free.length)] || REVEALS[0];
   const base = o.base;
+  const own = !!o.idea && !base; // your idea may bring its own reveal
   const prompt = `You write scripts for a faceless animated YouTube Shorts / Instagram Reels story series (Pixar-like 3D characters, English, Western setting).
 The same cast appears in standalone episodes. Clean, family friendly, no real brands or people.
 
@@ -284,11 +289,11 @@ THE SERIES RULE — every episode is a Leo episode:
 - HUMILIATION: one or two people scold Leo, insult him or laugh at him LOUDLY for his clothes, job or money, in front of other people who laugh too. Make it sting, so the viewer wants to see them surprised.
 - Leo stays calm and polite. He does not argue and does not hint that he is rich.
 - THE BIG REVEAL (about 60–70% into the story, in front of everyone): the world finds out who he is. Leo NEVER says it himself. He must not say "I'm the owner", "I own this" or "I'm the founder".
-- THE SHOCK: the same people who laughed are stunned: mouths open, something falls from their hands, one of them says a short shocked line repeating what they heard ("His… private jet?!"). Then another person says loudly and proudly who Leo is, even bigger than they thought ("Ma'am, he owns the whole airline."). Everybody in the place is surprised.
+- THE SHOCK: the same people who laughed are stunned: mouths open, something falls from their hands, one of them says a very short shocked line repeating the exact words they just heard. Then the person who knows Leo says proudly who he is, even bigger than they thought. Everybody in the place is surprised.
 - Leo's last line is the last line of the script: short, calm and classy, best when it turns the insult around ("Enjoy the fifth floor."). Never mean, no moral lesson, no "comment below".
 - Vary the place and who he meets every episode, so episodes never feel the same.
 
-The reveal for THIS episode: ${o.idea && !base ? `the one in the creator's idea if it has one, otherwise: ${reveal[1]}` : reveal[1]}.
+The reveal for THIS episode: ${own ? `the one in the creator's idea if it has one, otherwise: ${reveal[1]}` : reveal[1]}.
 
 The cast (use these exact names; pick 3–4 who fit the story: Leo, the rude ones, and the person who reveals him):
 ${cast.map((c) => `- ${c.name}: ${c.role || 'no description'} (${c.voice === 'none' ? 'no voice' : `${c.voice} voice`})`).join('\n')}
@@ -299,27 +304,47 @@ Title: ${base.title}
 Story: ${base.logline}
 ${base.lines.map((l) => `${l.name} (${l.emotion}): ${l.text}`).join('\n')}
 
-` : o.idea ? `Story idea from the creator: ${o.idea}\n` : ''}Do NOT repeat these other episodes:
+` : o.idea ? `Story idea from the creator: ${o.idea}\n` : ''}Example episodes, exactly the quality we want. Learn the rhythm (insult, everyone laughs, calm, reveal, shock, "even bigger", last line that turns the insult around). Do NOT reuse their places, objects, jokes or sentences:
+${DIRECTED.filter((x) => x.id !== base?.id).slice(0, 3).map((x) => `### ${x.title}\n${x.logline}\n${x.shots.flatMap((y) => y.dialogue).map((l) => `${l.speaker} (${l.emotion}): ${l.text}`).join('\n')}`).join('\n\n')}
+
+Do NOT repeat these other episodes:
 ${past || '(none yet)'}
 
 The episode is filmed as 6 shots of up to 8 seconds: 1 hook and insult, 2 everyone laughs, 3 Leo stays calm, 4 the reveal, 5 the shocked faces, 6 Leo's calm exit. Everything important must be visible.
 
-Write ONE episode, 40–48 seconds when spoken (55–80 words in total):
+Write ONE episode (45–70 words spoken in total):
+- plan: first think it through in 4–6 sentences: where we are and why everyone is there; the ONE insult (about what exactly); how the reveal happens step by step and who already knows Leo; what the rude person says in shock; how Leo's last line turns that same insult around. Every line must follow logically from the line before.
 - title: a scroll-stopping Short title about the surprise (under 60 characters), e.g. "They Laughed at Him. Then His Jet Arrived."
 - logline: two sentences on what we SEE happen from start to end, with the place, the insult, the reveal and the shock
-- lines: 7–10 lines in order, at most 12 words each. speaker = a cast name. emotion = one word for how it is said (mocking, smug, calm, shocked, angry, proud, respectful…). text = the spoken words only, short natural sentences, no stage directions in the text.
+- lines: 7–9 lines in order, at most 12 words each. speaker = a cast name. emotion = one word for how it is said (mocking, smug, calm, shocked, angry, proud, respectful…). text = the spoken words only, short natural sentences, no stage directions in the text.
 The first line is the insult and must hook in 2 seconds.`;
   let best: { data: Draft; by: string | null; bad: string[] } | null = null;
   for (let i = 0; i < 3; i++) {
     const again = best ? `\n\nYour last version was:\n${best.data.lines.map((l) => `${l.speaker} (${l.emotion}): ${l.text}`).join('\n')}\nFix these problems and write the whole episode again:\n${best.bad.map((b) => `- ${b}`).join('\n')}` : '';
     let r: { data: Draft; by: string | null };
-    try { r = await askJson<Draft>(db, prompt + again, writeSchema, { prefer: 'groq' }); } catch (e) { if (best) break; throw e; }
-    const bad = endingProblems(r.data);
+    try { r = await askJson<Draft>(db, prompt + again, writeSchema, { timeoutMs: 60_000 }); } catch (e) { if (best) break; throw e; }
+    const bad = endingProblems(r.data, own ? '' : reveal[0]);
     if (!best || bad.length < best.bad.length) best = { ...r, bad };
     if (!bad.length) break;
   }
-  lastReveal = reveal[0];
-  return { data: best!.data, by: best!.by };
+  lastReveal = own ? '' : reveal[0];
+  // A second look by a strict editor: does every line make sense, is the reveal clear, does the last line land?
+  const d = best!.data;
+  const edited = await askJson<Draft>(db, `You are the strict script editor of an animated Shorts series. Hero: Leo, secretly very rich, looks ordinary, never says so himself.
+Episode plan: ${d.plan || d.logline}
+Title: ${d.title}
+Story: ${d.logline}
+${d.lines.map((l) => `${l.speaker} (${l.emotion}): ${l.text}`).join('\n')}
+
+Read it like a viewer who sees it once. Fix everything that is unclear, illogical, stiff or generic:
+- Each line must answer or follow the line before. Nobody mentions a thing that is not in this place or story.
+- The reveal${own ? '' : ` (${reveal[1]})`} must really happen and be understood from the words.
+- The one who laughed loudest is shocked in 1–5 words, then the person who knows Leo says who he is, plainly and proudly ("He owns this building, ma'am. Every floor.").
+- Leo's last line is the last line: under 8 words, calm, and it turns the first insult around.
+- People talk like real people: short, natural English. No speeches, no apologies as a speech, no moral.
+Keep the same characters' exact names, 7–9 lines, at most 12 words per line, one-word emotions. Return the whole episode; plan = one sentence on what you changed.`, writeSchema, { timeoutMs: 60_000 }).catch(() => null);
+  if (edited && edited.data.lines?.length >= 6 && endingProblems(edited.data, own ? '' : reveal[0]).length <= best!.bad.length) return { data: { ...edited.data, title: edited.data.title || d.title }, by: edited.by };
+  return { data: d, by: best!.by };
 }
 let lastReveal = '';
 
