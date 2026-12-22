@@ -5,6 +5,7 @@ import AutomationSettings from '@/components/AutomationSettings';
 import ClippingSwitches from '@/components/ClippingSwitches';
 import MailSettings from '@/components/MailSettings';
 import YoutubeCookiesSettings from '@/components/YoutubeCookiesSettings';
+import PictureAiSettings from '@/components/PictureAiSettings';
 import GroqSettings from '@/components/GroqSettings';
 import HelperSettings from '@/components/HelperSettings';
 import TwitchSettings from '@/components/TwitchSettings';
@@ -128,6 +129,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <div className="cols" style={{ gap: 20 }}>
           <div className="col-1"><AiSettings hasKey={!!db.secrets.gemini.apiKey} model={db.secrets.gemini.model || ''} /></div>
           <div id="groq" className="col-1"><GroqSettings /></div>
+          <div id="pictures" className="col-1"><PictureAiSettings /></div>
         </div>
       </section>
 

@@ -2,16 +2,18 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAsk } from './Ask';
+import PictureDraft, { type Draft as NewPicture } from './PictureDraft';
 import StoryShots, { type ShotList } from './StoryShots';
 
 type Line = { id: string; who: string; name: string; emotion: string; text: string };
 type Build = { state: 'queued' | 'building' | 'done' | 'failed'; step: string | null; error: string | null; clipId: string | null; at: string };
 type Readiness = { ready: boolean; missing: string[]; needs: { female: boolean; male: boolean } };
 type Voices = { female: string; male: string };
-type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
+type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; needs: Need[]; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
+type Need = { key: string; kind: 'character' | 'background'; name: string; look: string; id: string | null; draft: NewPicture | null };
 type Char = { id: string; name: string; group: string; voice: string; image: string | null; pictures: number };
 type Opt = { id: string; label: string };
-type Data = { scripts: Script[]; characters: Char[]; voiceOptions: { female: Opt[]; male: Opt[] }; clone: { ready: boolean; female: boolean; male: boolean }; running: boolean; error: string | null };
+type Data = { imageAi: boolean; scripts: Script[]; characters: Char[]; voiceOptions: { female: Opt[]; male: Opt[] }; clone: { ready: boolean; female: boolean; male: boolean }; running: boolean; error: string | null };
 type EditLine = Line & { prev: string | null; fixing?: boolean };
 type Draft = { title: string; lines: EditLine[] };
 
@@ -49,7 +51,7 @@ export default function ScriptsApp() {
     try { const j = await call<Data>(); setD(j); setOpen((o) => o ?? j.scripts[0]?.id ?? null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const building = !!d?.scripts.some((s) => s.shotState.making || (s.build && (s.build.state === 'queued' || s.build.state === 'building')));
+  const building = !!d?.scripts.some((s) => s.shotState.making || s.needs.some((n) => n.draft?.state === 'making') || (s.build && (s.build.state === 'queued' || s.build.state === 'building')));
   useEffect(() => {
     if (!d?.running && !building) return;
     const t = setInterval(load, 4000);
@@ -104,6 +106,13 @@ export default function ScriptsApp() {
 
   /** Any change to the shots; the page shows what the server answers. */
   const act = useCallback(async (body: object) => { const j = await call<Partial<Data>>(body); if (j.scripts) setD(j as Data); }, []);
+
+  async function drawMissing(s: Script) {
+    const todo = s.needs.filter((n) => !n.draft || n.draft.state === 'failed');
+    if (!(await ask({ title: `Make ${todo.length} picture${todo.length === 1 ? '' : 's'} with AI?`, text: `${todo.map((n) => n.name).join(', ')}. You approve or change each one before it is used.`, ok: '✨ Make them' }))) return;
+    setErr('');
+    try { await act({ action: 'draw-missing', id: s.id }); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
 
   async function refresh() {
     setBusy(true); setErr(''); setMsg('');
@@ -192,6 +201,21 @@ export default function ScriptsApp() {
                         {s.readiness.missing.map((m) => <span key={m} style={{ fontSize: 14 }}>• {m}</span>)}
                       </div>
                     )}
+                  {s.needs.length ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <strong>🎭 Missing pictures ({s.needs.length})</strong>
+                      <span style={{ fontSize: 14 }}>{s.needs.filter((n) => !n.draft).map((n) => `${n.kind === 'background' ? '🏙' : '👤'} ${n.name}`).join(' · ')}</span>
+                      {s.needs.some((n) => !n.draft || n.draft.state === 'failed') ? (
+                        <div className="sg-actions">
+                          <button type="button" className="btn btn-primary" disabled={!d.imageAi || s.shotState.making} onClick={() => drawMissing(s)}>✨ Generate missing pictures</button>
+                          {!d.imageAi ? <a className="hint" href="/settings#pictures">Add the Cloudflare key first</a> : null}
+                        </div>
+                      ) : null}
+                      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
+                        {s.needs.map((n) => (n.id && n.draft ? <PictureDraft key={n.key} id={n.id} name={n.name} draft={n.draft} onDone={load} onError={setErr} /> : null))}
+                      </div>
+                    </div>
+                  ) : null}
                   <StoryShots scriptId={s.id} title={s.title} list={s.shots} state={s.shotState} characters={d.characters} dirty={!!dr} act={act} onError={setErr} />
                   {s.shots?.sound === 'nova' ? (
                   <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
