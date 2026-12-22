@@ -50,6 +50,8 @@ export type Script = {
   by: string | null;
   voices?: ScriptVoices;
   build?: ScriptBuild | null;
+  reveal?: string; // how the world found out who Leo is (so the next stories use another way)
+  before?: { title: string; logline: string; lines: ScriptLine[] } | null; // the version before the last rewrite
 };
 
 const ROOT = path.join(STORAGE_DIR, 'scripts');
@@ -236,50 +238,153 @@ const writeSchema = {
   required: ['title', 'logline', 'lines'],
 };
 
-/** Write a new script and save it as a draft. */
-export async function writeScript(auto: boolean, idea = ''): Promise<Script> {
+// Ways the world finds out who Leo is. Every new story gets one the last stories didn't use.
+const REVEALS: [string, string][] = [
+  ['private jet', 'a private jet (or helicopter) arrives for him and the crew marches in, straight past the rude people, and bows to him'],
+  ['his card', 'he quietly puts down a black card or ID card; the rude person reads it, their hands start to shake, and a manager says whose card it is'],
+  ['the staff bows', 'the doors open and the whole staff hurries out, lines up in two rows and bows to him in front of everyone'],
+  ['black cars', 'a row of black luxury cars stops; bodyguards step out, open the door for him and call him sir'],
+  ['his photo', 'someone notices his face on a big portrait, a magazine cover or a TV screen, and points from the picture to him'],
+  ['the big boss bows', 'the powerful person the rude people came to impress walks in, ignores them and greets Leo as his own boss'],
+  ['the stage', 'at an event the host calls the guest of honour to the stage, the spotlight turns, and it is Leo'],
+  ['the contract', 'the rude person proudly waits to sign a big deal; the lawyer puts the papers in front of Leo, because he is the one who decides'],
+  ['the phone call', 'the rude person calls the boss to get him thrown out, and the phone rings in Leo’s pocket'],
+];
+
+type Draft = { title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] };
+/** What is wrong with the ending (an empty list = good). Checked in code, because the AI often lets Leo just say it himself. */
+export function endingProblems(d: Draft): string[] {
+  const out: string[] = [];
+  const lines = d.lines || [];
+  const isLeo = (x: { speaker: string }) => /^leo\b/i.test((x.speaker || '').trim());
+  const end = lines.slice(-5);
+  if (lines.some((l) => isLeo(l) && /\bI(['’]m| am| own| bought| built| run| founded)\b[^.?!]*\b(owner|founder|boss|ceo|chairman|rich|millionaire|billionaire|own|store|shop|hotel|company|airline|building|restaurant|chain|place)\b/i.test(l.text))) out.push('Leo says himself who he is. He must never do that: another person must say it.');
+  if (!end.some((l) => !isLeo(l) && /shock|stun|speechless|horrif|panic|gasp|disbelief/i.test(l.emotion))) out.push('Nobody who was rude to him has a line with the emotion "shocked" near the end.');
+  if (!end.some((l) => !isLeo(l) && /\b(leo|owns?|owner|boss|sir|chairman|founder)\b/i.test(l.text))) out.push('Nobody else says near the end who Leo really is.');
+  if (!lines.length || !isLeo(lines[lines.length - 1])) out.push('The last line must be Leo’s short, calm line.');
+  if (lines.some((l) => /^narrat/i.test(l.speaker || ''))) out.push('There is a narrator. Remove it.');
+  return out;
+}
+
+/** The AI writes the story; one with a weak ending goes back with the problems (at most twice). */
+async function compose(o: { idea?: string; base?: Script }): Promise<{ data: Draft; by: string | null }> {
   const db = await readDb();
   const cast = await roster();
-  const chars = await listCharacters();
-  const past = (await readAll()).slice(0, 20).map((s) => `- ${s.title}`).join('\n');
+  const all = await readAll();
+  const past = all.filter((s) => s.id !== o.base?.id).slice(0, 20).map((s) => `- ${s.title}: ${s.logline}`).join('\n');
+  const recent = all.filter((s) => s.id !== o.base?.id).slice(0, 5).map((s) => s.reveal);
+  const free = REVEALS.filter(([k]) => !recent.includes(k) && k !== o.base?.reveal);
+  const reveal = free[Math.floor(Math.random() * free.length)] || REVEALS[0];
+  const base = o.base;
   const prompt = `You write scripts for a faceless animated YouTube Shorts / Instagram Reels story series (Pixar-like 3D characters, English, Western setting).
 The same cast appears in standalone episodes. Clean, family friendly, no real brands or people.
 
 THE SERIES RULE — every episode is a Leo episode:
-- Leo is the hero of EVERY episode. He is secretly very rich and successful (owns buildings, companies, hotels, the car brand, the restaurant…), but he looks simple and ordinary (plain t-shirt, jeans, sometimes a delivery jacket) and he is humble, calm and kind. He never brags.
-- Someone underestimates, mocks or is rude to Leo or to a kind person (by money, looks, job or age), or someone needs help.
-- Leo stays calm and polite. He does not argue or show off.
-- The ending ALWAYS surprises everyone with Leo: the reveal shows who he really is (a manager, boss, staff member or document reveals he is the owner / the rich one / the person behind the help), or Leo quietly does something only a very rich person could do. The rude people are shocked; the kind people are rewarded.
-- Leo's last line is short, calm and classy — never mean (e.g. "Enjoy the fifth floor.").
-- Vary the place and situation every episode (showroom, restaurant, hotel, airport, office, hospital, school, shop, party, street…) and who he meets, so episodes never feel the same.
+- Leo is the hero of EVERY episode. He is secretly very rich and successful, but he looks simple and ordinary (plain t-shirt, jeans, sometimes an apron or a delivery jacket) and he is humble, calm and kind. He never brags.
+- HUMILIATION: one or two people scold Leo, insult him or laugh at him LOUDLY for his clothes, job or money, in front of other people who laugh too. Make it sting, so the viewer wants to see them surprised.
+- Leo stays calm and polite. He does not argue and does not hint that he is rich.
+- THE BIG REVEAL (about 60–70% into the story, in front of everyone): the world finds out who he is. Leo NEVER says it himself. He must not say "I'm the owner", "I own this" or "I'm the founder".
+- THE SHOCK: the same people who laughed are stunned: mouths open, something falls from their hands, one of them says a short shocked line repeating what they heard ("His… private jet?!"). Then another person says loudly and proudly who Leo is, even bigger than they thought ("Ma'am, he owns the whole airline."). Everybody in the place is surprised.
+- Leo's last line is the last line of the script: short, calm and classy, best when it turns the insult around ("Enjoy the fifth floor."). Never mean, no moral lesson, no "comment below".
+- Vary the place and who he meets every episode, so episodes never feel the same.
 
-The cast (use these exact names; pick 2–5 who fit the story; girls are voiced by one female voice and boys by one male voice):
+The reveal for THIS episode: ${o.idea && !base ? `the one in the creator's idea if it has one, otherwise: ${reveal[1]}` : reveal[1]}.
+
+The cast (use these exact names; pick 3–4 who fit the story: Leo, the rude ones, and the person who reveals him):
 ${cast.map((c) => `- ${c.name}: ${c.role || 'no description'} (${c.voice === 'none' ? 'no voice' : `${c.voice} voice`})`).join('\n')}
 There is NO narrator: viewers must understand the story from what the characters do and say.
 
-${idea ? `Story idea from the creator: ${idea}\n` : ''}Do NOT repeat these earlier episodes:
+${base ? `REWRITE this episode. Keep the place, the characters and the basic situation, but make the humiliation, the reveal and the shocked ending much stronger, following the rules above.
+Title: ${base.title}
+Story: ${base.logline}
+${base.lines.map((l) => `${l.name} (${l.emotion}): ${l.text}`).join('\n')}
+
+` : o.idea ? `Story idea from the creator: ${o.idea}\n` : ''}Do NOT repeat these other episodes:
 ${past || '(none yet)'}
 
-The episode is filmed as 6 shots of up to 8 seconds, so think in pictures: every story needs a clear place, a visible conflict and a visible surprise.
+The episode is filmed as 6 shots of up to 8 seconds: 1 hook and insult, 2 everyone laughs, 3 Leo stays calm, 4 the reveal, 5 the shocked faces, 6 Leo's calm exit. Everything important must be visible.
 
-Write ONE episode, 40–48 seconds when spoken (60–85 words in total):
-- title: a scroll-stopping Short title (under 60 characters)
-- logline: two sentences on what we SEE happen from start to end, with the place and the reveal
-- lines: 7–11 lines in order, at most 12 words each. Leo must speak and must be in the reveal. speaker = a cast name. emotion = one word for how it is said (calm, smug, shocked, crying, angry, happy, whispering…). text = the spoken words only, short natural sentences, no stage directions in the text.
-The first line must hook in 2 seconds. The reveal about Leo comes near the end (last 25%). End with a short line that makes people comment or share.`;
-  const { data, by } = await askJson<{ title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] }>(db, prompt, writeSchema, { prefer: 'groq' });
-  const lines: ScriptLine[] = (data.lines || []).slice(0, 30).map((l) => {
+Write ONE episode, 40–48 seconds when spoken (55–80 words in total):
+- title: a scroll-stopping Short title about the surprise (under 60 characters), e.g. "They Laughed at Him. Then His Jet Arrived."
+- logline: two sentences on what we SEE happen from start to end, with the place, the insult, the reveal and the shock
+- lines: 7–10 lines in order, at most 12 words each. speaker = a cast name. emotion = one word for how it is said (mocking, smug, calm, shocked, angry, proud, respectful…). text = the spoken words only, short natural sentences, no stage directions in the text.
+The first line is the insult and must hook in 2 seconds.`;
+  let best: { data: Draft; by: string | null; bad: string[] } | null = null;
+  for (let i = 0; i < 3; i++) {
+    const again = best ? `\n\nYour last version was:\n${best.data.lines.map((l) => `${l.speaker} (${l.emotion}): ${l.text}`).join('\n')}\nFix these problems and write the whole episode again:\n${best.bad.map((b) => `- ${b}`).join('\n')}` : '';
+    let r: { data: Draft; by: string | null };
+    try { r = await askJson<Draft>(db, prompt + again, writeSchema, { prefer: 'groq' }); } catch (e) { if (best) break; throw e; }
+    const bad = endingProblems(r.data);
+    if (!best || bad.length < best.bad.length) best = { ...r, bad };
+    if (!bad.length) break;
+  }
+  lastReveal = reveal[0];
+  return { data: best!.data, by: best!.by };
+}
+let lastReveal = '';
+
+function toLines(raw: Draft['lines'], chars: Character[]): ScriptLine[] {
+  return (raw || []).slice(0, 30).map((l) => {
     const name = text(l.speaker, 40) || 'Narrator';
     return { id: newId(), who: match(name, chars), name, emotion: text(l.emotion, 20).toLowerCase(), text: text(l.text, 400) };
   }).filter((l) => l.text);
+}
+
+/** Write a new script and save it as a draft. */
+export async function writeScript(auto: boolean, idea = ''): Promise<Script> {
+  const { data, by } = await compose({ idea });
+  const reveal = lastReveal;
+  const lines = toLines(data.lines, await listCharacters());
   if (lines.length < 3) throw new Error('The AI wrote too short a script — try again.');
   const s: Script = {
     id: newId(), createdAt: new Date().toISOString(), day: istDay(), auto,
-    title: text(data.title, 120) || 'Untitled episode', logline: text(data.logline, 300),
-    lines, cast: castOf(lines), status: 'draft', savedAt: null, by, voices: { ...DEFAULT_VOICES }, build: null,
+    title: text(data.title, 120) || 'Untitled episode', logline: text(data.logline, 400),
+    lines, cast: castOf(lines), status: 'draft', savedAt: null, by, voices: { ...DEFAULT_VOICES }, build: null, reveal,
   };
   await writeAll([s, ...(await readAll())]);
   return s;
+}
+
+/** Put another version of the story on a script; the version before it is kept for "Old version". */
+export async function replaceStory(id: string, d: Draft, reveal?: string): Promise<void> {
+  const lines = toLines(d.lines, (await listCharacters()).filter((c) => c.group !== 'background'));
+  if (lines.length < 3) throw new Error('The AI wrote too short a script — try again.');
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s) throw new Error('That script is gone.');
+  s.before = { title: s.title, logline: s.logline, lines: s.lines };
+  s.title = text(d.title, 120) || s.title;
+  s.logline = text(d.logline, 400) || s.logline;
+  s.lines = lines;
+  s.cast = castOf(lines);
+  if (s.status === 'saved') s.savedAt = new Date().toISOString();
+  if (reveal) s.reveal = reveal;
+  await writeAll(all);
+}
+
+/** "Bigger surprise": the AI rewrites this story in the background, then `after` runs (the new shots). */
+export async function startRewrite(id: string, after: () => void): Promise<boolean> {
+  const s = await getScript(id);
+  if (!s) throw new Error('That script is gone.');
+  if (g.__novaScriptBusy) return false;
+  g.__novaScriptBusy = true;
+  g.__novaScriptError = null;
+  void (async () => {
+    const { data } = await compose({ base: s });
+    await replaceStory(id, data, lastReveal);
+    after();
+  })().catch((e) => { g.__novaScriptError = e instanceof Error ? e.message : String(e); }).finally(() => { g.__novaScriptBusy = false; });
+  return true;
+}
+
+/** Swap back to the version before the last rewrite (press again to swap forward). */
+export async function swapVersion(id: string): Promise<void> {
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s?.before) throw new Error('There is no older version.');
+  const now = { title: s.title, logline: s.logline, lines: s.lines };
+  Object.assign(s, s.before, { before: now, cast: castOf(s.before.lines) });
+  await writeAll(all);
 }
 
 /** ✨ Polish one line: fix grammar and make it sound natural when spoken, same meaning. Nothing is saved. */
