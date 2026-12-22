@@ -9,7 +9,7 @@ type Line = { id: string; who: string; name: string; emotion: string; text: stri
 type Build = { state: 'queued' | 'building' | 'done' | 'failed'; step: string | null; error: string | null; clipId: string | null; at: string };
 type Readiness = { ready: boolean; missing: string[]; needs: { female: boolean; male: boolean } };
 type Voices = { female: string; male: string };
-type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; needs: Need[]; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
+type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; needs: Need[]; hasBefore: boolean; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
 type Need = { key: string; kind: 'character' | 'background'; name: string; look: string; id: string | null; draft: NewPicture | null };
 type Char = { id: string; name: string; group: string; voice: string; image: string | null; pictures: number };
 type Opt = { id: string; label: string };
@@ -114,6 +114,13 @@ export default function ScriptsApp() {
     try { await act({ action: 'draw-missing', id: s.id }); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
 
+  async function rewrite(s: Script, action: 'rewrite' | 'swap') {
+    const text = action === 'rewrite' ? `The AI rewrites “${s.title}” with a bigger humiliation, a public reveal and shocked faces, then makes new shots. You can go back to the old version.` : 'The older version comes back and its shots are made again.';
+    if (!(await ask({ title: action === 'rewrite' ? 'Rewrite this story?' : 'Bring back the old version?', text, ok: action === 'rewrite' ? '😱 Rewrite' : 'Bring it back' }))) return;
+    setErr(''); setMsg('');
+    try { await act({ action, id: s.id }); cancel(s); setMsg(action === 'rewrite' ? 'Rewriting the story… about a minute, then the new shots appear.' : 'The old version is back. New shots are being made.'); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+  }
+
   async function refresh() {
     setBusy(true); setErr(''); setMsg('');
     try {
@@ -141,7 +148,7 @@ export default function ScriptsApp() {
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">Scripts</h1>
-          <p className="muted">A new Leo story every morning, already split into 6 shots. Copy each shot’s prompt into Google Flow, drop the clip back here, and Nova joins them into the day’s video for your approval.</p>
+          <p className="muted">A new Leo story every morning: they laugh at him, then everyone finds out who he is. It comes already split into 6 shots. Copy each shot’s prompt into Google Flow, drop the clip back here, and Nova joins them into the day’s video for your approval.</p>
         </div>
         <button type="button" className="btn btn-ghost" disabled={busy || !d} onClick={refresh} title="Load the scripts again and look for new characters and pictures">{busy ? 'Checking…' : '🔄 Refresh'}</button>
       </div>
@@ -237,7 +244,11 @@ export default function ScriptsApp() {
                   </div>
                 </div>
 
-                <strong>📝 Script</strong>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <strong style={{ flex: 1 }}>📝 Script</strong>
+                  <button type="button" className="btn btn-ghost" style={{ minHeight: 32 }} disabled={busy || d.running || s.shotState.making} title="AI: rewrite this story with a bigger reveal and shocked faces" onClick={() => rewrite(s, 'rewrite')}>{d.running ? 'Writing…' : '😱 Bigger surprise ending'}</button>
+                  {s.hasBefore ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32 }} disabled={busy || d.running || s.shotState.making} title="Go back to the version before the rewrite" onClick={() => rewrite(s, 'swap')}>↶ Old version</button> : null}
+                </div>
                 {dr ? (
                   <label className="field"><span>Title</span>
                     <input className="input" value={dr.title} maxLength={120} onChange={(e) => change(s, (x) => ({ ...x, title: e.target.value }))} />
