@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FONT = os.path.join(HERE, "fonts", "Montserrat-ExtraBold.ttf")
+FONT = os.path.join(HERE, "fonts", "Poppins-SemiBold.ttf")
 BRAND_DIR = os.path.join(HERE, "assets", "nova_brand")
 SETTINGS_FILE = os.path.join(BRAND_DIR, "settings.json")
 

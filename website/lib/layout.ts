@@ -171,8 +171,8 @@ async function pickCharacter(talking: boolean, noVideo: boolean): Promise<Cam | 
 
 /** Bottom-watermarked Studio clip (the watermark survives the middle cut) or not (montages, older clips). */
 function bottomWatermark(c: LibraryClip) {
-  if (!isStudio(c)) return false;
-  return c.wmAt ? c.wmAt === 'bottom' : c.createdAt >= BOTTOM_WM_SINCE;
+  if (c.wmAt) return c.wmAt === 'bottom'; // since 22 Dec 2026 montages too
+  return isStudio(c) && c.createdAt >= BOTTOM_WM_SINCE;
 }
 
 // ---------- one clip -------------------------------------------------------------------------

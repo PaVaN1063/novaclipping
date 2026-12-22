@@ -16,7 +16,7 @@ import { newId, readDb, STORAGE_DIR } from './store';
 export const SHOT_COUNT = 6;
 export type ShotLine = { who: string; name: string; emotion: string; text: string };
 export type ShotClip = { file: string; size: number; seconds: number; audio: boolean; at: string };
-export type Shot = { id: string; title: string; place: string; action: string; camera: string; who: string[]; lines: ShotLine[]; prompt: string; clip: ShotClip | null };
+export type Shot = { id: string; title: string; placeName?: string; place: string; action: string; camera: string; who: string[]; lines: ShotLine[]; prompt: string; clip: ShotClip | null };
 export type ShotList = { madeAt: string; sound: 'clip' | 'nova'; shots: Shot[] };
 
 const ROOT = path.join(STORAGE_DIR, 'scripts', 'shots');
@@ -61,7 +61,7 @@ function promptFor(s: Omit<Shot, 'prompt' | 'clip' | 'id'>, chars: Character[]):
   const talk = s.lines.map((l) => `${l.name} (${l.emotion || 'natural'}) says: "${l.text}"`).join(' Then ');
   return [
     STYLE,
-    `Place: ${s.place}`,
+    `Place (exactly like the attached background picture): ${s.place}`,
     cast.length ? `Characters (keep them exactly like the attached reference pictures): ${cast.map((c) => `${c.name}: ${c.look || c.role}`).join('. ')}.` : '',
     `Action: ${s.action}`,
     `Camera: ${s.camera}`,
@@ -78,7 +78,7 @@ const schema = {
       items: {
         type: 'OBJECT',
         properties: {
-          title: { type: 'STRING' }, place: { type: 'STRING' }, characters: { type: 'ARRAY', items: { type: 'STRING' } },
+          title: { type: 'STRING' }, placeName: { type: 'STRING' }, place: { type: 'STRING' }, characters: { type: 'ARRAY', items: { type: 'STRING' } },
           action: { type: 'STRING' }, camera: { type: 'STRING' },
           dialogue: { type: 'ARRAY', items: { type: 'OBJECT', properties: { speaker: { type: 'STRING' }, emotion: { type: 'STRING' }, text: { type: 'STRING' } }, required: ['speaker', 'emotion', 'text'] } },
         },
@@ -88,7 +88,7 @@ const schema = {
   },
   required: ['shots'],
 };
-type AiShot = { title: string; place: string; characters: string[]; action: string; camera: string; dialogue: { speaker: string; emotion: string; text: string }[] };
+type AiShot = { title: string; placeName?: string; place: string; characters: string[]; action: string; camera: string; dialogue: { speaker: string; emotion: string; text: string }[] };
 
 // "The Keys", directed by hand: the first test episode.
 const GRANDVIEW = 'Outside a tall luxury glass apartment building at golden sunset, wide stone steps, big glass doors with warm light inside, small trees on both sides.';
@@ -135,12 +135,13 @@ Rules:
 - Story order: 1 = the hook, showing the place and the hero; 2–3 = the conflict; 4 = the hero stays calm or something changes; 5 = the reveal; 6 = the shocked faces and the hero's calm exit.
 - title: 2–5 words.
 - place: the full setting with time of day and light. The clips are made separately, so when shots happen in the same place write the place with EXACTLY the same words every time.
+- placeName: 2–4 words for that place, the same for the same place. Use at most 2 different places in the story.
 - characters: the 1–3 people visible in the shot.
 - action: what we SEE, one or two clear physical actions that fit in 8 seconds (walks up, dangles keys, drops them, hurries past, signs a tablet), with facial expressions and where people stand. No thoughts, no backstory.
 - camera: one simple shot (wide shot, medium shot, close-up) and at most one movement.
 - dialogue: 0–2 short lines, at most 16 words in total per shot. Shorten the script's lines. Only visible characters speak. There is NO narrator: show it instead of telling it.
 - Mix shot sizes and use at least two close-ups of faces. Family friendly, no real brands.`;
-  const byHand = scriptId === 'the-keys' && !(await readShots(scriptId));
+  const byHand = scriptId === 'the-keys' && !(await readShots(scriptId))?.shots.some((x) => x.placeName);
   const data = byHand ? { shots: THE_KEYS } : (await askJson<{ shots: AiShot[] }>(db, prompt, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
   const shots: Shot[] = (data.shots || []).slice(0, 8).map((x) => {
     const lines: ShotLine[] = (x.dialogue || []).slice(0, 3).map((l) => {
@@ -148,7 +149,7 @@ Rules:
       return { who, name: chars.find((c) => c.id === who)?.name || text(l.speaker, 40), emotion: text(l.emotion, 20).toLowerCase(), text: text(l.text, 200) };
     }).filter((l) => l.text && l.who !== NARRATOR);
     const who = Array.from(new Set([...(x.characters || []).map((n) => match(text(n, 40), chars)), ...lines.map((l) => l.who)])).filter((id) => id && id !== NARRATOR).slice(0, 3);
-    const base = { title: text(x.title, 60), place: text(x.place, 300), action: text(x.action, 500), camera: text(x.camera, 160), who, lines };
+    const base = { title: text(x.title, 60), placeName: text(x.placeName, 36) || (byHand ? 'Grandview Residences' : ''), place: text(x.place, 300), action: text(x.action, 500), camera: text(x.camera, 160), who, lines };
     return { id: newId(), ...base, prompt: promptFor(base, chars), clip: null };
   }).filter((x) => x.action);
   if (shots.length < 4) throw new Error('The AI made too few shots — try again.');
@@ -255,6 +256,9 @@ const tried = new Map<string, number>();
 export async function runShotsIfDue() {
   const now = Date.now();
   const scripts = await listScripts();
+  // "The Keys" shots made before backgrounds existed are made again once (only when no clip was added yet)
+  const keys = await readShots('the-keys');
+  if (keys && !busy().size && !keys.shots.some((x) => x.placeName || x.clip)) startShots('the-keys');
   for (const s of scripts) {
     if (now - Date.parse(s.createdAt) > 24 * 3600_000 || busy().size) continue;
     if (await readShots(s.id)) continue;

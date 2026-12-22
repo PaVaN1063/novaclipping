@@ -709,7 +709,7 @@ async function watermarkOneOld() {
     const x = d.library.find((y) => y.id === c.id);
     if (!x) return;
     x.watermarked = r === 'done';
-    if (r === 'done') x.wmAt = path.resolve(c.file!).startsWith(path.resolve(STUDIO_OUTPUT) + path.sep) ? 'bottom' : 'settings';
+    if (r === 'done') x.wmAt = 'bottom';
     if (r === 'done') { x.size = st?.size || x.size; x.preview = null; } // preview is made again, with the watermark
     else if (x.status === 'confirm' || x.status === 'ready') { x.status = 'approval'; x.statusAt = new Date().toISOString(); }
   });

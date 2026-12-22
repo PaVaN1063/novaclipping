@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useAsk } from './Ask';
 
 type Line = { who: string; name: string; emotion: string; text: string };
-type Shot = { id: string; title: string; place: string; action: string; camera: string; who: string[]; lines: Line[]; prompt: string; clip: { file: string; size: number; seconds: number; audio: boolean; at: string } | null };
+type Shot = { id: string; title: string; place: string; action: string; camera: string; who: string[]; lines: Line[]; prompt: string; background?: { id: string; name: string; image: string } | null; clip: { file: string; size: number; seconds: number; audio: boolean; at: string } | null };
 export type ShotList = { madeAt: string; sound: 'clip' | 'nova'; shots: Shot[]; need: number; stale: boolean };
 type Char = { id: string; name: string; image: string | null };
 type Props = { scriptId: string; title: string; list: ShotList | null; state: { making: boolean; error: string | null }; characters: Char[]; dirty: boolean; act: (body: object) => Promise<void>; onError: (m: string) => void };
@@ -76,7 +76,7 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
       </div>
       {state.error ? <span className="error" style={{ fontSize: 14 }}>Making new shots failed: {state.error}</span> : null}
       {list.stale ? <span className="hint">You changed the script after these shots were made. Press “New shots” to use your changes.</span> : null}
-      <span className="hint">In Flow choose Video → Ingredients, model Veo 3.1 Lite (10 credits a clip), 9:16, 8 seconds, number of outputs 1. Add the character pictures shown on the shot, paste the prompt, download the clip and drop it here. When all {total} are in, the video builds itself. After 6 PM it is built with what is there if at least {list.need} clips are in.</span>
+      <span className="hint">In Flow choose Video → Ingredients, model Veo 3.1 Lite (10 credits a clip), 9:16, 8 seconds, number of outputs 1. Add the character and background pictures shown on the shot, paste the prompt, download the clip and drop it here. When all {total} are in, the video builds itself. After 6 PM it is built with what is there if at least {list.need} clips are in.</span>
 
       <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))' }}>
         {list.shots.map((s, i) => {
@@ -94,6 +94,7 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
               <span style={{ fontSize: 14 }}>{s.action}</span>
               {s.lines.map((l, k) => <span key={k} style={{ fontSize: 14 }}><b>{l.name}:</b> “{l.text}”</span>)}
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {s.background ? <a className="chip" href={`/api/characters/file?id=${encodeURIComponent(s.background.id)}&file=${encodeURIComponent(s.background.image)}`} download={`${s.background.name}.${s.background.image.split('.').pop()}`} title="Download the background for Flow">⬇ 🏙 {s.background.name}</a> : null}
                 {cast.map((c) => c.image
                   ? <a key={c.id} className="chip" href={`/api/characters/file?id=${encodeURIComponent(c.id)}&file=${encodeURIComponent(c.image)}`} download={`${c.name}.${c.image.split('.').pop()}`} title="Download the picture for Flow">⬇ {c.name}</a>
                   : <span key={c.id} className="chip chip-warn" title="Upload a picture in Gallery → Faceless">{c.name}: no picture</span>)}
