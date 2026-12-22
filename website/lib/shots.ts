@@ -9,8 +9,9 @@ import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { listCharacters, type Character } from './characters';
+import { DIRECTED, type AiShot } from './leo-stories';
 import { askJson } from './llm';
-import { getScript, listScripts, match, NARRATOR, queueBuild } from './scripts';
+import { getScript, listScripts, match, NARRATOR, queueBuild, replaceStory } from './scripts';
 import { newId, readDb, STORAGE_DIR } from './store';
 
 export const SHOT_COUNT = 6;
@@ -88,36 +89,13 @@ const schema = {
   },
   required: ['shots'],
 };
-type AiShot = { title: string; placeName?: string; place: string; characters: string[]; action: string; camera: string; dialogue: { speaker: string; emotion: string; text: string }[] };
-
-// "The Keys", directed by hand: the first test episode.
-const GRANDVIEW = 'Outside a tall luxury glass apartment building at golden sunset, wide stone steps, big glass doors with warm light inside, small trees on both sides.';
-const THE_KEYS: AiShot[] = [
-  { title: 'Leo arrives', place: GRANDVIEW, characters: ['Leo', 'Victoria Hale', 'Brad Sterling'], camera: 'Wide shot, slow push in',
-    action: 'Leo walks up the steps in his plain black t-shirt with his hands in his pockets. Victoria and Brad stand arm in arm by the glass doors. Victoria notices him, raises an eyebrow and looks him up and down.',
-    dialogue: [{ speaker: 'Victoria Hale', emotion: 'smug', text: 'Leo? Wow… you haven’t changed at all.' }] },
-  { title: 'The keys', place: GRANDVIEW, characters: ['Brad Sterling', 'Victoria Hale'], camera: 'Medium close-up on Brad, keys in front',
-    action: 'Brad holds up a shiny set of apartment keys and dangles them right in front of the camera with a cocky grin, his other arm around Victoria, who smiles proudly.',
-    dialogue: [{ speaker: 'Brad Sterling', emotion: 'smug', text: 'We just got an apartment here. Fifth floor.' }] },
-  { title: 'Leo stays calm', place: GRANDVIEW, characters: ['Leo', 'Brad Sterling'], camera: 'Close-up of Leo over Brad’s shoulder',
-    action: 'Brad laughs and points at Leo’s simple t-shirt. Leo is not hurt at all: he looks at the building, then back at Brad, with a small calm smile.',
-    dialogue: [{ speaker: 'Brad Sterling', emotion: 'mocking', text: 'You here for a delivery?' }, { speaker: 'Leo', emotion: 'calm', text: 'Something like that.' }] },
-  { title: 'The manager runs out', place: GRANDVIEW, characters: ['Mr. Hayes', 'Leo'], camera: 'Medium shot, camera follows Mr. Hayes',
-    action: 'The glass doors open. Mr. Hayes hurries out with a tablet, walks straight past Victoria and Brad without looking at them, stops in front of Leo and bows his head with great respect.',
-    dialogue: [{ speaker: 'Mr. Hayes', emotion: 'respectful', text: 'Welcome back, Mr. Leo! Your penthouse is ready, sir.' }] },
-  { title: 'He owns it all', place: GRANDVIEW, characters: ['Victoria Hale', 'Brad Sterling', 'Mr. Hayes'], camera: 'Close-up on Victoria and Brad’s shocked faces',
-    action: 'Victoria’s mouth falls open and her eyes go wide. Brad freezes, and the keys slowly slip out of his fingers and drop to the ground. Mr. Hayes stands beside them, smiling politely.',
-    dialogue: [{ speaker: 'Victoria Hale', emotion: 'shocked', text: 'His… penthouse?' }, { speaker: 'Mr. Hayes', emotion: 'polite', text: 'Mr. Leo owns the whole building, ma’am.' }] },
-  { title: 'Enjoy the fifth floor', place: GRANDVIEW, characters: ['Leo', 'Brad Sterling', 'Victoria Hale'], camera: 'Medium shot on Leo, then he walks away from the camera',
-    action: 'Leo picks up the keys, gently puts them back in Brad’s hand and smiles kindly. Then he turns and walks through the glass doors into the warm light while Victoria and Brad stand frozen.',
-    dialogue: [{ speaker: 'Leo', emotion: 'calm', text: 'Enjoy the fifth floor.' }] },
-];
-
 /** Split a script into shots (replaces the old shots and their clips). */
-export async function makeShots(scriptId: string): Promise<ShotList> {
+export async function makeShots(scriptId: string, directed?: AiShot[]): Promise<ShotList> {
   const s = await getScript(scriptId);
   if (!s) throw new Error('That script is gone.');
-  const chars = (await listCharacters()).filter((c) => c.group !== 'background');
+  const everything = await listCharacters();
+  const chars = everything.filter((c) => c.group !== 'background');
+  const places = everything.filter((c) => c.group === 'background' && c.look).map((c) => `- ${c.look}`).join('\n');
   const db = await readDb();
   const prompt = `You are the director of a 3D animated short film for YouTube Shorts. Turn this script into exactly ${SHOT_COUNT} shots. Each shot becomes ONE AI video clip of at most 8 seconds.
 
@@ -132,24 +110,24 @@ Characters you may use (exact names):
 ${chars.map((c) => `- ${c.name}: ${c.role}`).join('\n')}
 
 Rules:
-- Story order: 1 = the hook, showing the place and the hero; 2–3 = the conflict; 4 = the hero stays calm or something changes; 5 = the reveal; 6 = the shocked faces and the hero's calm exit.
+- Story order: 1 = the hook, showing the place and the hero; 2–3 = the conflict; 4 = THE REVEAL, big and visible (the staff bows, a private jet or black car arrives, a card, a photo or a magazine cover shows who he is); 5 = a close-up of the shocked faces of the people who laughed at him (mouths open, something drops from their hands) while someone says who he is; 6 = the hero's calm, kind exit while everybody stares or claps.
+- The hero NEVER says himself that he is rich or the owner: another person or a thing shows it. In shots 2 and 3 other people in the place laugh or stare too, so the reveal happens in front of everyone.
 - title: 2–5 words.
-- place: the full setting with time of day and light. The clips are made separately, so when shots happen in the same place write the place with EXACTLY the same words every time.
+- place: the full setting with time of day and light. The clips are made separately, so when shots happen in the same place write the place with EXACTLY the same words every time.${places ? ` If the story happens in one of these places (we already have their pictures), copy its text exactly:\n${places}` : ''}
 - placeName: 2–4 words for that place, the same for the same place. Use at most 2 different places in the story.
 - characters: the 1–3 people visible in the shot.
 - action: what we SEE, one or two clear physical actions that fit in 8 seconds (walks up, dangles keys, drops them, hurries past, signs a tablet), with facial expressions and where people stand. No thoughts, no backstory.
 - camera: one simple shot (wide shot, medium shot, close-up) and at most one movement.
 - dialogue: 0–2 short lines, at most 16 words in total per shot. Shorten the script's lines. Only visible characters speak. There is NO narrator: show it instead of telling it.
 - Mix shot sizes and use at least two close-ups of faces. Family friendly, no real brands.`;
-  const byHand = scriptId === 'the-keys' && !(await readShots(scriptId))?.shots.some((x) => x.placeName);
-  const data = byHand ? { shots: THE_KEYS } : (await askJson<{ shots: AiShot[] }>(db, prompt, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
+  const data = directed ? { shots: directed } : (await askJson<{ shots: AiShot[] }>(db, prompt, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
   const shots: Shot[] = (data.shots || []).slice(0, 8).map((x) => {
     const lines: ShotLine[] = (x.dialogue || []).slice(0, 3).map((l) => {
       const who = match(text(l.speaker, 40), chars);
       return { who, name: chars.find((c) => c.id === who)?.name || text(l.speaker, 40), emotion: text(l.emotion, 20).toLowerCase(), text: text(l.text, 200) };
     }).filter((l) => l.text && l.who !== NARRATOR);
     const who = Array.from(new Set([...(x.characters || []).map((n) => match(text(n, 40), chars)), ...lines.map((l) => l.who)])).filter((id) => id && id !== NARRATOR).slice(0, 3);
-    const base = { title: text(x.title, 60), placeName: text(x.placeName, 36) || (byHand ? 'Grandview Residences' : ''), place: text(x.place, 300), action: text(x.action, 500), camera: text(x.camera, 160), who, lines };
+    const base = { title: text(x.title, 60), placeName: text(x.placeName, 36), place: text(x.place, 300), action: text(x.action, 500), camera: text(x.camera, 160), who, lines };
     return { id: newId(), ...base, prompt: promptFor(base, chars), clip: null };
   }).filter((x) => x.action);
   if (shots.length < 4) throw new Error('The AI made too few shots — try again.');
@@ -248,6 +226,22 @@ export async function requestVideo(scriptId: string) {
   await queueBuild(scriptId);
 }
 
+/** The hand-directed stories go on their scripts once (never over clips you already added). */
+async function applyDirected() {
+  const flag = path.join(ROOT, 'directed.json');
+  const done = JSON.parse(await fs.readFile(flag, 'utf8').catch(() => '[]')) as string[];
+  for (const d of DIRECTED) {
+    if (done.includes(d.id) || busy().has(d.id) || !(await getScript(d.id))) continue;
+    if (!(await readShots(d.id))?.shots.some((x) => x.clip)) {
+      await replaceStory(d.id, { title: d.title, logline: d.logline, lines: d.shots.flatMap((x) => x.dialogue) });
+      await makeShots(d.id, d.shots);
+    }
+    done.push(d.id);
+    await fs.mkdir(ROOT, { recursive: true });
+    await fs.writeFile(flag, JSON.stringify(done));
+  }
+}
+
 const tried = new Map<string, number>();
 /**
  * Engine tick. New scripts get their shots by themselves. After 6 PM India time today's story is finished with
@@ -255,10 +249,9 @@ const tried = new Map<string, number>();
  */
 export async function runShotsIfDue() {
   const now = Date.now();
+  await listScripts(); // adds the sample script on a new install
+  await applyDirected();
   const scripts = await listScripts();
-  // "The Keys" shots made before backgrounds existed are made again once (only when no clip was added yet)
-  const keys = await readShots('the-keys');
-  if (keys && !busy().size && !keys.shots.some((x) => x.placeName || x.clip)) startShots('the-keys');
   for (const s of scripts) {
     if (now - Date.parse(s.createdAt) > 24 * 3600_000 || busy().size) continue;
     if (await readShots(s.id)) continue;
