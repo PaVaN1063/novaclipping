@@ -1,11 +1,9 @@
-// Scripts → "Build video": turns a ready script into a first-version story video (an animatic).
+// Scripts → the story video: joins the filmed shots (lib/shots.ts) into one 9:16 video.
 //
-// For each line: the speaker's voice (Gemini text-to-speech: the script's female / male voice), the character's
-// picture for that emotion (Gallery → Faceless: crying line → the crying picture) with a slow camera move, the
-// speaker's name and the words on screen. Narrator lines show a Background picture (or the last scene).
-// The lines are joined into one 9:16 video and added to Studio as a story clip that waits for your approval;
-// from there the usual watermark + safety check run and it posts on story days in the daily plan.
-// Fully animated shots (Flow / Veo) can replace the pictures later; this is the version the VM can make alone.
+// A shot with a clip plays that clip, with its own sound (the characters talk in it) or with Nova's voices, and
+// the words as captions. A shot without a clip falls back to the character's picture with Nova's voice, so one
+// missing shot never blocks the day's video. The result waits in Studio for your approval; then the usual
+// watermark + safety check run and it posts in the daily plan.
 import { spawn } from 'child_process';
 import { randomBytes } from 'crypto';
 import { promises as fs } from 'fs';
@@ -14,6 +12,7 @@ import { imagePath, listCharacters, type Character } from './characters';
 import { speakAs } from './narrate';
 import { emptySafety } from './safety';
 import { DEFAULT_VOICES, getScript, listScripts, NARRATOR, setBuild, type Script, type ScriptLine } from './scripts';
+import { clipPath, minClips, readShots, type Shot, type ShotLine } from './shots';
 import { newId, readDb, STORAGE_DIR, updateDb, type Db, type LibraryClip } from './store';
 
 const OUT_DIR = path.join(STORAGE_DIR, 'stories');
@@ -35,7 +34,7 @@ const VOICE_BASE: Record<string, { base: string; male: boolean; who: string }> =
   henry: { base: 'Charon', male: true, who: 'a grown man with a deep, steady voice' },
 };
 
-function run(cmd: string, args: string[], timeoutMs = 600_000): Promise<string> {
+function run(cmd: string, args: string[], timeoutMs = 600_000, wantLog = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args);
     let out = '';
@@ -44,7 +43,7 @@ function run(cmd: string, args: string[], timeoutMs = 600_000): Promise<string> 
     p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
     const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.on('error', (e) => { clearTimeout(t); reject(e); });
-    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(out) : reject(new Error(`${cmd} exited ${code}: ${err.trim().split('\n').slice(-2).join(' ')}`)); });
+    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(wantLog ? err : out) : reject(new Error(`${cmd} exited ${code}: ${err.trim().split('\n').slice(-2).join(' ')}`)); });
   });
 }
 async function duration(file: string): Promise<number> {
@@ -100,7 +99,7 @@ function captionFile(name: string, text: string, dur: number, narrator: boolean)
   ].join('\n');
 }
 
-function voiceFor(s: Script, l: ScriptLine, chars: Map<string, Character>): { base: string; persona: string; male: boolean } {
+function voiceFor(s: Script, l: ShotLine, chars: Map<string, Character>): { base: string; persona: string; male: boolean } {
   const v = { ...DEFAULT_VOICES, ...(s.voices || {}) };
   const c = l.who === NARRATOR ? null : chars.get(l.who) || null;
   const male = c?.voice === 'male';
@@ -140,6 +139,75 @@ async function renderLine(i: number, s: Script, l: ScriptLine, chars: Map<string
   return out;
 }
 
+/** Is there really something to hear? (Some generators add an empty sound track.) */
+async function hasSound(file: string): Promise<boolean> {
+  const log = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'volumedetect', '-f', 'null', '-'], 60_000, true).catch(() => '');
+  const m = /mean_volume:\s*(-?[\d.]+|-inf) dB/.exec(log);
+  return !!m && m[1] !== '-inf' && Number(m[1]) > -55;
+}
+
+/** Captions for a filmed shot: each line from `at` for `len` seconds, low in the frame so faces stay visible. */
+function shotCaptions(rows: { text: string; at: number; len: number }[]): string {
+  const size = Math.round(H * 0.032);
+  return [
+    '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Line,DejaVu Sans,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${Math.round(size * 0.09)},${Math.round(size * 0.05)},2,${Math.round(W * 0.09)},${Math.round(W * 0.09)},${Math.round(H * 0.19)},1`,
+    '',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...rows.map((r) => `Dialogue: 0,${assTime(r.at)},${assTime(r.at + r.len)},Line,,0,0,0,,${assEsc(r.text)}`),
+    '',
+  ].join('\n');
+}
+
+/** One filmed shot → a 1080x1920 piece with sound and captions. */
+async function renderShot(i: number, s: Script, shot: Shot, sound: 'clip' | 'nova', chars: Map<string, Character>, key: string, work: string): Promise<string> {
+  const src = clipPath(s.id, shot.clip!.file);
+  const clipLen = Math.min(await duration(src), 20);
+  const own = sound === 'clip' && shot.clip!.audio && (await hasSound(src));
+  const out = path.join(work, `s${i}.mp4`);
+  const inputs = ['-i', src];
+  const rows: { text: string; at: number; len: number }[] = [];
+  let dur = clipLen;
+  let audio: string;
+  if (own) {
+    // The words are spread over the clip by length (the clip gives no exact times).
+    const total = shot.lines.reduce((n, l) => n + l.text.length + 6, 0) || 1;
+    let at = 0.3;
+    for (const l of shot.lines) { const len = ((l.text.length + 6) / total) * Math.max(1, clipLen - 0.6); rows.push({ text: l.text, at, len }); at += len; }
+    audio = '[0:a]aresample=44100,aformat=channel_layouts=stereo,apad[a]';
+  } else if (shot.lines.length) {
+    if (!key) throw new Error('Add the Gemini API key in Settings — Nova’s voices use it (or use the clips’ own sound).');
+    const parts: string[] = [];
+    let at = 0.3;
+    for (let k = 0; k < shot.lines.length; k++) {
+      const l = shot.lines[k];
+      const wav = path.join(work, `s${i}-${k}.wav`);
+      await speakAs(key, l.text, voiceFor(s, l, chars), `${l.emotion || 'natural'} — acting this line in an animated short story`, wav);
+      const len = await duration(wav);
+      inputs.push('-i', wav);
+      parts.push(`[${k + 1}:a]aresample=44100,aformat=channel_layouts=stereo,adelay=${Math.round(at * 1000)}:all=1[v${k}]`);
+      rows.push({ text: l.text, at, len: len + 0.15 });
+      at += len + 0.25;
+    }
+    dur = Math.max(clipLen, at + 0.1);
+    audio = `${parts.join(';')};${shot.lines.map((_, k) => `[v${k}]`).join('')}amix=inputs=${shot.lines.length}:normalize=0,apad[a]`;
+  } else {
+    inputs.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
+    audio = '[1:a]anull[a]';
+  }
+  const ass = path.join(work, `s${i}.ass`);
+  await fs.writeFile(ass, shotCaptions(rows));
+  const subs = `ass='${ass.replace(/'/g, "\\'").replace(/:/g, '\\:')}'`;
+  // The last picture is held when the voices are longer than the clip.
+  const video = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=${FPS},tpad=stop_mode=clone:stop_duration=${Math.max(0.5, dur - clipLen + 0.5).toFixed(2)},${subs},format=yuv420p[v]`;
+  await run('nice', ['-n', '5', 'ffmpeg', '-y', '-v', 'error', ...inputs, '-filter_complex', `${video};${audio}`,
+    '-map', '[v]', '-map', '[a]', '-t', dur.toFixed(2),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', String(FPS), '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-b:a', '160k', '-threads', '2', out], 900_000);
+  return out;
+}
+
 function storiesProject(d: Db) {
   let p = d.projects.find((x) => x.name.toLowerCase() === 'stories');
   if (!p) { p = { id: newId(), name: 'Stories', createdAt: new Date().toISOString() }; d.projects.push(p); }
@@ -150,26 +218,26 @@ async function buildOne(id: string) {
   const s = await getScript(id);
   if (!s) return;
   const db = await readDb();
-  const key = db.secrets.gemini.apiKey;
-  if (!key) throw new Error('Add the Gemini API key in Settings — the story voices use it.');
+  const key = db.secrets.gemini.apiKey || '';
+  const shotList = await readShots(id);
+  if (!shotList || shotList.shots.filter((x) => x.clip).length < minClips(shotList.shots.length)) throw new Error('Not enough clips yet — add more shots and build again.');
   const all = await listCharacters();
   const chars = new Map(all.map((c) => [c.id, c]));
   const bgChar = all.find((c) => c.group === 'background' && c.images.length);
   const scene = { last: null as string | null, bg: bgChar ? imagePath(bgChar.id, bgChar.images[0].file) : null };
-  // A narrator line before anyone speaks shows the first speaker's picture.
-  const first = s.lines.find((l) => l.who !== NARRATOR && chars.get(l.who)?.images.length);
-  if (first && !scene.bg) scene.last = pictureFor(chars.get(first.who)!, first.emotion);
-
   const work = path.join(OUT_DIR, `.work-${s.id}`);
   await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   await fs.mkdir(work, { recursive: true });
   try {
     const pieces: string[] = [];
-    for (let i = 0; i < s.lines.length; i++) {
-      await setBuild(s.id, { state: 'building', step: `Line ${i + 1} of ${s.lines.length}: voice and picture` });
-      pieces.push(await renderLine(i, s, s.lines[i], chars, key, work, scene));
+    for (let i = 0; i < shotList.shots.length; i++) {
+      const shot = shotList.shots[i];
+      await setBuild(s.id, { state: 'building', step: `Shot ${i + 1} of ${shotList.shots.length}` });
+      if (shot.clip) { pieces.push(await renderShot(i, s, shot, shotList.sound, chars, key, work)); continue; }
+      if (!key) continue; // no clip and no voice: leave this shot out
+      for (let k = 0; k < shot.lines.length; k++) pieces.push(await renderLine(i * 10 + k, s, { id: '', ...shot.lines[k] }, chars, key, work, scene));
     }
-    await setBuild(s.id, { step: 'Joining the lines into one video' });
+    await setBuild(s.id, { step: 'Joining the shots into one video' });
     const list = path.join(work, 'list.txt');
     await fs.writeFile(list, pieces.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'));
     const file = path.join(OUT_DIR, `${s.id}-${Date.now().toString(36)}.mp4`);
@@ -177,11 +245,15 @@ async function buildOne(id: string) {
     const st = await fs.stat(file);
     const dur = await duration(file);
     const clipId = newId();
+    const before = s.build?.clipId || null;
+    let oldFile: string | null = null;
     await updateDb((d) => {
+      const old = before ? d.library.find((x) => x.id === before) : null; // an earlier version that never went out is replaced
+      if (old && ['approval', 'confirm', 'ready', 'on_hold'].includes(old.status)) { old.status = 'deleted'; old.statusAt = new Date().toISOString(); oldFile = old.file; }
       const clip: LibraryClip = {
         id: clipId, projectId: storiesProject(d), jobId: '', studioJobId: '', index: 3000,
         title: s.title.slice(0, 100),
-        description: `${s.logline}\n\nFollow for a new story every week! (Animated with AI.)`.slice(0, 2000),
+        description: `${s.logline}\n\nFollow for a new story every day! (Animated with AI.)`.slice(0, 2000),
         hashtags: ['#shorts', '#story', '#animation', '#twist', '#moralstory'],
         file, preview: null, size: st.size, duration: Math.round(dur * 10) / 10, viralScore: 75,
         // waits for your approval in Studio; then the watermark + safety check, then it posts on a story day
@@ -192,6 +264,7 @@ async function buildOne(id: string) {
       };
       d.library.push(clip);
     });
+    if (oldFile) await fs.unlink(oldFile).catch(() => {});
     await setBuild(s.id, { state: 'done', step: null, error: null, clipId });
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});

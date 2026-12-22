@@ -430,7 +430,7 @@ export function defaultPlan(): PostPlan {
   return {
     enabled: true, platforms: ['youtube', 'instagram'], startHour: 9, endHour: 21, backupMax: 12, backupPerDay: 3,
     backupGapHours: 2, minScore: 50, lastSlot: null, lastBackupAt: null, needBackup: false, mode: 'normal', modeSince: null,
-    mailedDay: null, slots: [], postsPerDay: 1, storyDays: [1, 3, 5],
+    mailedDay: null, slots: [], postsPerDay: 1, storyDays: [0, 1, 2, 3, 4, 5, 6],
   };
 }
 
@@ -541,6 +541,7 @@ export type Db = {
   songsDrive?: { lastScanAt: string | null; lastError: string | null };
   songsAutoPost?: boolean; // Songs page: post each new lyric clip as soon as it's made (first version of a part)
   songsAutoRisk?: 'low' | 'medium'; // auto-post only when the check expects at most this: low = no claim, medium = a claim but not a block
+  storyDaily?: boolean; // stories were set to go out every day, once (Dec 2026)
   cleanCutsRemoved?: boolean; // Clean Cuts' episode parts + storage were deleted (Dec 2026)
   pauses?: { studio?: boolean; songs?: boolean }; // Settings → Clipping switches (Clean Cuts uses series.clipping)
   songsSound?: SongSound; // Songs page: echo / reverb on the song's audio in lyric clips (off by default)

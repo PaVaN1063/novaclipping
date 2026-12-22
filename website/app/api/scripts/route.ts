@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { listCharacters } from '@/lib/characters';
-import { CLONE_READY, DEFAULT_VOICES, deleteScript, fixLine, listScripts, readiness, refreshScripts, requestBuild, saveScript, scriptStatus, setVoices, startScript, STORY_VOICES } from '@/lib/scripts';
+import { CLONE_READY, DEFAULT_VOICES, deleteScript, fixLine, listScripts, readiness, refreshScripts, saveScript, scriptStatus, setVoices, startScript, STORY_VOICES } from '@/lib/scripts';
+import { deleteShots, minClips, readShots, removeClip, requestVideo, saveClipChunk, setSound, shotState, startShots } from '@/lib/shots';
 import { listVoices } from '@/lib/voices';
 
 export const runtime = 'nodejs';
@@ -14,7 +15,10 @@ const view = async () => {
   const scripts = await listScripts();
   return {
     ok: true,
-    scripts: scripts.map((s) => ({ ...s, voices: { ...DEFAULT_VOICES, ...(s.voices || {}) }, build: s.build || null, readiness: readiness(s, all, recordings) })),
+    scripts: await Promise.all(scripts.map(async (s) => {
+      const l = await readShots(s.id);
+      return { ...s, shots: l ? { ...l, need: minClips(l.shots.length), stale: !!s.savedAt && s.savedAt > l.madeAt } : null, shotState: shotState(s.id), voices: { ...DEFAULT_VOICES, ...(s.voices || {}) }, build: s.build || null, readiness: readiness(s, all, recordings) };
+    })),
     characters: chars.map((c) => ({ id: c.id, name: c.name, group: c.group, voice: c.voice, image: (c.images.find((i) => i.label === 'base') || c.images[0])?.file || null, pictures: c.images.length })),
     voiceOptions: STORY_VOICES,
     clone: { ready: CLONE_READY, female: recordings.some((r) => r.voice === 'female' && r.use), male: recordings.some((r) => r.voice === 'male' && r.use) },
@@ -28,7 +32,7 @@ export async function GET() {
   return NextResponse.json(await view());
 }
 
-type Body = { action?: 'new' | 'fix' | 'save' | 'delete' | 'voices' | 'build' | 'refresh'; id?: string; idea?: string; text?: string; speaker?: string; emotion?: string; title?: string; lines?: unknown; female?: string; male?: string };
+type Body = { action?: 'new' | 'fix' | 'save' | 'delete' | 'voices' | 'build' | 'refresh' | 'shots' | 'clip' | 'clip-remove' | 'sound'; shot?: string; uid?: string; index?: number; data?: string; last?: boolean; sound?: string; id?: string; idea?: string; text?: string; speaker?: string; emotion?: string; title?: string; lines?: unknown; female?: string; male?: string };
 
 export async function POST(req: Request) {
   const user = await currentUser();
@@ -44,10 +48,21 @@ export async function POST(req: Request) {
       await saveScript(b.id, { title: b.title, lines: b.lines });
     } else if (b.action === 'delete' && b.id) {
       await deleteScript(b.id);
+      await deleteShots(b.id);
     } else if (b.action === 'voices' && b.id) {
       await setVoices(b.id, { female: b.female, male: b.male });
     } else if (b.action === 'build' && b.id) {
-      await requestBuild(b.id);
+      await requestVideo(b.id);
+    } else if (b.action === 'shots' && b.id) {
+      if (!startShots(b.id)) return badRequest('Already making the shots — give it a minute.');
+    } else if (b.action === 'clip' && b.id && b.shot) {
+      const all = await saveClipChunk(b.id, b.shot, b.uid || '', Number(b.index) || 0, b.data || '', !!b.last);
+      if (!b.last) return NextResponse.json({ ok: true });
+      if (all) await requestVideo(b.id).catch(() => {}); // the last clip is in: the video builds itself
+    } else if (b.action === 'clip-remove' && b.id && b.shot) {
+      await removeClip(b.id, b.shot);
+    } else if (b.action === 'sound' && b.id) {
+      await setSound(b.id, b.sound);
     } else if (b.action === 'refresh') {
       const r = await refreshScripts();
       return NextResponse.json({ ...(await view()), refreshed: r });
