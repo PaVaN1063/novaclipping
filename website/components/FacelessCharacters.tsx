@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAsk } from './Ask';
+import PictureDraft, { type Draft as NewPicture } from './PictureDraft';
 
 type Group = 'main' | 'npc' | 'background';
 type Voice = 'female' | 'male' | 'none';
 type Img = { file: string; label: string; at: string; size: number };
 type Character = { id: string; name: string; group: Group; role: string; look: string; voice: Voice; images: Img[]; createdAt: string };
-type Data = { characters: Character[]; expressions: string[] };
+type Data = { characters: Character[]; expressions: string[]; drafts: Record<string, NewPicture>; imageAi: boolean };
 type Draft = { id?: string; name: string; group: Group; role: string; look: string; voice: Voice };
 
 const GROUPS: { key: Group; label: string; empty: string }[] = [
@@ -57,6 +58,8 @@ export default function FacelessCharacters() {
     try { setD(await call<Data>()); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  const making = !!d && Object.values(d.drafts).some((x) => x.state === 'making');
+  useEffect(() => { if (!making) return; const t = setInterval(load, 4000); return () => clearInterval(t); }, [making, load]);
 
   async function run(body: object, done?: string) {
     setBusy(true); setErr(''); setMsg('');
@@ -152,8 +155,11 @@ export default function FacelessCharacters() {
               {busy ? 'Uploading…' : 'Add picture'}
               <input ref={input} type="file" hidden multiple disabled={busy} accept="image/png,image/jpeg,image/webp" onChange={(e) => void upload(cur, e.target.files)} />
             </label>
+            <button type="button" className="btn btn-ghost" disabled={busy || !d?.imageAi || !!d.drafts[cur.id]} title={d?.imageAi ? 'AI makes this picture; you approve it before it is used' : 'Add the Cloudflare key in Settings → AI first'} onClick={() => run({ action: 'draw', id: cur.id, label: cur.group === 'background' ? 'base' : label })}>✨ Make with AI</button>
+            {d && !d.imageAi ? <a className="hint" href="/settings#pictures">Set up AI pictures</a> : null}
             <span className="hint">Pick the expression, then add its picture. Several files at once take their file names as labels (e.g. “crying.png”).</span>
           </div>
+          {d?.drafts[cur.id] ? <div style={{ maxWidth: 340 }}><PictureDraft id={cur.id} name={cur.name} draft={d.drafts[cur.id]} onDone={load} onError={setErr} /></div> : null}
           {!cur.images.length ? <p className="muted">No pictures yet. Start with the <b>base</b> full-body picture.</p> : null}
           <div className="gal-grid">
             {cur.images.map((i) => (
@@ -181,7 +187,7 @@ export default function FacelessCharacters() {
                 // eslint-disable-next-line @next/next/no-img-element
                 ? <img src={src(c, im)} alt={c.name} loading="lazy" />
                 : <div style={{ aspectRatio: '3 / 4', display: 'grid', placeItems: 'center', background: 'var(--surface-2)', borderRadius: 10, fontSize: 32 }}>👤</div>}
-              <figcaption><b>{c.name}</b><br /><span className="hint">{c.images.length} picture{c.images.length === 1 ? '' : 's'} · {VOICE[c.voice]}</span>{c.role ? <><br /><span className="hint">{c.role}</span></> : null}</figcaption>
+              <figcaption><b>{c.name}</b>{d?.drafts[c.id] ? <span className="chip chip-warn" style={{ marginLeft: 6 }}>New picture</span> : null}<br /><span className="hint">{c.images.length} picture{c.images.length === 1 ? '' : 's'} · {VOICE[c.voice]}</span>{c.role ? <><br /><span className="hint">{c.role}</span></> : null}</figcaption>
             </figure>
           );
         })}

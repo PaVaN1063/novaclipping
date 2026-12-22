@@ -3,6 +3,9 @@ import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { listCharacters } from '@/lib/characters';
 import { CLONE_READY, DEFAULT_VOICES, deleteScript, fixLine, listScripts, readiness, refreshScripts, saveScript, scriptStatus, setVoices, startScript, STORY_VOICES } from '@/lib/scripts';
 import { deleteShots, minClips, readShots, removeClip, requestVideo, saveClipChunk, setSound, shotState, startShots } from '@/lib/shots';
+import { imageCreds } from '@/lib/image-ai';
+import { backgroundFor, drawMissing, listDrafts, needsOf } from '@/lib/picture-drafts';
+import { getScript } from '@/lib/scripts';
 import { listVoices } from '@/lib/voices';
 
 export const runtime = 'nodejs';
@@ -13,13 +16,16 @@ const view = async () => {
   const chars = all.filter((c) => c.group !== 'background');
   const recordings = await listVoices();
   const scripts = await listScripts();
+  const drafts = await listDrafts();
   return {
     ok: true,
     scripts: await Promise.all(scripts.map(async (s) => {
       const l = await readShots(s.id);
-      return { ...s, shots: l ? { ...l, need: minClips(l.shots.length), stale: !!s.savedAt && s.savedAt > l.madeAt } : null, shotState: shotState(s.id), voices: { ...DEFAULT_VOICES, ...(s.voices || {}) }, build: s.build || null, readiness: readiness(s, all, recordings) };
+      return { ...s, needs: needsOf(s, l, all).map((n) => ({ ...n, draft: n.id ? drafts[n.id] || null : null })),
+        shots: l ? { ...l, shots: l.shots.map((x) => { const b = backgroundFor(x.place, all); const f = b?.images.find((i) => i.label === 'base') || b?.images[0]; return { ...x, background: b && f ? { id: b.id, name: b.name, image: f.file } : null }; }), need: minClips(l.shots.length), stale: !!s.savedAt && s.savedAt > l.madeAt } : null, shotState: shotState(s.id), voices: { ...DEFAULT_VOICES, ...(s.voices || {}) }, build: s.build || null, readiness: readiness(s, all, recordings) };
     })),
     characters: chars.map((c) => ({ id: c.id, name: c.name, group: c.group, voice: c.voice, image: (c.images.find((i) => i.label === 'base') || c.images[0])?.file || null, pictures: c.images.length })),
+    imageAi: !!(await imageCreds()),
     voiceOptions: STORY_VOICES,
     clone: { ready: CLONE_READY, female: recordings.some((r) => r.voice === 'female' && r.use), male: recordings.some((r) => r.voice === 'male' && r.use) },
     ...scriptStatus(),
@@ -32,7 +38,7 @@ export async function GET() {
   return NextResponse.json(await view());
 }
 
-type Body = { action?: 'new' | 'fix' | 'save' | 'delete' | 'voices' | 'build' | 'refresh' | 'shots' | 'clip' | 'clip-remove' | 'sound'; shot?: string; uid?: string; index?: number; data?: string; last?: boolean; sound?: string; id?: string; idea?: string; text?: string; speaker?: string; emotion?: string; title?: string; lines?: unknown; female?: string; male?: string };
+type Body = { action?: 'new' | 'fix' | 'save' | 'delete' | 'voices' | 'build' | 'refresh' | 'shots' | 'clip' | 'clip-remove' | 'sound' | 'draw-missing'; shot?: string; uid?: string; index?: number; data?: string; last?: boolean; sound?: string; id?: string; idea?: string; text?: string; speaker?: string; emotion?: string; title?: string; lines?: unknown; female?: string; male?: string };
 
 export async function POST(req: Request) {
   const user = await currentUser();
@@ -55,6 +61,11 @@ export async function POST(req: Request) {
       await requestVideo(b.id);
     } else if (b.action === 'shots' && b.id) {
       if (!startShots(b.id)) return badRequest('Already making the shots — give it a minute.');
+    } else if (b.action === 'draw-missing' && b.id) {
+      const s = await getScript(b.id);
+      if (!s) return badRequest('That script is gone.');
+      if (!(await imageCreds())) return badRequest('Add the Cloudflare key in Settings → AI first.');
+      await drawMissing(s, await readShots(b.id));
     } else if (b.action === 'clip' && b.id && b.shot) {
       const all = await saveClipChunk(b.id, b.shot, b.uid || '', Number(b.index) || 0, b.data || '', !!b.last);
       if (!b.last) return NextResponse.json({ ok: true });

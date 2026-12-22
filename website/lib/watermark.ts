@@ -44,8 +44,7 @@ export async function burnWatermark(file: string): Promise<'done' | 'failed' | '
   try {
     // Montages and lyric clips live outside the engine's folder: Nova draws the same
     // watermark itself (same text, picture, position, size and opacity from Settings).
-    // Studio clips (the engine's folder) are finished here: the watermark goes at the bottom. (The gamer layout
-    // is a later step, see layout.ts.) Other clips keep the position from Settings.
+    // The watermark goes at the bottom of every video (22 Dec 2026). The gamer layout is a later step, see layout.ts.
     const studio = rel.length === 2 && !rel[0].startsWith('..');
     if (studio) {
       await burnHere(file, tmp, true);
@@ -55,7 +54,7 @@ export async function burnWatermark(file: string): Promise<'done' | 'failed' | '
       return 'done';
     }
     if (rel.length !== 2 || rel[0].startsWith('..')) {
-      await burnHere(file, tmp);
+      await burnHere(file, tmp, true);
       await fs.rename(file, cleanCopy(file));
       await fs.rename(tmp, file);
       await fs.unlink(file + FAIL_SUFFIX).catch(() => {});

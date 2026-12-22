@@ -10,6 +10,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { imagePath, listCharacters, type Character } from './characters';
 import { speakAs } from './narrate';
+import { backgroundFor } from './picture-drafts';
 import { emptySafety } from './safety';
 import { DEFAULT_VOICES, getScript, listScripts, NARRATOR, setBuild, type Script, type ScriptLine } from './scripts';
 import { clipPath, minClips, readShots, type Shot, type ShotLine } from './shots';
@@ -153,7 +154,7 @@ function shotCaptions(rows: { text: string; at: number; len: number }[]): string
     '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Line,DejaVu Sans,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${Math.round(size * 0.09)},${Math.round(size * 0.05)},2,${Math.round(W * 0.09)},${Math.round(W * 0.09)},${Math.round(H * 0.19)},1`,
+    `Style: Line,DejaVu Sans,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,${Math.round(size * 0.09)},${Math.round(size * 0.05)},2,${Math.round(W * 0.09)},${Math.round(W * 0.09)},${Math.round(H * 0.21)},1`,
     '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     ...rows.map((r) => `Dialogue: 0,${assTime(r.at)},${assTime(r.at + r.len)},Line,,0,0,0,,${assEsc(r.text)}`),
@@ -234,6 +235,8 @@ async function buildOne(id: string) {
       const shot = shotList.shots[i];
       await setBuild(s.id, { state: 'building', step: `Shot ${i + 1} of ${shotList.shots.length}` });
       if (shot.clip) { pieces.push(await renderShot(i, s, shot, shotList.sound, chars, key, work)); continue; }
+      const place = backgroundFor(shot.place, all);
+      if (place?.images.length) scene.bg = pictureFor(place, '');
       if (!key) continue; // no clip and no voice: leave this shot out
       for (let k = 0; k < shot.lines.length; k++) pieces.push(await renderLine(i * 10 + k, s, { id: '', ...shot.lines[k] }, chars, key, work, scene));
     }
