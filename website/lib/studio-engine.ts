@@ -480,6 +480,9 @@ export async function runStudio() {
   // 4g) Clean Cuts was removed (Dec 2026): free its storage once
   await removeCleanCuts().catch((e) => console.error('[nova-clean-cuts]', e));
 
+  // 4h) One story video a day (22 Dec 2026): stories may go out every day; set once, change it on the Schedule page
+  if (!db.storyDaily) await updateDb((d) => { if (d.plan) d.plan.storyDays = [0, 1, 2, 3, 4, 5, 6]; d.storyDaily = true; });
+
   // 5) Safety check (copyright + guidelines), one clip per tick; then 85+ posts by itself
   await safetyOne().catch((e) => console.error('[nova-safety]', e));
 
@@ -498,7 +501,9 @@ export async function runStudio() {
   // In the background: the AI can take a minute and must not hold up posting. (The old Ideas emails were replaced by Scripts.)
   void import('./scripts').then(({ runScriptsIfDue }) => runScriptsIfDue()).catch((e) => console.error('[nova-scripts]', e));
   void import('./categories').then(({ runCategoriesIfDue }) => runCategoriesIfDue()).catch((e) => console.error('[nova-categories]', e));
-  // Scripts → Build video (after your approval): one story video at a time, in the background.
+  // Scripts → Shots: new scripts get their shot list; at 6 PM the day's story is finished with the clips it has.
+  void import('./shots').then(({ runShotsIfDue }) => runShotsIfDue()).catch((e) => console.error('[nova-shots]', e));
+  // The story video: one at a time, in the background. It waits for approval in Studio.
   void import('./story-build').then(({ runStoryBuilds }) => runStoryBuilds()).catch((e) => console.error('[nova-story]', e));
   // Nova AI: daily research + Auto-pilot picks (campaigns were removed in Dec 2026).
   void import('./nova-ai').then(({ runNovaAiIfDue }) => runNovaAiIfDue()).catch((e) => console.error('[nova-ai]', e));
