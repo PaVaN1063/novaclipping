@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useAsk } from './Ask';
+import StoryShots, { type ShotList } from './StoryShots';
 
 type Line = { id: string; who: string; name: string; emotion: string; text: string };
 type Build = { state: 'queued' | 'building' | 'done' | 'failed'; step: string | null; error: string | null; clipId: string | null; at: string };
 type Readiness = { ready: boolean; missing: string[]; needs: { female: boolean; male: boolean } };
 type Voices = { female: string; male: string };
-type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness };
+type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
 type Char = { id: string; name: string; group: string; voice: string; image: string | null; pictures: number };
 type Opt = { id: string; label: string };
 type Data = { scripts: Script[]; characters: Char[]; voiceOptions: { female: Opt[]; male: Opt[] }; clone: { ready: boolean; female: boolean; male: boolean }; running: boolean; error: string | null };
@@ -48,7 +49,7 @@ export default function ScriptsApp() {
     try { const j = await call<Data>(); setD(j); setOpen((o) => o ?? j.scripts[0]?.id ?? null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const building = !!d?.scripts.some((s) => s.build && (s.build.state === 'queued' || s.build.state === 'building'));
+  const building = !!d?.scripts.some((s) => s.shotState.making || (s.build && (s.build.state === 'queued' || s.build.state === 'building')));
   useEffect(() => {
     if (!d?.running && !building) return;
     const t = setInterval(load, 4000);
@@ -101,11 +102,8 @@ export default function ScriptsApp() {
     try { setD(await call<Data>({ action: 'voices', id: s.id, [g]: v })); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
 
-  async function build(s: Script) {
-    if (!(await ask({ title: `Build “${s.title}” as a video?`, text: 'Nova makes every voice and puts the character pictures, names and words together into a 9:16 video. It takes a few minutes, then appears in Studio as a story clip waiting for your approval — nothing is posted before you approve it.', ok: '🎬 Build video' }))) return;
-    setErr(''); setMsg('');
-    try { setD(await call<Data>({ action: 'build', id: s.id })); setMsg('Building the video… you can leave this page; it shows up in Studio when it’s done.'); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-  }
+  /** Any change to the shots; the page shows what the server answers. */
+  const act = useCallback(async (body: object) => { const j = await call<Partial<Data>>(body); if (j.scripts) setD(j as Data); }, []);
 
   async function refresh() {
     setBusy(true); setErr(''); setMsg('');
@@ -134,7 +132,7 @@ export default function ScriptsApp() {
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display">Scripts</h1>
-          <p className="muted">A new story script for your faceless series every morning, written for your cast in Gallery → Faceless. Edit any line, ✨ to polish it, then Save — the AI picks who plays each part.</p>
+          <p className="muted">A new Leo story every morning, already split into 6 shots. Copy each shot’s prompt into Google Flow, drop the clip back here, and Nova joins them into the day’s video for your approval.</p>
         </div>
         <button type="button" className="btn btn-ghost" disabled={busy || !d} onClick={refresh} title="Load the scripts again and look for new characters and pictures">{busy ? 'Checking…' : '🔄 Refresh'}</button>
       </div>
@@ -187,14 +185,15 @@ export default function ScriptsApp() {
                 </div>
 
                 <div className="card" style={{ gap: 10, background: 'var(--surface-2)', padding: 12 }}>
-                  {s.readiness.ready
-                    ? <strong style={{ color: 'var(--ok, #2e9e5b)' }}>✅ Script ready to build a video</strong>
+                  {s.readiness.ready ? null
                     : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <strong>⚠️ Not ready to build yet</strong>
+                        <strong>⚠️ Still missing</strong>
                         {s.readiness.missing.map((m) => <span key={m} style={{ fontSize: 14 }}>• {m}</span>)}
                       </div>
                     )}
+                  <StoryShots scriptId={s.id} title={s.title} list={s.shots} state={s.shotState} characters={d.characters} dirty={!!dr} act={act} onError={setErr} />
+                  {s.shots?.sound === 'nova' ? (
                   <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                     {(['female', 'male'] as const).map((g) => (
                       <label key={g} className="field" style={{ minWidth: 220 }}>
@@ -205,16 +204,16 @@ export default function ScriptsApp() {
                       </label>
                     ))}
                   </div>
-                  <div className="sg-actions" style={{ flexWrap: 'wrap' }}>
-                    <button type="button" className="btn btn-primary" disabled={!s.readiness.ready || !!dr || building} onClick={() => build(s)}>🎬 Build video</button>
-                    {dr ? <span className="hint">Save your changes first.</span> : null}
+                  ) : null}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {s.build?.state === 'queued' ? <span className="chip chip-accent">⏳ Waiting to build…</span> : null}
                     {s.build?.state === 'building' ? <span className="chip chip-accent">🎬 Building · {s.build.step || 'starting'}</span> : null}
-                    {s.build?.state === 'done' ? <span className="chip chip-ok">✅ Built — <a href="/studio?kind=stories">waiting for your approval in Studio</a></span> : null}
+                    {s.build?.state === 'done' ? <span className="chip chip-ok">✅ Built — <a href="/studio?kind=stories">see it in Studio</a></span> : null}
                     {s.build?.state === 'failed' ? <span className="error" style={{ fontSize: 14 }}>Build failed: {s.build.error}</span> : null}
                   </div>
                 </div>
 
+                <strong>📝 Script</strong>
                 {dr ? (
                   <label className="field"><span>Title</span>
                     <input className="input" value={dr.title} maxLength={120} onChange={(e) => change(s, (x) => ({ ...x, title: e.target.value }))} />

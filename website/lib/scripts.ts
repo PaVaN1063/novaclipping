@@ -4,12 +4,13 @@
 // narrator), how they say it (an emotion) and the words. You edit any line, let the AI polish it
 // (✨, with undo in the browser), and press Save: the AI then picks the cast — every speaker gets a
 // character — and you can change who says a line from a dropdown. Stored on the VM only
-// (storage/clips/scripts/index.json). Suggestions only: nothing is made or posted from here yet.
+// (storage/clips/scripts/index.json). lib/shots.ts turns a script into
+// filmed shots and lib/story-build.ts into the video.
 import { promises as fs } from 'fs';
 import path from 'path';
 import { askJson } from './llm';
 import { listCharacters, type Character } from './characters';
-import { listVoices, type VoiceClip } from './voices';
+import type { VoiceClip } from './voices';
 import { newId, readDb, STORAGE_DIR } from './store';
 
 export const NARRATOR = 'narrator';
@@ -155,15 +156,13 @@ export async function setVoices(id: string, p: { female?: unknown; male?: unknow
   await writeAll(all);
 }
 
-/** "Build video" (after you approve): checks it's ready, then queues it. The engine builds one at a time. */
-export async function requestBuild(id: string) {
+/** Queue the video (the caller checks that enough shots have a clip). The engine builds one at a time. */
+export async function queueBuild(id: string) {
   const all = await readAll();
   const s = all.find((x) => x.id === id);
   if (!s) throw new Error('That script is gone.');
   if (s.build && (s.build.state === 'queued' || s.build.state === 'building')) throw new Error('This video is already being built.');
-  const r = readiness(s, await listCharacters(), await listVoices());
-  if (!r.ready) throw new Error(`Not ready yet: ${r.missing[0]}`);
-  s.build = { state: 'queued', step: null, error: null, clipId: null, at: new Date().toISOString() };
+  s.build = { state: 'queued', step: null, error: null, clipId: s.build?.clipId || null, at: new Date().toISOString() }; // clipId = the earlier version, replaced when the new one is done
   await writeAll(all);
 }
 
@@ -211,7 +210,7 @@ async function roster(): Promise<Roster> {
 }
 
 /** A speaker's name → a character id from the Gallery (full name or first name), the narrator, or ''. */
-function match(name: string, chars: Character[]): string {
+export function match(name: string, chars: Character[]): string {
   const n = name.toLowerCase().replace(/[^a-z .]/g, '').trim();
   if (!n) return '';
   if (/^narrat/.test(n)) return NARRATOR;
@@ -256,15 +255,17 @@ THE SERIES RULE — every episode is a Leo episode:
 
 The cast (use these exact names; pick 2–5 who fit the story; girls are voiced by one female voice and boys by one male voice):
 ${cast.map((c) => `- ${c.name}: ${c.role || 'no description'} (${c.voice === 'none' ? 'no voice' : `${c.voice} voice`})`).join('\n')}
-- Narrator: a calm storyteller voice for scene-setting and the final line (use 1–3 times, not more).
+There is NO narrator: viewers must understand the story from what the characters do and say.
 
 ${idea ? `Story idea from the creator: ${idea}\n` : ''}Do NOT repeat these earlier episodes:
 ${past || '(none yet)'}
 
-Write ONE episode, 45–70 seconds when spoken (about 110–170 words in total):
+The episode is filmed as 6 shots of up to 8 seconds, so think in pictures: every story needs a clear place, a visible conflict and a visible surprise.
+
+Write ONE episode, 40–48 seconds when spoken (60–85 words in total):
 - title: a scroll-stopping Short title (under 60 characters)
-- logline: one sentence on what happens
-- lines: 10–18 lines in order. Leo must speak and must be in the reveal. speaker = a cast name or "Narrator". emotion = one word for how it is said (calm, smug, shocked, crying, angry, happy, whispering…). text = the spoken words only, short natural sentences, no stage directions in the text.
+- logline: two sentences on what we SEE happen from start to end, with the place and the reveal
+- lines: 7–11 lines in order, at most 12 words each. Leo must speak and must be in the reveal. speaker = a cast name. emotion = one word for how it is said (calm, smug, shocked, crying, angry, happy, whispering…). text = the spoken words only, short natural sentences, no stage directions in the text.
 The first line must hook in 2 seconds. The reveal about Leo comes near the end (last 25%). End with a short line that makes people comment or share.`;
   const { data, by } = await askJson<{ title: string; logline: string; lines: { speaker: string; emotion: string; text: string }[] }>(db, prompt, writeSchema, { prefer: 'groq' });
   const lines: ScriptLine[] = (data.lines || []).slice(0, 30).map((l) => {
