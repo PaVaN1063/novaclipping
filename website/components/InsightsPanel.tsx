@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { Fold } from './Accordion';
 import { useCallback, useEffect, useState } from 'react';
 
 type PostStat = { title: string; url: string | null; at: string | null; views: number | null; likes: number | null; comments: number | null; shares?: number | null; saves?: number | null };
@@ -62,59 +63,63 @@ export default function InsightsPanel() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  if (!d) return <section className="card"><p className="muted">{err || 'Loading insights…'}</p></section>;
-  const { nova, youtube: yt, instagram: ig } = d;
+  const refresh = (
+    <div className="row wrap" style={{ justifyContent: 'space-between' }}>
+      <span className="hint">{d ? `Updated ${new Date(d.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+      <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => load(true)}>{busy ? 'Refreshing…' : 'Refresh'}</button>
+    </div>
+  );
+  const { nova, youtube: yt, instagram: ig } = d || {};
+  const views = [yt?.ok && yt.totals ? `YouTube ${n(yt.totals.views)}` : '', ig?.ok && ig.totals ? `Instagram ${n(ig.totals.views)}` : ''].filter(Boolean).join(', ');
   return (
     <>
-      <section className="card" style={{ gap: 14 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <h2 style={{ fontSize: 18 }}>Nova Clipping</h2>
-          <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <span className="hint">Updated {new Date(d.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span>
-            <button type="button" className="btn btn-ghost" style={{ minHeight: 32 }} disabled={busy} onClick={() => load(true)}>{busy ? 'Refreshing…' : 'Refresh'}</button>
-          </span>
-        </div>
-        <div className="ins-grid">
-          <Stat label="Clips made" value={nova.clipsMade} note={`${nova.jobsDone} videos clipped${nova.jobsFailed ? ` · ${nova.jobsFailed} failed` : ''}`} />
-          <Stat label="Posted" value={nova.postedYoutube + nova.postedInstagram} note={`YouTube ${nova.postedYoutube} · Instagram ${nova.postedInstagram} · ${nova.last7Posts} this week`} />
-          <Stat label="Waiting for you" value={nova.waiting} note={`${nova.onHold} on hold`} />
-          <Stat label="Avg viral score" value={nova.avgViral ?? '–'} note={nova.bestClip ? `Best: ${nova.bestClip.viral} · ${nova.bestClip.title}` : undefined} />
-          <Stat label="Safety checks" value={nova.safetyChecked} note={`✓ ${nova.safetyPass} · ⚠ ${nova.safetyWarn} · ✕ ${nova.safetyFail}`} />
-          <Stat label="Posting queue" value={nova.postsQueued} note={nova.postsFailed ? `${nova.postsFailed} failed` : nova.clippingNow ? `${nova.clippingNow} clipping now` : 'All clear'} />
-          <Stat label="Storage" value={`${nova.storageGb} GB`} note={`of ${nova.storageLimitGb} GB · manage in Library`} href="/library" />
-          <Stat label="Idea runs" value={nova.ideasRuns} />
-        </div>
-      </section>
-
-      <div className="cols" style={{ gap: 24 }}>
-        <section className="card col-1" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 18 }}>YouTube{yt.channel ? ` · ${yt.channel}` : ''}</h2>
-          {!yt.ok ? <p className="error">{yt.error}</p> : (
-            <>
-              <div className="ins-grid">
-                <Stat label="Subscribers" value={n(yt.subscribers)} />
-                <Stat label="Channel views" value={n(yt.views)} />
-                <Stat label="Videos" value={n(yt.videos)} />
-                <Stat label="Nova posts" value={n(yt.totals?.views)} note={`views · ${n(yt.totals?.likes)} likes · ${n(yt.totals?.comments)} comments`} />
-              </div>
-              <PostTable rows={yt.recent} />
-            </>
-          )}
-        </section>
-        <section className="card col-1" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 18 }}>Instagram{ig.account ? ` · ${ig.account}` : ''}</h2>
-          {!ig.ok ? <p className="error">{ig.error}</p> : (
-            <>
-              <div className="ins-grid">
-                <Stat label="Followers" value={n(ig.followers)} />
-                <Stat label="Posts" value={n(ig.posts)} />
-                <Stat label="Nova Reels" value={n(ig.totals?.views)} note={`views · ${n(ig.totals?.likes)} likes · ${n(ig.totals?.comments)} comments`} />
-              </div>
-              <PostTable rows={ig.recent} ig />
-            </>
-          )}
-        </section>
-      </div>
+      <Fold id="home-channels" title="How your channels are doing" meta={!d ? err || 'Loading…' : views ? `Views on Nova posts: ${views}` : 'No numbers yet'}>
+        {!yt || !ig ? <p className="muted">{err || 'Loading the numbers…'}</p> : (
+          <div className="chan">
+            <div className="col">
+              <h3 style={{ fontSize: 17 }}>YouTube{yt.channel ? `, ${yt.channel}` : ''}</h3>
+              {!yt.ok ? <p className="error">{yt.error}</p> : (
+                <>
+                  <div className="ins-grid">
+                    <Stat label="Subscribers" value={n(yt.subscribers)} />
+                    <Stat label="Channel views" value={n(yt.views)} />
+                    <Stat label="Videos" value={n(yt.videos)} />
+                    <Stat label="Views on Nova posts" value={n(yt.totals?.views)} note={`${n(yt.totals?.likes)} likes, ${n(yt.totals?.comments)} comments`} />
+                  </div>
+                  <PostTable rows={yt.recent} />
+                </>
+              )}
+            </div>
+            <div className="col">
+              <h3 style={{ fontSize: 17 }}>Instagram{ig.account ? `, ${ig.account}` : ''}</h3>
+              {!ig.ok ? <p className="error">{ig.error}</p> : (
+                <>
+                  <div className="ins-grid">
+                    <Stat label="Followers" value={n(ig.followers)} />
+                    <Stat label="Posts" value={n(ig.posts)} />
+                    <Stat label="Views on Nova Reels" value={n(ig.totals?.views)} note={`${n(ig.totals?.likes)} likes, ${n(ig.totals?.comments)} comments`} />
+                  </div>
+                  <PostTable rows={ig.recent} ig />
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {refresh}
+      </Fold>
+      <Fold id="home-made" title="What Nova has made" meta={!nova ? 'Loading…' : `${nova.clipsMade} clips made, ${nova.postedYoutube + nova.postedInstagram} posts, ${nova.storageGb} of ${nova.storageLimitGb} GB used`}>
+        {nova ? (
+          <div className="ins-grid">
+            <Stat label="Clips made" value={nova.clipsMade} note={`${nova.jobsDone} videos clipped${nova.jobsFailed ? `, ${nova.jobsFailed} failed` : ''}`} />
+            <Stat label="Posted" value={nova.postedYoutube + nova.postedInstagram} note={`YouTube ${nova.postedYoutube}, Instagram ${nova.postedInstagram}, ${nova.last7Posts} this week`} />
+            <Stat label="Waiting for you" value={nova.waiting} note={`${nova.onHold} on hold`} />
+            <Stat label="Average viral score" value={nova.avgViral ?? '–'} note={nova.bestClip ? `Best: ${nova.bestClip.viral}, ${nova.bestClip.title}` : undefined} />
+            <Stat label="Safety checks" value={nova.safetyChecked} note={`${nova.safetyPass} safe, ${nova.safetyWarn} warnings, ${nova.safetyFail} not safe`} />
+            <Stat label="Posting queue" value={nova.postsQueued} note={nova.postsFailed ? `${nova.postsFailed} failed` : nova.clippingNow ? `${nova.clippingNow} clipping now` : 'All clear'} />
+            <Stat label="Storage" value={`${nova.storageGb} GB`} note={`of ${nova.storageLimitGb} GB`} href="/library" />
+          </div>
+        ) : <p className="muted">Loading…</p>}
+      </Fold>
     </>
   );
 }

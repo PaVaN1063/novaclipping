@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import Accordion from './Accordion';
+import { Fold } from './Accordion';
 
 type DFile = { name: string; sourceKey: string; state: 'downloading' | 'clipping' | 'clipped' | 'failed' | 'retry'; tries: number; error: string | null; at: string; size: number; got: number; jobId: string | null };
 type Src = { key: string; owner: 'own' | 'others'; raw: number };
@@ -60,12 +60,14 @@ export default function DriveStatus({ jobs, compact }: { jobs?: DriveJob[]; comp
   }
 
   return (
-    <Accordion id={compact ? 'drive-dash' : 'drive-studio'} title="Google Drive" meta={<>Next pick <b>{next}</b> · Raw: {rawOwn} in My game{rawOthers ? ` · ${rawOthers} in Others` : ''}</>} defaultOpen={!!compact}>
+    <Fold id={compact ? 'drive-home' : 'drive-studio'} title="Google Drive" meta={d.enabled ? `${rawOwn + rawOthers} raw ${rawOwn + rawOthers === 1 ? 'video' : 'videos'} waiting, next pick ${next}` : 'Nightly pick is off'}>
     <div className="drive-body">
-      <div className="drive-head">
-        {!compact ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} disabled={busy || d.busy || !d.enabled} onClick={clipNow}>{busy ? 'Starting…' : 'Clip one now'}</button>
-          : <Link href="/studio" style={{ fontSize: 14 }}>Open Studio</Link>}
+      <div className="kv">
+        <div><p>Next pick</p><p>{d.enabled ? next : 'Off'}</p></div>
+        <div><p>Waiting in My game</p><p>{rawOwn}</p></div>
+        <div><p>Waiting in Others</p><p>{rawOthers}</p></div>
       </div>
+      {!compact ? <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={busy || d.busy || !d.enabled} onClick={clipNow}>{busy ? 'Starting…' : 'Clip one now'}</button> : null}
       {!d.enabled ? <span className="hint">The nightly pick is turned off in <Link href="/settings#drive">Settings</Link>.</span> : null}
       {d.lastError ? <span className="error" style={{ fontSize: 13 }}>Drive: {d.lastError}</span> : null}
       {msg ? <span className="hint">{msg}</span> : null}
@@ -73,27 +75,27 @@ export default function DriveStatus({ jobs, compact }: { jobs?: DriveJob[]; comp
         const job = f.jobId ? js.find((j) => j.id === f.jobId) : undefined;
         const dl = f.size ? Math.min(99, Math.round((f.got / f.size) * 100)) : 0;
         let chip = 'chip-accent', label = '', line = '', bar: number | null = null;
-        if (f.state === 'downloading') { label = `Downloading ${dl}%`; bar = dl; line = f.size ? `${gb(f.got)} of ${gb(f.size)} from Drive — clipping starts when it finishes` : 'Downloading from Drive…'; }
+        if (f.state === 'downloading') { label = `Downloading ${dl}%`; bar = dl; line = f.size ? `${gb(f.got)} of ${gb(f.size)} from Drive. Clipping starts when it finishes` : 'Downloading from Drive…'; }
         else if (f.state === 'clipping') {
-          if (job?.status === 'done') { chip = 'chip-ok'; label = `Clipped · ${job.clipCount} clips`; line = 'Clips are in Studio below (they fill the backup pool first).'; }
-          else if (job?.status === 'failed') { chip = 'chip-danger'; label = 'Clipping failed'; line = 'See the video in Studio — Nova tries again.'; }
-          else if (job?.status === 'waiting') { chip = 'chip-warn'; label = 'Waiting to clip'; line = 'Downloaded — waits for the video before it in Studio.'; }
-          else { label = job ? `Clipping ${job.progress}%` : 'Clipping'; bar = job?.progress ?? null; line = job?.stage || 'Clipping in Studio'; }
+          if (job?.status === 'done') { chip = 'chip-ok'; label = `${job.clipCount} clips made`; line = 'The clips are in Create, Clips.'; }
+          else if (job?.status === 'failed') { chip = 'chip-danger'; label = 'Clipping failed'; line = 'Nova tries again by itself.'; }
+          else if (job?.status === 'waiting') { chip = 'chip-warn'; label = 'Waiting to clip'; line = 'Downloaded. It waits for the video before it.'; }
+          else { label = job ? `Clipping ${job.progress}%` : 'Clipping'; bar = job?.progress ?? null; line = job?.stage || 'Clipping'; }
         } else if (f.state === 'clipped') { chip = 'chip-ok'; label = 'Done'; line = 'Moved to Clipped in Drive.'; }
         else if (f.state === 'retry') { chip = 'chip-warn'; label = `Try ${f.tries + 1} of 3 at ${new Date(Date.parse(f.at) + RETRY_AFTER).toLocaleTimeString('en-IN', { timeZone: IST, hour: 'numeric', minute: '2-digit', hour12: true })}`; line = `Last try failed: ${f.error || 'unknown error'}`; }
-        else { chip = 'chip-danger'; label = 'Failed'; line = `${f.error || 'Unknown error'} — moved to Failed in Drive. Drag it back to Raw to try again.`; }
+        else { chip = 'chip-danger'; label = 'Failed'; line = `${f.error || 'Unknown error'}. Moved to Failed in Drive. Drag it back to Raw to try again.`; }
         return (
           <div key={f.name + f.at} className="drive-file">
             <div className="st-job-head">
-              <span style={{ minWidth: 0 }}><strong>{f.sourceKey.split('/').slice(1).join(' / ')}</strong> · <span className="muted">{f.name}</span></span>
+              <span style={{ minWidth: 0 }}><strong style={{ fontWeight: 550 }}>{f.sourceKey.split('/').slice(1).join(' / ')}</strong>, <span className="muted">{f.name}</span></span>
               <span className={`chip ${chip}`}>{label}</span>
             </div>
             {bar !== null ? <span className="progress"><span style={{ width: `${bar}%` }} /></span> : null}
-            <span className="hint">{line} · {fmt(f.at)}</span>
+            <span className="hint">{line} {fmt(f.at)}</span>
           </div>
         );
       })}
     </div>
-    </Accordion>
+    </Fold>
   );
 }

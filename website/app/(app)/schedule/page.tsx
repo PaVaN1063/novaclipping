@@ -1,18 +1,18 @@
 import Link from 'next/link';
 import { IconChevron } from '@/components/Icons';
+import { Fold, Folds } from '@/components/Accordion';
+import ClipPic, { ClipPics } from '@/components/ClipPic';
 import PlatformIcon from '@/components/PlatformIcon';
 import PostingPlan from '@/components/PostingPlan';
-import { fmtTime, istDayKey } from '@/lib/format';
+import { isFailed, isOut, itemsByDay, type DayItem } from '@/lib/day-items';
+import { fmtTime, fmtWhen, istDayKey } from '@/lib/format';
 import { platformName, postLabel } from '@/lib/status';
-import { readDb, type Post } from '@/lib/store';
+import { readDb } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
 type View = 'day' | 'week' | 'month';
 const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-/** One video on one day: its posts on each platform grouped together. */
-type Item = { key: string; at: string; title: string; libraryId: string | null; posts: Post[] };
 
 const dayMs = (key: string) => Date.parse(`${key}T00:00:00Z`);
 const keyOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -51,138 +51,130 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
   }
 
   const db = await readDb();
-  const clipById = new Map(db.clips.map((c) => [c.id, c]));
-  const libByPostClip = new Map(db.library.filter((c) => c.postClipId).map((c) => [c.postClipId!, c.id]));
-  const wanted = new Set(days);
-  const byDay = new Map<string, Item[]>();
-  for (const p of db.posts) {
-    if (!p.publishAt) continue;
-    const k = istDayKey(p.publishAt);
-    if (!wanted.has(k)) continue;
-    const list = byDay.get(k) || [];
-    let item = list.find((x) => x.key === p.clipId);
-    if (!item) {
-      item = { key: p.clipId, at: p.publishAt, title: clipById.get(p.clipId)?.title ?? 'Clip', libraryId: libByPostClip.get(p.clipId) || null, posts: [] };
-      list.push(item);
-    }
-    item.posts.push(p);
-    if (p.publishAt < item.at) item.at = p.publishAt;
-    byDay.set(k, list);
-  }
-  for (const list of byDay.values()) {
-    list.sort((a, b) => a.at.localeCompare(b.at));
-    for (const it of list) it.posts.sort((a, b) => a.platform.localeCompare(b.platform));
-  }
-  const total = days.reduce((n, d) => n + (byDay.get(d)?.length || 0), 0);
-  const drafts = db.posts.filter((p) => p.mode === 'draft').length;
+  const byDay = itemsByDay(db, days);
+  const inView = days.filter((d) => view !== 'month' || d.slice(0, 7) === at.slice(0, 7)).flatMap((d) => byDay.get(d) || []);
+  const failed = inView.filter(isFailed);
+  const toGo = inView.filter((it) => !isOut(it) && !isFailed(it)).length;
+  const draftIds = Array.from(new Set(db.posts.filter((p) => p.mode === 'draft').map((p) => p.clipId)));
+  const drafts = draftIds.map((id) => ({ id, title: db.clips.find((c) => c.id === id)?.title ?? 'Clip', lib: db.library.find((c) => c.postClipId === id)?.id ?? null, batch: db.clips.find((c) => c.id === id)?.batchId }));
+  const span = view === 'day' ? (at === today ? 'today' : 'on this day') : view === 'week' ? (days.includes(today) ? 'this week' : 'in this week') : 'this month';
   const href = (v: View, a: string) => `/schedule?view=${v}&at=${a}`;
+  const pics = [...inView.map((it) => it.libraryId), ...(view === 'month' ? [] : drafts.map((d) => d.lib))].filter((v): v is string => !!v);
 
   return (
-    <>
-      <div className="page-head">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h1 className="display">Schedule</h1>
-          <p className="muted">{heading} · times in IST · {total} {total === 1 ? 'video' : 'videos'}</p>
+    <ClipPics ids={pics}>
+      <header className="page-head">
+        <div>
+          <p className="muted">{heading}, India time</p>
+          <h1>{toGo ? `${toGo} ${toGo === 1 ? 'post' : 'posts'} to go ${span}` : inView.length ? `All posts are out ${span}`.replace('All posts are out', failed.length ? 'Nothing left to post' : 'All posts are out') : `Nothing planned ${span}`}</h1>
         </div>
-        <div className="sch-controls">
-          <div className="sg-when" role="tablist" aria-label="View">
-            {(['day', 'week', 'month'] as View[]).map((v) => (
-              <Link key={v} href={href(v, at)} role="tab" aria-selected={view === v} className={`sch-tab${view === v ? ' on' : ''}`}>{v[0].toUpperCase() + v.slice(1)}</Link>
-            ))}
-          </div>
-          <div className="sch-nav">
+        <div className="row wrap">
+          <nav className="tabs" aria-label="View">
+            {(['day', 'week', 'month'] as View[]).map((v) => <Link key={v} href={href(v, at)} aria-current={view === v ? 'page' : undefined}>{v[0].toUpperCase() + v.slice(1)}</Link>)}
+          </nav>
+          <span className="row" style={{ gap: 8 }}>
             <Link href={href(view, prev)} className="icon-btn" aria-label="Previous"><IconChevron dir="left" /></Link>
-            <Link href={href(view, today)} className="btn btn-ghost" style={{ fontSize: 14, minHeight: 38 }}>Today</Link>
+            <Link href={href(view, today)} className="btn btn-ghost">Today</Link>
             <Link href={href(view, next)} className="icon-btn" aria-label="Next"><IconChevron /></Link>
-          </div>
+          </span>
         </div>
-      </div>
-
-      <PostingPlan />
+      </header>
 
       {view === 'day' ? (
-        <section className="card sch-day">
-          {(byDay.get(at) || []).length ? (byDay.get(at) || []).map((it) => (
-            <Tile key={it.key} it={it} detailed />
-          )) : <div className="empty"><p>Nothing scheduled on this day.</p></div>}
+        <section className="card">
+          {(byDay.get(at) || []).length ? <div>{(byDay.get(at) || []).map((it) => <DayRow key={it.key} it={it} />)}</div> : <div className="empty"><p>Nothing is planned for this day. Pick a time for a clip on its card in Clips.</p><Link href="/studio" className="btn btn-ghost">Open Clips</Link></div>}
         </section>
       ) : view === 'week' ? (
-        <div className="week">
+        <section className="card week">
           <div className="week-grid">
             {days.map((d, i) => (
-              <div className="day" key={d}>
-                <Link href={href('day', d)} className={`day-head${d === today ? ' today' : ''}`}>
-                  <span className="muted" style={{ fontSize: 13 }}>{DOW[i]}</span>
-                  <span className="day-num">{Number(d.slice(8))}</span>
-                  {byDay.get(d)?.length ? <span className="sch-count">{byDay.get(d)!.length}</span> : null}
-                </Link>
-                <div className="day-posts">
-                  {(byDay.get(d) || []).map((it) => <Tile key={it.key} it={it} />)}
-                </div>
+              <div className={`day${d === today ? ' today' : ''}${byDay.get(d)?.length ? '' : ' none'}`} key={d}>
+                <Link href={href('day', d)} className="day-head"><span>{DOW[i]}</span><b>{Number(d.slice(8))}</b></Link>
+                {(byDay.get(d) || []).map((it) => <Tile key={it.key} it={it} />)}
+                {!byDay.get(d)?.length ? <span className="hint day-none">No posts</span> : null}
               </div>
             ))}
           </div>
-        </div>
+        </section>
       ) : (
-        <div className="week">
+        <section className="card week">
           <div className="sch-month">
             {DOW.map((d) => <div key={d} className="sch-dow">{d}</div>)}
             {days.map((d) => {
               const list = byDay.get(d) || [];
-              const other = d.slice(0, 7) !== at.slice(0, 7);
               return (
-                <div key={d} className={`sch-cell${other ? ' other' : ''}${d === today ? ' today' : ''}`}>
-                  <Link href={href('day', d)} className="sch-cell-head">
-                    <span>{Number(d.slice(8))}</span>
-                    {list.length ? <span className="sch-count">{list.length}</span> : null}
-                  </Link>
-                  {list.slice(0, 3).map((it) => <Tile key={it.key} it={it} mini />)}
-                  {list.length > 3 ? <Link href={href('day', d)} className="hint sch-more">+{list.length - 3} more</Link> : null}
-                </div>
+                <Link key={d} href={href('day', d)} className={`sch-cell${d.slice(0, 7) !== at.slice(0, 7) ? ' other' : ''}${d === today ? ' today' : ''}`} aria-label={`${label(d, { day: 'numeric', month: 'long' })}, ${list.length} posts`}>
+                  <b>{Number(d.slice(8))}</b>
+                  {list.slice(0, 3).map((it) => <span key={it.key} className={`sch-line${isFailed(it) ? ' bad' : isOut(it) ? ' out' : ''}`}><span className="num">{fmtTime(it.at)}</span> {it.title}</span>)}
+                  {list.length > 3 ? <span className="hint">{list.length - 3} more</span> : null}
+                </Link>
               );
             })}
           </div>
-        </div>
+        </section>
       )}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, fontSize: 13 }} className="muted">
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="sch-ico yt"><PlatformIcon id="youtube" size={14} /></span>YouTube</span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="sch-ico ig"><PlatformIcon id="instagram" size={14} /></span>Instagram</span>
-        <span>Click a video to open it in the Library.</span>
-        {drafts ? <span>{drafts} draft {drafts === 1 ? 'post has' : 'posts have'} no time, so they aren’t shown here.</span> : null}
-      </div>
-    </>
+      <Folds label="More about posting">
+        <PostingPlan />
+        <Fold id="sch-drafts" title="Without a time" meta={drafts.length ? `${drafts.length} ${drafts.length === 1 ? 'draft' : 'drafts'}` : 'No drafts'}>
+          {drafts.length ? (
+            <div>
+              {drafts.slice(0, 12).map((d) => (
+                <div key={d.id} className="line">
+                  <ClipPic id={d.lib} className="tiny" />
+                  <span className="grow">{d.title}</span>
+                  <Link href={d.batch ? `/batches/${d.batch}` : '/library'} className="btn btn-ghost">Open</Link>
+                </div>
+              ))}
+            </div>
+          ) : <p className="muted">Posts saved as drafts have no time, so they are listed here.</p>}
+        </Fold>
+        <Fold id="sch-failed" title="Did not go out" meta={failed.length ? <span style={{ color: 'var(--warn)' }}>{failed.length} failed {span}</span> : `Nothing failed ${span}`}>
+          {failed.length ? <div>{failed.map((it) => <DayRow key={it.key} it={it} />)}</div> : <p className="muted">If a post fails, it shows here with the reason.</p>}
+        </Fold>
+      </Folds>
+    </ClipPics>
   );
 }
 
-/** A video in the schedule: time, one icon per platform it goes to, the title. Opens it in the Library. */
-function Tile({ it, detailed, mini }: { it: Item; detailed?: boolean; mini?: boolean }) {
-  const states = it.posts.map((p) => ({ p, l: postLabel(p) }));
-  const failed = states.some((x) => x.p.status === 'failed');
-  const tip = states.map((x) => `${platformName[x.p.platform]}: ${x.l.text}${x.p.error ? ` — ${x.p.error}` : ''}`).join('\n');
+/** The small platform marks on a post: green tick look when it is out, red ring when it failed. */
+function Marks({ it }: { it: DayItem }) {
+  return (
+    <span className="sch-icons">
+      {it.posts.map((p) => (
+        <span key={p.id} className={`sch-ico ${p.platform === 'youtube' ? 'yt' : p.platform === 'instagram' ? 'ig' : ''}${p.status === 'failed' ? ' bad' : p.status === 'done' ? ' done' : ''}`} title={`${platformName[p.platform]}: ${postLabel(p).text}${p.error ? `, ${p.error}` : ''}`}>
+          <PlatformIcon id={p.platform} size={14} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Tile({ it }: { it: DayItem }) {
+  const cls = `sch-tile${isFailed(it) ? ' failed' : isOut(it) ? ' out' : ''}`;
   const body = (
     <>
-      <span className="sch-top">
-        <span className="sch-time">{fmtTime(it.at)}</span>
-        <span className="sch-icons">
-          {it.posts.map((p) => (
-            <span key={p.id} className={`sch-ico ${p.platform === 'youtube' ? 'yt' : p.platform === 'instagram' ? 'ig' : ''}${p.status === 'failed' ? ' bad' : p.status === 'done' ? ' done' : ''}`}>
-              <PlatformIcon id={p.platform} size={mini ? 12 : 14} />
-            </span>
-          ))}
-        </span>
-      </span>
+      <ClipPic id={it.libraryId} />
+      <span className="sch-top"><b className="num">{fmtTime(it.at)}</b><Marks it={it} /></span>
       <span className="sch-title">{it.title}</span>
-      {detailed ? (
-        <span className="sch-states">
-          {states.map((x) => <span key={x.p.id} className={`chip ${x.p.status === 'failed' ? 'chip-danger' : x.p.status === 'done' ? 'chip-ok' : ''}`}>{platformName[x.p.platform]} · {x.l.text}</span>)}
-          {states.find((x) => x.p.error) ? <span className="hint" style={{ color: 'var(--danger)' }}>{states.find((x) => x.p.error)!.p.error}</span> : null}
-        </span>
-      ) : null}
     </>
   );
-  const cls = `sch-tile${detailed ? ' big' : ''}${mini ? ' mini' : ''}${failed ? ' failed' : ''}`;
-  return it.libraryId
-    ? <Link href={`/library?clip=${it.libraryId}`} className={cls} title={tip}>{body}</Link>
-    : <div className={cls} title={tip}>{body}</div>;
+  return it.href ? <Link href={it.href} className={cls}>{body}</Link> : <div className={cls}>{body}</div>;
+}
+
+function DayRow({ it }: { it: DayItem }) {
+  const err = it.posts.find((p) => p.error);
+  const batch = it.posts[0]?.batchId;
+  return (
+    <div className="line">
+      <ClipPic id={it.libraryId} className="small" />
+      <div className="grow col" style={{ gap: 6 }}>
+        <span className="hint num">{fmtWhen(it.at)}</span>
+        <span style={{ fontWeight: 550 }}>{it.title}</span>
+        <span className="row wrap" style={{ gap: 6 }}>{it.posts.map((p) => <span key={p.id} className={`chip ${p.status === 'failed' ? 'chip-danger' : p.status === 'done' ? 'chip-ok' : ''}`}>{platformName[p.platform]}: {postLabel(p).text}</span>)}</span>
+        {err ? <span className="hint" style={{ color: 'var(--warn)' }}>{err.error}</span> : null}
+      </div>
+      <Link href={isFailed(it) && batch ? `/batches/${batch}` : it.href || `/batches/${batch}`} className="btn btn-ghost">{isFailed(it) ? 'Fix' : 'Open'}</Link>
+    </div>
+  );
 }
