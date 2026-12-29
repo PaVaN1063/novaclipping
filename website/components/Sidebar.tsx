@@ -1,143 +1,70 @@
 'use client';
 
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { MotionConfig, motion } from 'framer-motion';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
-import ThemeToggle from './ThemeToggle';
+import type { ReactNode } from 'react';
 import { AskProvider } from './Ask';
+import { IconCalendar, IconHome, IconLibrary, IconScissors, IconSettings, IconSpark, NovaMark } from './Icons';
 import Splash from './Splash';
-import { IconCalendar, IconGrid, IconLibrary, IconLogout, IconMenu, IconPanel, IconScissors, IconSettings, IconX, NovaMark } from './Icons';
+import ThemeToggle from './ThemeToggle';
 
-const IconScript = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z" /><path d="M14 3v5h5M8.5 12.5h7M8.5 16h4.5" />
-  </svg>
-);
-const IconTag = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9Z" /><circle cx="7.5" cy="7.5" r="1.5" />
-  </svg>
-);
-
-const IconSpark = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" />
-  </svg>
-);
-
-const IconMusic = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-  </svg>
-);
-
-const IconFilm = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" />
-  </svg>
-);
-
-const IconImage = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m21 16-5-5-9 9" />
-  </svg>
-);
-
-const links: { href: string; label: string; icon: ReactNode }[] = [
-  { href: '/dashboard', label: 'Dashboard', icon: <IconGrid /> },
+// Five places. "Create" holds Clips, Songs and Stories; "Library" also holds the pictures, characters and voices.
+const links: { href: string; label: string; icon: ReactNode; also?: string[] }[] = [
+  { href: '/dashboard', label: 'Home', icon: <IconHome />, also: ['/batches'] },
+  { href: '/studio', label: 'Create', icon: <IconScissors size={22} />, also: ['/songs', '/scripts'] },
   { href: '/nova-ai', label: 'Nova AI', icon: <IconSpark /> },
-  { href: '/studio', label: 'Studio', icon: <IconScissors /> },
-  { href: '/gallery', label: 'Gallery', icon: <IconImage /> },
-  { href: '/songs', label: 'Songs', icon: <IconMusic /> },
-  { href: '/library', label: 'Library', icon: <IconLibrary /> },
-  { href: '/schedule', label: 'Schedule', icon: <IconCalendar /> },
-  { href: '/scripts', label: 'Scripts', icon: <IconScript /> },
-  { href: '/settings', label: 'Settings', icon: <IconSettings /> },
+  { href: '/library', label: 'Library', icon: <IconLibrary size={22} />, also: ['/gallery'] },
+  { href: '/schedule', label: 'Schedule', icon: <IconCalendar size={22} /> },
 ];
 
-const KEY = 'nova-nav-collapsed';
+const under = (path: string, href: string) => path === href || path.startsWith(href + '/');
 
-// App frame: side menu (collapsible on desktop, a drawer on phones) + page.
-export default function AppShell({ user, children }: { user: string; children: ReactNode }) {
+function Links({ path, id }: { path: string; id: string }) {
+  return links.map((l) => {
+    const active = [l.href, ...(l.also || [])].some((h) => under(path, h));
+    return (
+      <Link key={l.href} href={l.href} className={`rail-link${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined}>
+        {active ? <motion.span layoutId={id} className="rail-pill" transition={{ type: 'spring', stiffness: 420, damping: 36 }} /> : null}
+        {l.icon}<span>{l.label}</span>
+      </Link>
+    );
+  });
+}
+
+// App frame: a slim menu on the left; on phones a small top bar and a menu bar at the bottom.
+export default function AppShell({ children }: { user?: string; children: ReactNode }) {
   const path = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
-  const [open, setOpen] = useState(false); // phone drawer
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => { try { setCollapsed(localStorage.getItem(KEY) === '1'); } catch {} }, []);
-  useEffect(() => { setOpen(false); }, [path]); // close the drawer after navigating
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
-
-  function flip() {
-    setCollapsed((c) => {
-      try { localStorage.setItem(KEY, c ? '0' : '1'); } catch {}
-      return !c;
-    });
-  }
-
-  async function logout() {
-    setBusy(true);
-    await fetch('/api/auth/logout', { method: 'POST' });
-    window.location.href = '/login';
-  }
-
+  const settings = under(path, '/settings');
   return (
     <MotionConfig reducedMotion="user">
-    <AskProvider>
-    <div className={`shell${collapsed ? ' nav-collapsed' : ''}${open ? ' nav-open' : ''}`}>
-      <Splash />
-      <header className="mobile-bar">
-        <button type="button" className="icon-btn" aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)}><IconMenu /></button>
-        <Link href="/" className="brand"><NovaMark size={22} /><span>Nova Clipping</span></Link>
-        <ThemeToggle />
-      </header>
+      <AskProvider>
+        <div className="shell">
+          <Splash />
+          <header className="topbar">
+            <Link href="/" aria-label="Nova Clipping website"><NovaMark size={34} /></Link>
+            <span className="row" style={{ gap: 2 }}>
+              <ThemeToggle />
+              <Link href="/settings" className="icon-btn" aria-label="Settings" aria-current={settings ? 'page' : undefined}><IconSettings size={22} /></Link>
+            </span>
+          </header>
 
-      <AnimatePresence>
-        {open ? (
-          <motion.div className="nav-scrim" onClick={() => setOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
-        ) : null}
-      </AnimatePresence>
-
-      <nav className="sidebar" aria-label="App">
-        <div className="side-top">
-          <Link href="/" className="brand"><NovaMark /><span className="nav-label">Nova Clipping</span></Link>
-          <button type="button" className="icon-btn side-collapse" onClick={flip} aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} data-tip={collapsed ? 'Expand' : 'Collapse'}><IconPanel /></button>
-          <button type="button" className="icon-btn side-close" onClick={() => setOpen(false)} aria-label="Close menu"><IconX /></button>
-        </div>
-
-        {links.map((l) => {
-          const active = path === l.href || path.startsWith(l.href + '/');
-          return (
-            <Link key={l.href} href={l.href} className={`nav-link${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined} data-tip={collapsed ? l.label : undefined}>
-              {active ? <motion.span layoutId="nav-active" className="nav-active" transition={{ type: 'spring', stiffness: 500, damping: 38 }} /> : null}
-              <span className="nav-ico">{l.icon}</span>
-              <span className="nav-label">{l.label}</span>
+          <nav className="rail" aria-label="Main menu">
+            <Link href="/" className="rail-link rail-logo" aria-label="Nova Clipping website"><NovaMark size={38} /></Link>
+            <Links path={path} id="rail-pill" />
+            <span className="rail-gap" />
+            <ThemeToggle withLabel />
+            <Link href="/settings" className={`rail-link${settings ? ' active' : ''}`} aria-current={settings ? 'page' : undefined}>
+              {settings ? <motion.span layoutId="rail-pill" className="rail-pill" transition={{ type: 'spring', stiffness: 420, damping: 36 }} /> : null}
+              <IconSettings size={22} /><span>Settings</span>
             </Link>
-          );
-        })}
+          </nav>
 
-        <div className="sidebar-foot">
-          <ThemeToggle withLabel />
-          <button type="button" className="nav-link" onClick={logout} disabled={busy} data-tip={collapsed ? 'Sign out' : undefined} style={{ border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', width: '100%' }}>
-            <span className="nav-ico"><IconLogout /></span>
-            <span className="nav-label">{busy ? 'Signing out…' : 'Sign out'}</span>
-          </button>
-          <div className="account nav-label">
-            <span className="muted" style={{ fontSize: 12 }}>Signed in as</span>
-            <span style={{ fontWeight: 500, color: 'var(--heading)' }}>{user}</span>
-          </div>
+          <main className="main">{children}</main>
+
+          <nav className="dock" aria-label="Main menu"><Links path={path} id="dock-pill" /></nav>
         </div>
-      </nav>
-
-      <main className="main">{children}</main>
-    </div>
-    </AskProvider>
+      </AskProvider>
     </MotionConfig>
   );
 }
