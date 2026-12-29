@@ -7,9 +7,9 @@ type Cat = 'games' | 'movies' | 'other';
 type Keyword = { id: string; category: Cat; name: string; terms: string; story: boolean; active: boolean; createdAt: string };
 
 const CATS: { key: Cat; label: string; empty: string; namePh: string; termsPh: string }[] = [
-  { key: 'games', label: 'Games', empty: 'No games yet.', namePh: 'Game, e.g. Hogwarts Legacy', termsPh: 'Focus words, e.g. boss fights, secrets, ending' },
-  { key: 'movies', label: 'Movies', empty: 'No movies yet. Movie ideas are reactions, breakdowns and theories — never re-uploaded scenes (copyright).', namePh: 'Movie or series, e.g. Avengers: Doomsday', termsPh: 'Focus words, e.g. trailer breakdown, theories' },
-  { key: 'other', label: 'Other', empty: 'Nothing here yet — add any topic (tech, cricket, anime…).', namePh: 'Topic, e.g. PS5 Pro tips', termsPh: 'Focus words' },
+  { key: 'games', label: 'Games', empty: 'No games yet.', namePh: 'Game, like Hogwarts Legacy', termsPh: 'Focus words, like boss fights, secrets, ending' },
+  { key: 'movies', label: 'Movies', empty: 'No movies yet. Movie ideas are reactions, breakdowns and theories, never re-uploaded scenes.', namePh: 'Movie or series, like Avengers: Doomsday', termsPh: 'Focus words, like trailer breakdown, theories' },
+  { key: 'other', label: 'Other', empty: 'Nothing here yet. Add any topic: tech, cricket, anime.', namePh: 'Topic, like PS5 Pro tips', termsPh: 'Focus words' },
 ];
 
 async function call(body: Record<string, unknown>) {
@@ -55,23 +55,14 @@ export default function KeywordsApp() {
 
   return (
     <>
-      <div className="page-head">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h1 className="display">Keywords</h1>
-          <p className="muted">The games, movies and topics Nova researches for clip ideas. Each idea run looks at 2 of the switched-on ones, taking turns, so every keyword gets covered across the day without using up your YouTube quota.</p>
-        </div>
-        <span className="chip chip-accent">{active} on</span>
-      </div>
-
-      <div className="kw-tabs" role="tablist">
+      <p className="hint">The games, movies and topics Nova searches for. It takes 2 at a time, in turns. {active} on now.</p>
+      <div className="st-tabs" role="tablist" aria-label="Kind of topic">
         {CATS.map((x) => (
-          <button key={x.key} type="button" role="tab" aria-selected={cat === x.key} className="st-proj" aria-pressed={cat === x.key} onClick={() => { setCat(x.key); setEdit(null); }}>
-            {x.label} <span className="n">{(list || []).filter((k) => k.category === x.key).length}</span>
-          </button>
+          <button key={x.key} type="button" role="tab" aria-selected={cat === x.key} onClick={() => { setCat(x.key); setEdit(null); }}>{x.label} <span className="count">{(list || []).filter((k) => k.category === x.key).length}</span></button>
         ))}
       </div>
 
-      <section className="card" style={{ gap: 12 }}>
+      <div className="col">
         <div className="kw-form">
           <input className="input" placeholder={c.namePh} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
           <input className="input" placeholder={c.termsPh} value={terms} maxLength={200} onChange={(e) => setTerms(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
@@ -104,23 +95,23 @@ export default function KeywordsApp() {
               </div>
             ) : (
               <div key={k.id} className={`kw-row${k.active ? '' : ' off'}`}>
-                <input type="checkbox" checked={k.active} aria-label={`Research ${k.name}`} title={k.active ? 'On — researched for ideas' : 'Off'}
+                <input type="checkbox" checked={k.active} aria-label={`Research ${k.name}`} title={k.active ? 'On' : 'Off'}
                   onChange={(e) => run({ action: 'update', id: k.id, active: e.target.checked })} />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span className="kw-name">{k.name}{k.story ? <span className="kw-tag">Story mode</span> : null}</span>
                   {k.terms ? <span className="kw-terms">{k.terms}</span> : null}
                 </div>
                 <div className="kw-acts">
-                  <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => setEdit({ ...k })}>Edit</button>
-                  <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }}
+                  <button type="button" className="btn btn-ghost" onClick={() => setEdit({ ...k })}>Edit</button>
+                  <button type="button" className="btn btn-ghost"
                     onClick={async () => (await ask({ title: `Remove “${k.name}”?`, ok: 'Remove', danger: true })) && run({ action: 'delete', id: k.id }, `Removed “${k.name}”.`)}>Delete</button>
                 </div>
               </div>
             ))}
           </div>
         )}
-        <span className="hint">Tick = researched. Story mode adds ideas from cutscenes, endings and lore (“what you missed”), not only gameplay moments.</span>
-      </section>
+        <span className="hint">Ticked topics are searched. Story mode also looks at cutscenes, endings and hidden details.</span>
+      </div>
     </>
   );
 }

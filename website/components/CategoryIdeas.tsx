@@ -37,19 +37,19 @@ export default function CategoryIdeas() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <p className="hint" style={{ margin: 0 }}>New kinds of videos to start — not only gaming and not only YouTube. Fresh ideas every morning from what’s trending everywhere.</p>
-        <button type="button" className="btn btn-primary" disabled={!d || d.running} onClick={() => act({ action: 'run' }, 'run')}>{d?.running ? 'Thinking…' : '✨ Suggest new categories'}</button>
+        <p className="hint" style={{ margin: 0 }}>Fresh ideas every morning from what is trending, not only gaming.</p>
+        <button type="button" className="btn btn-ghost" disabled={!d || d.running} onClick={() => act({ action: 'run' }, 'run')}>{d?.running ? 'Thinking…' : 'Find ideas'}</button>
       </div>
       {err ? <p className="error">{err}</p> : null}
       {d?.error && !d.running ? <p className="error">Last try failed: {d.error}</p> : null}
-      {!d ? <p className="muted">Loading…</p> : !d.runs.length ? <p className="muted">No suggestions yet — they come after 9 AM, or press “Suggest new categories”.</p> : d.runs.slice(0, 5).map((run, ri) => (
-        <details key={run.id} open={ri === 0} className="card" style={{ gap: 10 }}>
-          <summary style={{ cursor: 'pointer' }}><strong>{when(run.createdAt)}</strong> <span className="muted">· {run.ideas.length} categories{run.by ? ` · ${run.by}` : ''}</span></summary>
+      {!d ? <p className="muted">Loading…</p> : !d.runs.length ? <p className="muted">No ideas yet. They come after 9 AM, or press “Find ideas”.</p> : d.runs.slice(0, 5).map((run, ri) => (
+        <details key={run.id} open={ri === 0} className="idea-run">
+          <summary style={{ cursor: 'pointer' }}>{when(run.createdAt)}, <span className="muted">{run.ideas.length} ideas</span></summary>
           <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', marginTop: 10 }}>
             {run.ideas.map((c) => (
-              <article key={c.id} className="card" style={{ gap: 8, background: 'var(--surface-2)' }}>
+              <article key={c.id} className="draft">
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                  <strong style={{ fontSize: 16 }}>{c.emoji} {c.name}</strong>
+                  <strong style={{ fontSize: 16 }}>{c.name}</strong>
                   <span className={`chip ${tone(c.score)}`} title="Chance it grows">{c.score}%</span>
                 </div>
                 <span style={{ fontSize: 14 }}>{c.why}</span>
@@ -57,10 +57,10 @@ export default function CategoryIdeas() {
                 <span style={{ fontSize: 14 }}><b>Make it:</b> {c.make}</span>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span className="hint">Example videos</span>
-                  {c.examples.map((x) => <span key={x} style={{ fontSize: 13 }}>▶ {x}</span>)}
+                  {c.examples.map((x) => <span key={x} style={{ fontSize: 13 }}>{x}</span>)}
                 </div>
-                <div className="sg-actions">
-                  <button type="button" className="btn btn-ghost" disabled={c.added || !!busy} onClick={() => act({ action: 'add', id: c.id }, c.id)}>{c.added ? '✓ In Topics' : busy === c.id ? 'Adding…' : '+ Add to Topics'}</button>
+                <div className="row wrap">
+                  <button type="button" className="btn btn-ghost" disabled={c.added || !!busy} onClick={() => act({ action: 'add', id: c.id }, c.id)}>{c.added ? 'In your topics' : busy === c.id ? 'Adding…' : 'Add to topics'}</button>
                   <button type="button" className="btn btn-ghost" disabled={!!busy} onClick={() => act({ action: 'dismiss', id: c.id }, c.id + 'x')}>Not for me</button>
                 </div>
               </article>
