@@ -525,6 +525,13 @@ export async function runStudio() {
           c.statusAt = iso;
           c.postedAt = iso;
           c.postedTo = Array.from(new Set(posts.map((p) => p.platform)));
+        } else if (posts.some((p) => p.status === 'done') && posts.every((p) => p.status === 'done' || (p.status === 'failed' && now - Date.parse(p.updatedAt) > DAY))) {
+          // Out on one platform, given up on another for a day: it is posted, on the platforms that took it.
+          const ok = posts.filter((p) => p.status === 'done');
+          c.status = 'posted';
+          c.statusAt = iso;
+          c.postedAt = ok.map((p) => p.updatedAt).sort().pop() || iso;
+          c.postedTo = Array.from(new Set(ok.map((p) => p.platform)));
         }
       }
       // Not posted within 7 days: on hold (kept, never auto-deleted).
@@ -534,7 +541,10 @@ export async function runStudio() {
         c.statusAt = iso;
       }
       // Posted more than 7 days ago (lyric clips: right after posting): delete the files, keep the record.
-      if (c.status === 'posted' && c.postedAt && now - Date.parse(c.postedAt) > (c.song ? 0 : 7 * DAY)) {
+      // Missing on one platform: keep the files 7 more days, so that post can still be tried again.
+      const partly = c.status === 'posted' && !!c.postClipId && d.posts.some((p) => p.clipId === c.postClipId && p.status === 'failed');
+      const since = partly ? c.statusAt || c.postedAt : c.postedAt;
+      if (c.status === 'posted' && since && now - Date.parse(since) > (c.song && !partly ? 0 : 7 * DAY)) {
         if (c.file) removeFiles.push(c.file, c.file.replace(/(\.[^.]+)?$/, '.nonarr$1')); // + the narrator's untouched copy
         if (c.preview && c.preview !== c.file) removeFiles.push(c.preview);
         c.file = null;

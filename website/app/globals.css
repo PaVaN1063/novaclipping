@@ -675,6 +675,7 @@ a.ins-stat:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0
 .pic.tiny { width: 40px; flex: none; border-radius: 8px; }
 .pic.small { width: 64px; flex: none; border-radius: 11px; }
 .today-card { padding: 26px 30px 22px; gap: 0; }
+.today-card .empty { margin-top: 16px; }
 .today-line { position: relative; height: 192px; margin-top: 12px; container-type: inline-size; }
 .today-track { position: absolute; left: 0; right: 0; bottom: 34px; height: 4px; border-radius: 4px; background: var(--border); }
 .today-track.past { right: auto; background: var(--accent); }
@@ -694,7 +695,7 @@ a.ins-stat:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0
 
 /* ---------- Schedule: day / week / month ---------- */
 .week { overflow-x: auto; padding: 22px; }
-.week-grid { display: grid; grid-template-columns: repeat(7, minmax(128px, 1fr)); gap: 14px; min-height: 300px; }
+.week-grid { display: grid; grid-template-columns: repeat(7, minmax(104px, 1fr)); gap: 12px; min-height: 300px; }
 .day { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .day-head { display: flex; gap: 8px; align-items: center; padding: 0 4px; min-height: 30px; color: var(--muted); text-decoration: none; }
 .day-head:hover { color: var(--text); }
