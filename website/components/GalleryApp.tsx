@@ -1,8 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAsk } from './Ask';
+import { Fold, Folds } from './Accordion';
 import FacelessCharacters from './FacelessCharacters';
+import { LibraryTabs } from './PageTabs';
 import VoicesTab from './VoicesTab';
 
 type Item = { id: string; kind: 'photos' | 'videos'; name: string; size: number; at: string };
@@ -53,9 +55,10 @@ const readFile = (f: File) => new Promise<string>((ok, no) => { const r = new Fi
 export default function GalleryApp() {
   const ask = useAsk();
   const [d, setD] = useState<Data | null>(null);
-  const [tab, setTab] = useState<'photos' | 'videos' | 'faceless' | 'voices'>('videos');
+  const [tab, setTab] = useState<'photos' | 'videos'>('videos');
+  const [page, setPage] = useState<'characters' | 'pictures' | 'voices'>('characters');
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get('tab'); if (t === 'pictures' || t === 'voices') setPage(t); }, []);
   const [enabled, setEnabled] = useState<boolean | null>(null); // the switch, until you press Save
-  const [mouth, setMouth] = useState<{ id: string; x: number; y: number; w: number } | null>(null); // mouth being marked
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -82,7 +85,7 @@ export default function GalleryApp() {
   }
 
   async function del(it: Item) {
-    if (!(await ask({ title: 'Delete this file?', text: 'It is removed from the Gallery. Clips already made keep it.', ok: 'Delete' }))) return;
+    if (!(await ask({ title: 'Delete this file?', text: 'Clips already made keep it.', ok: 'Delete' }))) return;
     setBusy(true);
     try { await call('/api/gallery', { action: 'delete', kind: it.kind, id: it.id }); setMsg('Deleted.'); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
@@ -93,100 +96,56 @@ export default function GalleryApp() {
     try { await call('/api/gallery', { action: 'settings', enabled }); setMsg('Saved.'); setErr(''); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
-  async function saveMouth(clear = false) {
-    if (!mouth) return;
-    setBusy(true);
-    try { await call('/api/gallery', { action: 'mouth', id: mouth.id, mouth: clear ? null : { x: mouth.x, y: mouth.y, w: mouth.w } }); setMsg(clear ? 'Mouth removed.' : 'Mouth saved. The gamer talks with the narrator on clips that have one.'); setMouth(null); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
-  }
-
-  function tapPicture(ev: ReactMouseEvent<HTMLDivElement>) {
-    const r = ev.currentTarget.getBoundingClientRect();
-    setMouth((m) => (m ? { ...m, x: Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) } : m));
-  }
-
   const dirty = !!d && enabled !== null && enabled !== d.settings.enabled;
-  const items = d && (tab === 'photos' || tab === 'videos') ? (tab === 'photos' ? d.photos : d.videos) : [];
+  const items = d ? (tab === 'photos' ? d.photos : d.videos) : [];
+
+  function go(p: 'characters' | 'pictures' | 'voices') {
+    setPage(p); setErr(''); setMsg('');
+    window.history.replaceState(null, '', p === 'characters' ? '/gallery' : `/gallery?tab=${p}`);
+  }
 
   return (
     <>
-      <div className="page-head">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h1 className="display">Gallery</h1>
-          <p className="muted">Nova Videos: your face cam video for montages. Faceless: the characters of your animated story series. Voices: the recordings for voice cloning.</p>
-        </div>
-      </div>
+      <header className="page-head"><h1>Library</h1></header>
+      <LibraryTabs at={page} onPick={(t) => { if (t === 'clips' || t === 'sources') return false; go(t); return true; }} />
 
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
-      {msg ? <div className="banner" role="status">{msg}</div> : null}
+      {msg ? <div className="banner banner-ok" role="status">{msg}</div> : null}
 
-      {enabled !== null && (tab === 'photos' || tab === 'videos') ? (
-        <section className="card">
-          <div className="sg-settings">
-            <div className="sg-setting">
-              <span className="sg-label">Nova face cam on montages</span>
-              <button type="button" role="switch" className="sg-switch" aria-checked={enabled} disabled={busy} onClick={() => setEnabled(!enabled)}>
-                {enabled ? 'On — the Nova face cam covers the top, gameplay below' : 'Off — montages only get the watermark'}
-                <span className="knob" aria-hidden />
-              </button>
-              <span className="hint">Each new montage from your Drive “My game” folder gets your Nova video on top (several videos take turns). Photos are only used when there is no video. Older montages stay as they are.</span>
+      {page === 'characters' ? <FacelessCharacters /> : page === 'voices' ? <VoicesTab /> : (
+        <>
+          <section className="card">
+            <div className="row wrap" style={{ justifyContent: 'space-between' }}>
+              <div className="st-tabs" role="tablist" aria-label="Face cam files">
+                <button type="button" role="tab" aria-selected={tab === 'videos'} onClick={() => setTab('videos')}>Face cam videos <span className="count">{d?.videos.length ?? 0}</span></button>
+                <button type="button" role="tab" aria-selected={tab === 'photos'} onClick={() => setTab('photos')}>Pictures <span className="count">{d?.photos.length ?? 0}</span></button>
+              </div>
+              <label className="btn btn-primary" style={busy ? { opacity: 0.6 } : undefined}>{busy ? 'Uploading…' : tab === 'photos' ? 'Add pictures' : 'Add a video'}
+                <input ref={input} type="file" className="sr-only" multiple disabled={busy} accept={tab === 'photos' ? 'image/*' : 'video/mp4,video/webm,video/quicktime'} onChange={(e) => void upload(e.target.files)} />
+              </label>
             </div>
-          </div>
-          <div className="sg-actions">
-            <button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={save}>Save</button>
-            {dirty ? <span className="hint">You have changes that are not saved yet.</span> : null}
-          </div>
-        </section>
-      ) : null}
-
-      <section className="card">
-        <div className="gal-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'videos'} className={`btn ${tab === 'videos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('videos')}>📁 Nova Videos{d ? ` (${d.videos.length})` : ''}</button>
-          <button type="button" role="tab" aria-selected={tab === 'photos'} className={`btn ${tab === 'photos' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('photos')}>📁 Nova Images{d ? ` (${d.photos.length})` : ''}</button>
-          <button type="button" role="tab" aria-selected={tab === 'faceless'} className={`btn ${tab === 'faceless' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('faceless')}>🎭 Faceless</button>
-          <button type="button" role="tab" aria-selected={tab === 'voices'} className={`btn ${tab === 'voices' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab('voices')}>🎙️ Voices</button>
-        </div>
-        {tab === 'faceless' ? <FacelessCharacters /> : tab === 'voices' ? <VoicesTab /> : <>
-        <p className="hint">
-          {tab === 'photos'
-            ? 'Backup pictures: only used when there is no Nova video. They show still (the moving-mouth lip-sync is off for now).'
-            : 'Your face cam video, up to 60 MB (MP4, WebM or MOV). It plays looped (muted) on top of every montage while the narrator talks. Several videos take turns.'}
-        </p>
-        <div className="sg-actions">
-          <label className="btn btn-primary" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
-            {busy ? 'Uploading…' : tab === 'photos' ? 'Add photos' : 'Add videos'}
-            <input ref={input} type="file" hidden multiple disabled={busy} accept={tab === 'photos' ? 'image/*' : 'video/mp4,video/webm,video/quicktime'} onChange={(e) => void upload(e.target.files)} />
-          </label>
-        </div>
-        {mouth ? (
-          <div className="gal-mouth">
-            <b>Tap her mouth</b>
-            <span className="hint">Tap the middle of her mouth, then make the box a little bigger than her lips with the slider.</span>
-            <div className="gal-mouth-pic" onClick={tapPicture}>
-              <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(mouth.id)}`} alt="Tap her mouth" />
-              <span className="gal-mouth-box" style={{ left: `${(mouth.x - mouth.w / 2) * 100}%`, top: `${mouth.y * 100}%`, width: `${mouth.w * 100}%`, aspectRatio: '5 / 3', transform: 'translateY(-50%)' }} />
+            <p className="hint">{tab === 'photos' ? 'Backup pictures, used only when there is no face cam video.' : 'This plays on top of every montage while the narrator talks. Several videos take turns. MP4, WebM or MOV, up to 60 MB.'}</p>
+            {d && !items.length ? <div className="empty"><p>Nothing here yet.</p></div> : null}
+            <div className="gal-grid">
+              {items.map((it) => (
+                <figure key={it.id} className="gal-item">
+                  {it.kind === 'photos' ? <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(it.id)}`} alt={it.name} loading="lazy" /> : <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(it.id)}`} controls preload="metadata" playsInline />}
+                  <figcaption className="row" style={{ justifyContent: 'space-between' }}><span className="hint truncate">{it.name}</span><button type="button" className="btn btn-text" disabled={busy} onClick={() => del(it)}>Delete</button></figcaption>
+                </figure>
+              ))}
             </div>
-            <input type="range" min={4} max={30} step={1} value={Math.round(mouth.w * 100)} onChange={(e) => setMouth({ ...mouth, w: Number(e.target.value) / 100 })} style={{ width: '100%' }} />
-            <div className="sg-actions">
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => saveMouth()}>Save mouth</button>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => saveMouth(true)}>Remove mouth</button>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setMouth(null)}>Cancel</button>
-            </div>
-          </div>
-        ) : null}
-        {d && !items.length ? <p className="muted">Nothing here yet.</p> : null}
-        <div className="gal-grid">
-          {items.map((it) => (
-            <figure key={it.id} className="gal-item">
-              {it.kind === 'photos'
-                ? <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(it.id)}`} alt={it.name} loading="lazy" />
-                : <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(it.id)}`} controls preload="metadata" playsInline />}
-              <figcaption className="hint">{it.name}</figcaption>
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => del(it)}>Delete</button>
-            </figure>
-          ))}
-        </div>
-        </>}
-      </section>
+          </section>
+          <Folds>
+            <Fold id="gal-face" title="Face cam on montages" meta={enabled === null ? 'Loading…' : enabled ? 'On' : 'Off'}>
+              <label className="switch-row">
+                <span className="grow">Show the face cam on top of new montages<span className="hint">For montages from your Drive “My game” folder. Older montages stay as they are.</span></span>
+                <span className="ai-switch"><input type="checkbox" role="switch" aria-label="Face cam on montages" checked={!!enabled} disabled={busy || enabled === null} onChange={(e) => setEnabled(e.target.checked)} /><span className="ai-switch-ui" aria-hidden="true" /></span>
+              </label>
+              {dirty ? <button type="button" className="btn btn-primary" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={save}>Save</button> : null}
+            </Fold>
+          </Folds>
+        </>
+      )}
     </>
   );
 }
