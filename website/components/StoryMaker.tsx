@@ -201,7 +201,7 @@ export default function StoryMaker() {
         {m.error && !m.doing ? <div className="banner banner-warn" role="alert"><span className="grow">That did not work: {m.error}</span></div> : null}
         {step === 'idea' ? (
           <section className="card">
-            {m.doing ? <Busy text="Nova is thinking about your idea and who plays in it. New characters are drawn at the same time." /> : (
+            {m.doing ? <Busy text="Nova is working out your idea and who plays in it. It can take a minute or two. You can leave this page." /> : (
               <div className="row wrap"><p className="grow">Nova could not finish this idea.</p><button type="button" className="btn btn-primary" disabled={busy} onClick={() => act({ action: 'idea', note: '' })}>Try again</button><button type="button" className="btn btn-text" onClick={() => remove(m)}>Delete</button></div>
             )}
           </section>
@@ -278,7 +278,7 @@ export default function StoryMaker() {
     if (m.doing === 'story' || !s) {
       return (
         <section className="card">
-          {m.doing ? <Busy text="Nova is writing the story. It takes about a minute." /> : <div className="row wrap"><p className="grow">The story is not written yet.</p><button type="button" className="btn btn-primary" disabled={busy} onClick={() => act({ action: 'story-retry' })}>Write the story</button></div>}
+          {m.doing ? <Busy text="Nova is writing the story and checking the ending. It can take a few minutes. You can leave this page." /> : <div className="row wrap"><p className="grow">The story is not written yet.</p><button type="button" className="btn btn-primary" disabled={busy} onClick={() => act({ action: 'story-retry' })}>Write the story</button></div>}
         </section>
       );
     }

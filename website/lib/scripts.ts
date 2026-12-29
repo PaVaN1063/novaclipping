@@ -329,7 +329,7 @@ The first line is the insult and must hook in 2 seconds.`;
   for (let i = 0; i < 3; i++) {
     const again = best ? `\n\nYour last version was:\n${best.data.lines.map((l) => `${l.speaker} (${l.emotion}): ${l.text}`).join('\n')}\nFix these problems and write the whole episode again:\n${best.bad.map((b) => `- ${b}`).join('\n')}` : '';
     let r: { data: Draft; by: string | null };
-    try { r = await askJson<Draft>(db, prompt + again, writeSchema, { timeoutMs: 60_000 }); } catch (e) { if (best) break; throw e; }
+    try { r = await askJson<Draft>(db, prompt + again, writeSchema, { timeoutMs: 40_000 }); } catch (e) { if (best) break; throw e; }
     const bad = endingProblems(r.data, own ? '' : reveal[0]);
     if (!best || bad.length < best.bad.length) best = { ...r, bad };
     if (!bad.length) break;
@@ -349,7 +349,7 @@ Read it like a viewer who sees it once. Fix everything that is unclear, illogica
 - The one who laughed loudest is shocked in 1–5 words, then the person who knows Leo says who he is, plainly and proudly ("He owns this building, ma'am. Every floor.").
 - Leo's last line is the last line: under 8 words, calm, and it turns the first insult around.
 - People talk like real people: short, natural English. No speeches, no apologies as a speech, no moral.
-Keep the same characters' exact names, 7–9 lines, at most 12 words per line, one-word emotions. Return the whole episode; plan = one sentence on what you changed.`, writeSchema, { timeoutMs: 60_000 }).catch(() => null);
+Keep the same characters' exact names, 7–9 lines, at most 12 words per line, one-word emotions. Return the whole episode; plan = one sentence on what you changed.`, writeSchema, { timeoutMs: 40_000 }).catch(() => null);
   if (edited && edited.data.lines?.length >= 6 && endingProblems(edited.data, own ? '' : reveal[0]).length <= best!.bad.length) return { data: { ...edited.data, title: edited.data.title || d.title }, by: edited.by };
   return { data: d, by: best!.by };
 }

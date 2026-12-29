@@ -47,6 +47,11 @@ function parseJson(text: string): unknown {
 
 type Part = { text: string } | { file_data: { mime_type: string; file_uri: string } };
 
+// A model that was busy, slow or retired is skipped for a while, so the next question does not wait for it again.
+const resting = new Map<string, number>();
+const rest = (model: string, minutes: number) => { resting.set(model, Date.now() + minutes * 60_000); };
+const awake = (models: string[]) => { const up = models.filter((m) => (resting.get(m) || 0) < Date.now()); return up.length ? up : models; };
+
 /** One JSON answer. `video` (a Gemini file) is only used by Gemini; Groq gets the text alone. */
 export async function askJson<T>(db: Db, prompt: string, schema: object, opts: { video?: { uri: string; mimeType: string } | null; groqPrompt?: string; timeoutMs?: number; prefer?: 'groq' } = {}): Promise<{ data: T; by: string }> {
   // prefer: 'groq' = ask Groq first (keeps work off the Gemini free quota the clipping needs), Gemini only if Groq fails
@@ -59,7 +64,7 @@ export async function askJson<T>(db: Db, prompt: string, schema: object, opts: {
   if (key) {
     const own = db.secrets.gemini.model?.trim();
     const models = own ? [own, ...GEMINI_MODELS.filter((m) => m !== own)] : GEMINI_MODELS;
-    for (const model of models) {
+    for (const model of awake(models)) {
       try {
         const parts: Part[] = opts.video ? [{ file_data: { mime_type: opts.video.mimeType, file_uri: opts.video.uri } }, { text: prompt }] : [{ text: prompt }];
         const r = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
@@ -70,6 +75,7 @@ export async function askJson<T>(db: Db, prompt: string, schema: object, opts: {
         });
         if (!r.ok) {
           errors.push(`Gemini ${model}: ${r.status}`);
+          if (r.status === 404 || r.status === 429 || r.status >= 500) rest(model, r.status === 404 ? 360 : 4);
           continue; // busy (503/429), retired (404) …: next model
         }
         const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
@@ -78,6 +84,7 @@ export async function askJson<T>(db: Db, prompt: string, schema: object, opts: {
         return { data: parseJson(text) as T, by: `Gemini ${model}` };
       } catch (e) {
         errors.push(`Gemini ${model}: ${e instanceof Error ? e.message : String(e)}`);
+        if (e instanceof Error && e.name === 'TimeoutError') rest(model, 4);
       }
     }
   }

@@ -148,7 +148,7 @@ export async function inventCharacter(idea: string, group: 'main' | 'npc' | 'bac
     place
       ? `Design a place for a family-friendly 3D animated story.\nThe creator wants: ${want}\nname: 2–3 words. role: one short line on what happens there. look: the full setting with time of day, light and 3–5 clear details, under 280 characters, no people, no signs or text. voice: "none".\nNames already used: ${all.filter((c) => c.group === 'background').map((c) => c.name).join(', ') || 'none'}`
       : `Design an original character for a family-friendly 3D animated story series (Pixar-like style, Western setting, English names).\nThe creator wants: ${want}\n${story ? `The story: ${story}\n` : ''}name: a good, easy to remember name that fits (first name, or a title like "Mrs. Vale"). role: one short line on who they are in the stories. look: age, face, hair, clothes, shoes, one memorable detail and their usual expression, under 320 characters. voice: female or male.\nNever a real person, a brand or a known cartoon character.\nNames already used: ${all.filter((c) => c.group !== 'background').map((c) => c.name).join(', ')}`,
-    { type: 'OBJECT', properties: { name: { type: 'STRING' }, role: { type: 'STRING' }, look: { type: 'STRING' }, voice: { type: 'STRING' } }, required: ['name', 'role', 'look', 'voice'] }, { timeoutMs: 60_000 });
+    { type: 'OBJECT', properties: { name: { type: 'STRING' }, role: { type: 'STRING' }, look: { type: 'STRING' }, voice: { type: 'STRING' } }, required: ['name', 'role', 'look', 'voice'] }, { timeoutMs: 30_000 });
   const base = text(data.name, 34) || (place ? 'New place' : 'New character');
   let name = base;
   for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${base} ${k}`;
