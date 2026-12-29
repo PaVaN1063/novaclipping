@@ -7,6 +7,7 @@
 **/inbox/
 **/output/
 **/uploads/
+!website/app/api/uploads/
 **/.cache/
 **/node_modules/
 **/.next/

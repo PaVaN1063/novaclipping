@@ -53,27 +53,19 @@ export default function AutopilotSettings(p: Props) {
   }
 
   return (
-    <section className="card" style={{ gap: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 220 }}>
-          <h2 style={{ fontSize: 18 }}>Autopilot</h2>
-          <span className="muted" style={{ fontSize: 14 }}>
-            Drop videos into the inbox folder and walk away. Nova picks them up, the AI writes and scores each one, and the best clips get the earliest slots.
-          </span>
-        </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' }}>
-          <span style={{ fontWeight: 600, color: 'var(--heading)' }}>{enabled ? 'On' : 'Off'}</span>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={{ width: 22, height: 22, accentColor: 'var(--accent)' }} />
-        </label>
-      </div>
+    <div className="col set-panel">
+      <label className="switch-row">
+        <span className="grow">Watch the inbox folder<span className="hint">New files are named, scored and scheduled without asking you</span></span>
+        <span className="ai-switch"><input type="checkbox" role="switch" aria-label="Watch the inbox folder" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><span className="ai-switch-ui" aria-hidden="true" /></span>
+      </label>
 
       <div className="field">
         <span>Inbox folder</span>
         <code className="notice" style={{ fontSize: 13, wordBreak: 'break-all' }}>{p.inbox}</code>
-        <span className="hint">Copy or save finished clips here (later, the Studio clipping tool will drop its clips here by itself). Originals are moved to the “done” folder inside it.</span>
+        <span className="hint">Save finished clips here. Originals are moved to the “done” folder inside it.</span>
       </div>
 
-      {!p.aiReady ? <p className="error" style={{ fontSize: 14 }}>Add your Gemini key above — without it, Autopilot uses file names as titles and can’t rank clips.</p> : null}
+      {!p.aiReady ? <p className="error" style={{ fontSize: 14 }}>Add your Gemini key first. Without it, Nova uses file names as titles and can’t rank clips.</p> : null}
 
       <div className="field">
         <span>Post to</span>
@@ -88,7 +80,7 @@ export default function AutopilotSettings(p: Props) {
 
       <div className="field">
         <span>When</span>
-        <div className="seg" role="radiogroup" aria-label="Autopilot posting">
+        <div className="seg" role="radiogroup" aria-label="Posting from the inbox">
           <button type="button" role="radio" aria-checked={mode === 'draft'} onClick={() => setMode('draft')}>Save as drafts</button>
           <button type="button" role="radio" aria-checked={mode === 'schedule'} onClick={() => setMode('schedule')}>Schedule automatically</button>
         </div>
@@ -108,16 +100,16 @@ export default function AutopilotSettings(p: Props) {
 
       <label className="field">
         <span>Extra text under every description (optional)</span>
-        <textarea className="textarea" rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="e.g. Follow @theclipdose.official for daily clips" />
+        <textarea className="textarea" rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Follow @theclipdose.official for daily clips" />
       </label>
 
-      <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44 }}>
-        <span className="body" style={{ fontSize: 14 }}>Delete Nova’s copy of a video once it’s posted everywhere (saves disk space — recommended on a server)</span>
-        <input type="checkbox" checked={del} onChange={(e) => setDel(e.target.checked)} style={{ width: 22, height: 22, accentColor: 'var(--accent)', flex: 'none' }} />
+      <label className="switch-row">
+        <span className="grow">Delete videos after they are posted everywhere<span className="hint">Saves space on the server</span></span>
+        <span className="ai-switch"><input type="checkbox" role="switch" aria-label="Delete videos after posting" checked={del} onChange={(e) => setDel(e.target.checked)} /><span className="ai-switch-ui" aria-hidden="true" /></span>
       </label>
 
       {msg ? <p className={msg.ok ? 'hint' : 'error'} role="status" style={msg.ok ? { color: 'var(--ok)' } : undefined}>{msg.text}</p> : null}
-      <div><button type="button" className="btn btn-primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save Autopilot'}</button></div>
-    </section>
+      <div><button type="button" className="btn btn-primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
+    </div>
   );
 }

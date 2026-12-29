@@ -32,7 +32,7 @@ export default function NarrationSettings() {
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; audio?: string };
     setTesting(false);
     if (!j.ok || !j.audio) { setMsg({ ok: false, text: j.error || 'Could not make the sample.' }); return; }
-    const label = `${v?.voices.find((x) => x.id === s.voice)?.label || s.voice} · ${v?.styles.find((x) => x.id === s.style)?.label || s.style}`;
+    const label = `${v?.voices.find((x) => x.id === s.voice)?.label || s.voice}, ${v?.styles.find((x) => x.id === s.style)?.label || s.style}`;
     setAudio({ src: j.audio, label });
     try { await new Audio(j.audio).play(); } catch {}
   }
@@ -60,27 +60,26 @@ export default function NarrationSettings() {
     const r = await fetch(`/api/library/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'narrate', style: redo[id] || 'auto' }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     setBusy(false);
-    setMsg(j.ok ? { ok: true, text: 'Narrating it again — about a minute.' } : { ok: false, text: j.error || 'Could not start.' });
+    setMsg(j.ok ? { ok: true, text: 'Narrating it again. It takes about a minute.' } : { ok: false, text: j.error || 'Could not start.' });
     load();
   }
 
-  if (!v || !s) return <section className="card"><p className="muted">Loading…</p></section>;
+  if (!v || !s) return <div className="col set-panel"><p className="muted">Loading…</p></div>;
   const styleAbout = v.styles.find((x) => x.id === s.style)?.about;
 
   return (
-    <section className="card" style={{ gap: 14 }}>
+    <div className="col set-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 220 }}>
-          <h2 style={{ fontSize: 18 }}>AI narrator (girl voice + captions)</h2>
           <span className="muted" style={{ fontSize: 14 }}>
             For gameplay with no talking (Minecraft, no-commentary runs): Gemini watches the clip, writes a voice-over in your style, reads it in a young female voice over the game sound, and adds word-by-word highlighted captions.
           </span>
         </div>
         <span className={`chip ${s.when === 'off' ? '' : 'chip-ok'}`}>{s.when === 'off' ? 'Off' : s.when === 'always' ? 'Every clip' : 'Silent clips'}</span>
       </div>
-      {!v.gemini ? <p className="error">Add your Gemini key (Settings → AI) — the narrator uses Gemini.</p> : null}
+      {!v.gemini ? <p className="error">Add your Gemini key under AI writer. The narrator uses Gemini.</p> : null}
 
-      <div className="plan-settings">
+      <div className="form-grid">
         <label className="field"><span>Add a narrator to</span>
           <select className="select" value={s.when} onChange={(e) => setS({ ...s, when: e.target.value as Settings['when'] })}>
             <option value="silent">Silent clips only (no talking)</option>
@@ -105,11 +104,11 @@ export default function NarrationSettings() {
         </label>
         <label className="field"><span>Captions</span>
           <select className="select" value={s.captions ? 'on' : 'off'} onChange={(e) => setS({ ...s, captions: e.target.value === 'on' })}>
-            <option value="on">On — highlight each word</option><option value="off">Off</option>
+            <option value="on">On, highlight each word</option><option value="off">Off</option>
           </select>
         </label>
         <div style={{ display: 'flex', alignItems: 'end', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-ghost" disabled={testing || !v.gemini} onClick={testVoice} title="Hear the selected voice and style">{testing ? 'Making sample…' : '▶ Test voice'}</button>
+          <button type="button" className="btn btn-ghost" disabled={testing || !v.gemini} onClick={testVoice} title="Hear the selected voice and style">{testing ? 'Making sample…' : 'Test the voice'}</button>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>Save</button>
         </div>
         {audio ? (
@@ -120,7 +119,7 @@ export default function NarrationSettings() {
         ) : null}
         {styleAbout ? <span className="hint" style={{ gridColumn: '1 / -1' }}>{styleAbout}</span> : null}
       </div>
-      <span className="hint">Clips wait (not checked, not posted) until the narrator is done — about a minute each.</span>
+      <span className="hint">Clips wait (not checked, not posted) until the narrator is done, about a minute each.</span>
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
 
       {v.recent.length ? (
@@ -132,17 +131,17 @@ export default function NarrationSettings() {
                 <div className="plan-title">{c.title}</div>
                 {c.script ? <div className="hint narr-script">{c.script}</div> : null}
               </div>
-              <span className={`chip ${STATE[c.state]?.[0] || ''}`}>{STATE[c.state]?.[1] || c.state}{c.style ? ` · ${v.styles.find((x) => x.id === c.style)?.label || c.style}` : ''}</span>
+              <span className={`chip ${STATE[c.state]?.[0] || ''}`}>{STATE[c.state]?.[1] || c.state}{c.style ? `, ${v.styles.find((x) => x.id === c.style)?.label || c.style}` : ''}</span>
               <span className="narr-redo">
                 <select className="select" value={redo[c.id] || 'auto'} onChange={(e) => setRedo({ ...redo, [c.id]: e.target.value })}>
                   {v.styles.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                 </select>
-                <button type="button" className="link-btn" disabled={busy || c.state === 'working'} onClick={() => narrate(c.id)}>Redo</button>
+                <button type="button" className="btn btn-text" disabled={busy || c.state === 'working'} onClick={() => narrate(c.id)}>Redo</button>
               </span>
             </div>
           ))}
         </div>
       ) : null}
-    </section>
+    </div>
   );
 }

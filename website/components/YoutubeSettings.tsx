@@ -55,17 +55,16 @@ export default function YoutubeSettings({ clientId: savedId, hasSecret, connecte
   }
 
   return (
-    <section className="card" style={{ gap: 20 }}>
+    <div className="col set-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ color: 'var(--yt)' }}><IconYouTube size={28} /></span>
         <div style={{ flex: 1, minWidth: 200 }}>
-          <h2 style={{ fontSize: 18 }}>YouTube</h2>
           <span className="muted" style={{ fontSize: 14 }}>{connected ? `Connected as ${account}` : 'Not connected'}</span>
         </div>
         {connected ? (
           <>
             <span className="chip chip-ok">Connected</span>
-            <button type="button" className="btn btn-ghost" style={{ fontSize: 14 }} onClick={disconnect} disabled={busy}>Disconnect</button>
+            <button type="button" className="btn btn-ghost" onClick={disconnect} disabled={busy}>Disconnect</button>
           </>
         ) : (
           <a
@@ -83,7 +82,7 @@ export default function YoutubeSettings({ clientId: savedId, hasSecret, connecte
         <span>Authorized redirect URI (paste this into Google Cloud)</span>
         <div style={{ display: 'flex', gap: 8 }}>
           <input className="input" readOnly value={redirect} onFocus={(e) => e.currentTarget.select()} />
-          <button type="button" className="btn btn-ghost" style={{ fontSize: 14 }} onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+          <button type="button" className="btn btn-ghost" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
         </div>
       </div>
 
@@ -99,17 +98,17 @@ export default function YoutubeSettings({ clientId: savedId, hasSecret, connecte
             type="password"
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
-            placeholder={hasSecret ? 'Saved — leave empty to keep it' : 'GOCSPX-…'}
+            placeholder={hasSecret ? 'Saved. Leave it empty to keep it' : 'GOCSPX-…'}
             autoComplete="off"
             required={!hasSecret}
           />
-          <span className="hint">Kept only on this computer, in data/nova.json. Never shown again.</span>
+          <span className="hint">Kept on your server only. It is never shown again.</span>
         </label>
         {msg ? <p className={msg.ok ? 'hint' : 'error'} role="status" style={msg.ok ? { color: 'var(--ok)' } : undefined}>{msg.text}</p> : null}
         <div>
           <button type="submit" className="btn btn-ghost" disabled={busy}>{busy ? 'Saving…' : 'Save keys'}</button>
         </div>
       </form>
-    </section>
+    </div>
   );
 }

@@ -31,18 +31,17 @@ export default function AiSettings({ hasKey, model: savedModel }: { hasKey: bool
   }
 
   return (
-    <section className="card" style={{ gap: 18 }}>
+    <div className="col set-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 200 }}>
-          <h2 style={{ fontSize: 18 }}>AI writer (Gemini)</h2>
           <span className="muted" style={{ fontSize: 14 }}>
             Watches each clip and writes the title, description, hashtags and tags before it’s uploaded.
           </span>
         </div>
         <span className={`chip ${!hasKey ? 'chip-warn' : check?.valid === false ? 'chip-danger' : check?.answering === 'yes' ? 'chip-ok' : 'chip-warn'}`}>
-          {!hasKey ? 'Needs a key' : !check ? 'Checking…' : check.valid === false ? 'Key not valid' : check.answering === 'yes' ? `Working · ${((check.ms || 0) / 1000).toFixed(1)}s` : check.answering === 'busy' ? 'Key OK · Gemini busy now' : check.answering === 'slow' ? 'Key OK · Gemini very slow now' : 'Saved'}
+          {!hasKey ? 'Needs a key' : !check ? 'Checking…' : check.valid === false ? 'Key not valid' : check.answering === 'yes' ? `Working, ${((check.ms || 0) / 1000).toFixed(1)}s` : check.answering === 'busy' ? 'The key works, Gemini is busy' : check.answering === 'slow' ? 'The key works, Gemini is slow' : 'Saved'}
         </span>
-        {hasKey ? <button type="button" className="btn btn-ghost" style={{ minHeight: 30, fontSize: 12 }} onClick={runCheck}>Check</button> : null}
+        {hasKey ? <button type="button" className="btn btn-ghost" onClick={runCheck}>Check</button> : null}
       </div>
 
       <form onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -53,13 +52,13 @@ export default function AiSettings({ hasKey, model: savedModel }: { hasKey: bool
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder={hasKey ? 'Saved — leave empty to keep it' : 'Paste your key from Google AI Studio'}
+            placeholder={hasKey ? 'Saved. Leave it empty to keep it' : 'Paste your key from Google AI Studio'}
             autoComplete="off"
             required={!hasKey}
           />
           <span className="hint">
             Get a free key at{' '}
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>. Kept only on this computer.
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>. Kept on your server only.
           </span>
         </label>
         <label className="field">
@@ -74,6 +73,6 @@ export default function AiSettings({ hasKey, model: savedModel }: { hasKey: bool
           ) : null}
         </div>
       </form>
-    </section>
+    </div>
   );
 }
