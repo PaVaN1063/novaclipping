@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Fold, Folds } from './Accordion';
 import { useAsk } from './Ask';
@@ -12,7 +13,7 @@ type Line = { id: string; who: string; name: string; emotion: string; text: stri
 type Build = { state: 'queued' | 'building' | 'done' | 'failed'; step: string | null; error: string | null; clipId: string | null; at: string };
 type Readiness = { ready: boolean; missing: string[]; needs: { female: boolean; male: boolean } };
 type Voices = { female: string; male: string };
-type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; needs: Need[]; hasBefore: boolean; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
+type Script = { id: string; createdAt: string; day: string; auto: boolean; title: string; logline: string; lines: Line[]; cast: string[]; status: 'draft' | 'saved'; savedAt: string | null; by: string | null; voices: Voices; build: Build | null; readiness: Readiness; needs: Need[]; hold?: string | null; hasBefore: boolean; shots: ShotList | null; shotState: { making: boolean; error: string | null } };
 type Need = { key: string; kind: 'character' | 'background'; name: string; look: string; id: string | null; draft: NewPicture | null };
 type Char = { id: string; name: string; group: string; voice: string; image: string | null; pictures: number };
 type Opt = { id: string; label: string };
@@ -45,14 +46,12 @@ export default function ScriptsApp() {
   const [open, setOpen] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [editing, setEditing] = useState<Record<string, boolean>>({}); // line ids with the text box open
-  const [idea, setIdea] = useState('');
-  const [writing, setWriting] = useState(false); // the "write a new one" box
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
   const load = useCallback(async () => {
-    try { const j = await call<Data>(); setD(j); setOpen((o) => o ?? j.scripts[0]?.id ?? null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    try { const j = await call<Data>(); setD(j); setOpen((o) => o ?? j.scripts.find((x) => !x.hold)?.id ?? null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   const building = !!d?.scripts.some((s) => s.shotState.making || s.needs.some((n) => n.draft?.state === 'making') || (s.build && (s.build.state === 'queued' || s.build.state === 'building')));
@@ -63,11 +62,6 @@ export default function ScriptsApp() {
   }, [d?.running, building, load]);
 
   const charOf = (id: string) => d?.characters.find((c) => c.id === id) || null;
-
-  async function write() {
-    setErr(''); setMsg('');
-    try { setD(await call<Data>({ action: 'new', idea })); setIdea(''); setWriting(false); setMsg('Writing a new story. It takes about 30 seconds.'); setOpen(null); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
-  }
 
   function draftOf(s: Script): Draft {
     return drafts[s.id] || { title: s.title, lines: s.lines.map((l) => ({ ...l, prev: null })) };
@@ -147,7 +141,9 @@ export default function ScriptsApp() {
     setEditing((e) => { const n = { ...e }; for (const l of s.lines) delete n[l.id]; return n; });
   }
 
-  const scripts = d?.scripts || [];
+  // stories still being made step by step are on their own page
+  const scripts = (d?.scripts || []).filter((x) => !x.hold);
+  const held = (d?.scripts || []).length - scripts.length;
   const s = scripts.find((x) => x.id === open) || scripts[0] || null;
   const tabs = scripts.slice(0, 4);
   const older = scripts.slice(4);
@@ -176,21 +172,12 @@ export default function ScriptsApp() {
               {older.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
             </select>
           ) : null}
-          <button type="button" className="btn btn-ghost" disabled={!d || d.running} aria-expanded={writing} onClick={() => setWriting(!writing)}><IconPlus /> {d?.running ? 'Writing…' : 'Write a new one'}</button>
+          <Link href="/scripts/new" className="btn btn-primary"><IconPlus /> {held ? `Make a story (${held} started)` : 'Make a story'}</Link>
         </span>
       </div>
 
-      {writing ? (
-        <section className="card">
-          <label className="field"><span>What should happen? You can leave it empty.</span>
-            <input className="input" autoFocus value={idea} maxLength={400} placeholder="Leo is laughed at in a car showroom, then pays cash" onChange={(e) => setIdea(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && write()} />
-          </label>
-          <div className="row"><button type="button" className="btn btn-primary" onClick={write}>Write the story</button><button type="button" className="btn btn-text" onClick={() => setWriting(false)}>Cancel</button></div>
-        </section>
-      ) : null}
-
       {!d ? <p className="muted">Loading…</p> : !s ? (
-        <div className="empty"><p>No stories yet. Nova writes one every morning after 7, or press “Write a new one”.</p></div>
+        <div className="empty"><p>No stories yet. Nova writes one every morning after 7, or press “Make a story”.</p></div>
       ) : story(s, d)}
     </>
   );

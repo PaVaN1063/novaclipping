@@ -52,6 +52,7 @@ export type Script = {
   voices?: ScriptVoices;
   build?: ScriptBuild | null;
   reveal?: string; // how the world found out who Leo is (so the next stories use another way)
+  hold?: 'story' | 'scenes' | null; // made step by step (lib/story-maker.ts): waits there until you approve that step
   before?: { title: string; logline: string; lines: ScriptLine[] } | null; // the version before the last rewrite
 };
 
@@ -271,16 +272,16 @@ export function endingProblems(d: Draft, reveal = ''): string[] {
 }
 
 /** The AI writes the story; one with a weak ending goes back with the problems (at most twice). */
-async function compose(o: { idea?: string; base?: Script }): Promise<{ data: Draft; by: string | null }> {
+async function compose(o: { idea?: string; base?: Script; cast?: string[]; note?: string }): Promise<{ data: Draft; by: string | null }> {
   const db = await readDb();
-  const cast = await roster();
+  const cast = (await roster()).filter((c) => !o.cast?.length || (c.id && o.cast.includes(c.id)));
   const all = await readAll();
   const past = all.filter((s) => s.id !== o.base?.id).slice(0, 20).map((s) => `- ${s.title}: ${s.logline}`).join('\n');
   const recent = all.filter((s) => s.id !== o.base?.id).slice(0, 5).map((s) => s.reveal);
   const free = REVEALS.filter(([k]) => !recent.includes(k) && k !== o.base?.reveal);
   const reveal = free[Math.floor(Math.random() * free.length)] || REVEALS[0];
   const base = o.base;
-  const own = !!o.idea && !base; // your idea may bring its own reveal
+  const own = (!!o.idea && !base) || !!o.note; // your idea (or the change you asked for) may bring its own reveal
   const prompt = `You write scripts for a faceless animated YouTube Shorts / Instagram Reels story series (Pixar-like 3D characters, English, Western setting).
 The same cast appears in standalone episodes. Clean, family friendly, no real brands or people.
 
@@ -295,11 +296,17 @@ THE SERIES RULE — every episode is a Leo episode:
 
 The reveal for THIS episode: ${own ? `the one in the creator's idea if it has one, otherwise: ${reveal[1]}` : reveal[1]}.
 
-The cast (use these exact names; pick 3–4 who fit the story: Leo, the rude ones, and the person who reveals him):
+The cast (use these exact names; ${o.cast?.length ? 'the creator picked them for this story: use all of them and nobody else' : 'pick 3–4 who fit the story: Leo, the rude ones, and the person who reveals him'}):
 ${cast.map((c) => `- ${c.name}: ${c.role || 'no description'} (${c.voice === 'none' ? 'no voice' : `${c.voice} voice`})`).join('\n')}
 There is NO narrator: viewers must understand the story from what the characters do and say.
 
-${base ? `REWRITE this episode. Keep the place, the characters and the basic situation, but make the humiliation, the reveal and the shocked ending much stronger, following the rules above.
+${base && o.note ? `CHANGE this episode the way the creator asks. Keep everything they did not mention.
+What to change: ${o.note}
+Title: ${base.title}
+Story: ${base.logline}
+${base.lines.map((l) => `${l.name} (${l.emotion}): ${l.text}`).join('\n')}
+
+` : base ? `REWRITE this episode. Keep the place, the characters and the basic situation, but make the humiliation, the reveal and the shocked ending much stronger, following the rules above.
 Title: ${base.title}
 Story: ${base.logline}
 ${base.lines.map((l) => `${l.name} (${l.emotion}): ${l.text}`).join('\n')}
@@ -330,7 +337,7 @@ The first line is the insult and must hook in 2 seconds.`;
   lastReveal = own ? '' : reveal[0];
   // A second look by a strict editor: does every line make sense, is the reveal clear, does the last line land?
   const d = best!.data;
-  const edited = await askJson<Draft>(db, `You are the strict script editor of an animated Shorts series. Hero: Leo, secretly very rich, looks ordinary, never says so himself.
+  const edited = o.note ? null : await askJson<Draft>(db, `You are the strict script editor of an animated Shorts series. Hero: Leo, secretly very rich, looks ordinary, never says so himself.
 Episode plan: ${d.plan || d.logline}
 Title: ${d.title}
 Story: ${d.logline}
@@ -356,15 +363,15 @@ function toLines(raw: Draft['lines'], chars: Character[]): ScriptLine[] {
 }
 
 /** Write a new script and save it as a draft. */
-export async function writeScript(auto: boolean, idea = ''): Promise<Script> {
-  const { data, by } = await compose({ idea });
+export async function writeScript(auto: boolean, idea = '', o: { cast?: string[]; hold?: Script['hold'] } = {}): Promise<Script> {
+  const { data, by } = await compose({ idea, cast: o.cast });
   const reveal = lastReveal;
   const lines = toLines(data.lines, await listCharacters());
   if (lines.length < 3) throw new Error('The AI wrote too short a script — try again.');
   const s: Script = {
     id: newId(), createdAt: new Date().toISOString(), day: istDay(), auto,
     title: text(data.title, 120) || 'Untitled episode', logline: text(data.logline, 400),
-    lines, cast: castOf(lines), status: 'draft', savedAt: null, by, voices: { ...DEFAULT_VOICES }, build: null, reveal,
+    lines, cast: castOf(lines), status: 'draft', savedAt: null, by, voices: { ...DEFAULT_VOICES }, build: null, reveal, hold: o.hold || null,
   };
   await writeAll([s, ...(await readAll())]);
   return s;
@@ -400,6 +407,28 @@ export async function startRewrite(id: string, after: () => void): Promise<boole
     after();
   })().catch((e) => { g.__novaScriptError = e instanceof Error ? e.message : String(e); }).finally(() => { g.__novaScriptBusy = false; });
   return true;
+}
+
+/** One AI writer at a time (the daily story, a rewrite, the step-by-step page). */
+export async function whileWriting<T>(fn: () => Promise<T>): Promise<T> {
+  if (g.__novaScriptBusy) throw new Error('Nova is writing another story right now. Try again in a minute.');
+  g.__novaScriptBusy = true;
+  try { return await fn(); } finally { g.__novaScriptBusy = false; }
+}
+/** Step by step: write the story again with the cast you approved, or change it the way you typed. */
+export async function recompose(id: string, o: { idea?: string; cast?: string[]; note?: string }): Promise<void> {
+  const s = await getScript(id);
+  if (!s) throw new Error('That script is gone.');
+  const { data } = await compose(o.note ? { base: s, note: o.note, cast: o.cast } : { idea: o.idea, cast: o.cast });
+  await replaceStory(id, data);
+}
+export async function setHold(id: string, hold: Script['hold']): Promise<void> {
+  const all = await readAll();
+  const s = all.find((x) => x.id === id);
+  if (!s) throw new Error('That script is gone.');
+  s.hold = hold;
+  if (hold !== 'story' && s.status !== 'saved') { s.status = 'saved'; s.savedAt = new Date().toISOString(); }
+  await writeAll(all);
 }
 
 /** Swap back to the version before the last rewrite (press again to swap forward). */

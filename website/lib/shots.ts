@@ -99,7 +99,7 @@ const schema = {
   required: ['shots'],
 };
 /** Split a script into shots (replaces the old shots and their clips). */
-export async function makeShots(scriptId: string, directed?: AiShot[]): Promise<ShotList> {
+export async function makeShots(scriptId: string, directed?: AiShot[], ask = ''): Promise<ShotList> {
   const s = await getScript(scriptId);
   if (!s) throw new Error('That script is gone.');
   const everything = await listCharacters();
@@ -130,7 +130,9 @@ Rules:
 - camera: one simple shot (wide shot, medium shot, close-up) and at most one movement.
 - dialogue: 0–2 short lines, at most 16 words in total per shot. Shorten the script's lines. Only visible characters speak. There is NO narrator: show it instead of telling it.
 - Mix shot sizes and use at least two close-ups of faces. Family friendly, no real brands.`;
-  const plan = async (note = '') => (await askJson<{ shots: AiShot[] }>(db, prompt + note, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
+  const old = ask ? await readShots(scriptId) : null;
+  const wish = ask && old ? `\n\nThis is the plan the creator saw:\n${old.shots.map((x, i) => `${i + 1}. ${x.title} | ${x.place} | ${x.action} | ${x.camera}`).join('\n')}\nThe creator wants this change: ${ask}\nMake that change and keep everything else.` : '';
+  const plan = async (note = '') => (await askJson<{ shots: AiShot[] }>(db, prompt + wish + note, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
   let data = directed ? { shots: directed } : await plan();
   if (!directed && data.shots?.some((x) => wrongPlace({ placeName: x.placeName, place: text(x.place, 300) }, everything))) {
     data = await plan(`\n\nYour last answer used the text of a place from the list although this story happens somewhere else. Describe the real place of this story (${s.logline}) in your own words.`);
@@ -156,12 +158,13 @@ Rules:
   });
 }
 
-/** Make the shots in the background (the page polls). */
-export function startShots(scriptId: string): boolean {
+/** Make the shots in the background (the page polls). `ask` = a change you typed; `after` runs when they are ready. */
+export function startShots(scriptId: string, ask = '', after?: () => Promise<unknown>): boolean {
   if (busy().has(scriptId)) return false;
   busy().add(scriptId);
   delete errors()[scriptId];
-  void makeShots(scriptId)
+  void makeShots(scriptId, undefined, ask)
+    .then(() => after?.())
     .catch((e) => { errors()[scriptId] = e instanceof Error ? e.message : String(e); })
     .finally(() => { busy().delete(scriptId); });
   return true;
@@ -269,7 +272,7 @@ export async function runShotsIfDue() {
   await applyDirected();
   const scripts = await listScripts();
   for (const s of scripts) {
-    if (now - Date.parse(s.createdAt) > 24 * 3600_000 || busy().size) continue;
+    if (s.hold || now - Date.parse(s.createdAt) > 24 * 3600_000 || busy().size) continue;
     if (await readShots(s.id)) continue;
     if (now - (tried.get(s.id) || 0) < 30 * 60_000) continue;
     tried.set(s.id, now);
@@ -280,7 +283,7 @@ export async function runShotsIfDue() {
   if (!busy().size) {
     const all = await listCharacters();
     for (const s of scripts) {
-      if (now - (tried.get(s.id) || 0) < 3 * 3600_000 || DIRECTED.some((d) => d.id === s.id)) continue;
+      if (s.hold || now - (tried.get(s.id) || 0) < 3 * 3600_000 || DIRECTED.some((d) => d.id === s.id)) continue;
       const l = await readShots(s.id);
       if (!l || l.shots.some((x) => x.clip) || !l.shots.some((x) => wrongPlace(x, all))) continue;
       tried.set(s.id, now);
@@ -291,7 +294,7 @@ export async function runShotsIfDue() {
   const ist = new Date(now + 5.5 * 3600_000);
   if (ist.getUTCHours() < 18) return;
   const today = ist.toISOString().slice(0, 10);
-  const mine = scripts.filter((s) => s.day === today);
+  const mine = scripts.filter((s) => s.day === today && !s.hold);
   if (mine.some((s) => s.build && s.build.state !== 'failed')) return; // today already has a video
   for (const s of mine) {
     if (s.build) continue;
