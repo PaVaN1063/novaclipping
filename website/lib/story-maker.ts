@@ -93,9 +93,9 @@ ${before ? `\nOther episodes, do not repeat them:\n${before}\n` : ''}
 Return:
 - title: under 60 characters, scroll-stopping, about the surprise. Do not start with "They Laughed at".
 - concept: 3 short sentences: where it happens and how they treat Leo; how the truth comes out; how it ends.
-- cast: 3 or 4 people including Leo: him, one or two rude ones, and the one who reveals him. isNew = true only for somebody the idea clearly needs who is not in the list (at most 2). who: for a new person, one line on who they are, their age and how they look; for the others one line on their part in this story.`,
+- cast: 3 or 4 people including Leo: him, one or two rude ones, and the one who reveals him. If the idea describes a person (their age, look, job or attitude), that person must be in the cast: use someone from the list ONLY when their description really is that person, otherwise isNew = true with a good new name (at most 2 new people). Never turn a described person into somebody different. who: for a new person, one line on who they are, their age and how they look; for the others one line on their part in this story.`,
     { type: 'OBJECT', properties: { title: { type: 'STRING' }, concept: { type: 'STRING' }, cast: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, isNew: { type: 'BOOLEAN' }, who: { type: 'STRING' } }, required: ['name', 'isNew', 'who'] } } }, required: ['title', 'concept', 'cast'] },
-    { timeoutMs: 60_000 });
+    { timeoutMs: 30_000 });
   const title = text(data.title, 120), concept = text(data.concept, 700);
   if (!title || !concept) throw new Error('The AI did not finish the idea. Try again.');
   const find = (n: string) => chars.find((c) => c.name.toLowerCase() === n.toLowerCase()) || chars.find((c) => c.name.toLowerCase().split(' ')[0] === n.toLowerCase().split(' ')[0]);
