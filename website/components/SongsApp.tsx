@@ -3,6 +3,10 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAsk } from './Ask';
+import { Fold, Folds } from './Accordion';
+import ClipPic from './ClipPic';
+import { IconUpload, IconX } from './Icons';
+import { CreateTabs } from './PageTabs';
 import { ClipGridSkeleton } from './Skeleton';
 import SongIdeas from './SongIdeas';
 
@@ -46,12 +50,13 @@ function took(ms: number) {
   return [h ? `${h} hr` : '', h || m ? `${m} min` : '', `${sec} sec`].filter(Boolean).join(' ');
 }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const MOOD: Record<string, string> = { love: '💗 Love', sad: '🌧 Sad', mass: '🔥 Mass', party: '🪩 Party', melody: '🎶 Melody', devotional: '🪔 Devotional', happy: '☀️ Happy' };
+const MOOD: Record<string, string> = { love: 'love', sad: 'sad', mass: 'mass', party: 'party', melody: 'melody', devotional: 'devotional', happy: 'happy' };
 const BUSY: SongState[] = ['downloading', 'listening', 'making'];
 
 const TABS: { key: string; label: string; statuses: string[] }[] = [
+  { key: 'all', label: 'All clips', statuses: ['approval', 'confirm', 'ready', 'scheduled', 'posted', 'on_hold'] },
   { key: 'needs', label: 'Needs you', statuses: ['approval', 'confirm'] },
-  { key: 'ready', label: 'Approved earlier', statuses: ['ready'] },
+  { key: 'ready', label: 'Ready', statuses: ['ready'] },
   { key: 'scheduled', label: 'Scheduled', statuses: ['scheduled'] },
   { key: 'posted', label: 'Posted', statuses: ['posted'] },
   { key: 'hold', label: 'On hold', statuses: ['on_hold'] },
@@ -85,7 +90,7 @@ function chip(x: Song): { text: string; tone: string } {
     case 'listening': return { text: 'Writing lyrics', tone: 'chip-accent' };
     case 'making': return { text: `Making ${Math.min(x.made + 1, x.total)}/${x.total}`, tone: 'chip-accent' };
     case 'failed': return { text: 'Failed', tone: 'chip-danger' };
-    default: return { text: `Done · ${x.made || x.total} clips`, tone: 'chip-ok' };
+    default: return { text: `${x.made || x.total} clips ready`, tone: 'chip-ok' };
   }
 }
 
@@ -121,14 +126,12 @@ export default function SongsApp() {
   const [s, setS] = useState<State | null>(null);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
-  const [mode, setMode] = useState<'file' | 'drive'>('file');
   const [file, setFile] = useState<File | null>(null);
   const [upPct, setUpPct] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [cur, setCur] = useState<string | null>(null); // the clip open in the side panel
   const [edits, setEdits] = useState<Record<string, { native?: string; roman?: string }>>({});
-  const [songFilter, setSongFilter] = useState('all');
-  const [tab, setTab] = useState('needs');
+  const [tab, setTab] = useState('all');
   const [editing, setEditing] = useState<{ id: string; title: string; description: string; hashtags: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [when, setWhen] = useState<Record<string, string>>({});
@@ -140,6 +143,8 @@ export default function SongsApp() {
     try { setS(await api<State & { ok: boolean }>('/api/songs')); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // /songs?clip=<id> (from Home and the schedule) opens that clip
+  useEffect(() => { const id = new URLSearchParams(window.location.search).get('clip'); if (id) setCur(id); }, []);
   const working = !!s?.songs.some((x) => x.state === 'waiting' || BUSY.includes(x.state) || x.redo.length);
   useEffect(() => { const t = setInterval(load, working ? 4000 : 20000); return () => clearInterval(t); }, [load, working]);
 
@@ -152,14 +157,14 @@ export default function SongsApp() {
       setUpPct(0);
       await putFile(url, file, setUpPct);
       await api('/api/songs', { action: 'add', uploadId: id, name: file.name });
-      setFile(null); setMsg('Song added — you can follow it below.');
+      setFile(null); setMsg('Song added. You can follow it below.');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); setUpPct(null); }
   }
 
   async function scan() {
     setBusy(true); setErr(''); setMsg('');
-    try { await api('/api/songs', { action: 'scan' }); setMsg('Drive checked — new songs show up below.'); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try { await api('/api/songs', { action: 'scan' }); setMsg('Drive checked. New songs show up below.'); await load(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }
 
   async function songAct(id: string, body: object, ok?: string) {
@@ -167,7 +172,7 @@ export default function SongsApp() {
   }
 
   async function remove(x: Song) {
-    if (!(await ask({ title: 'Remove this song?', text: `“${x.title || x.name}” and its lyric clips that are not posted yet are deleted from the VM. Posted clips stay.`, ok: 'Remove', danger: true }))) return;
+    if (!(await ask({ title: 'Remove this song?', text: `“${x.title || x.name}” and its lyric clips that are not posted yet are deleted from the server. Posted clips stay.`, ok: 'Remove', danger: true }))) return;
     await songAct(x.id, { action: 'remove' }, 'Song removed.');
   }
 
@@ -182,7 +187,7 @@ export default function SongsApp() {
   /** Where this clip goes: its own choice, else the choice at the top of the page. */
   const clipWhere = (c: Clip) => ((c.platforms ?? s?.platforms ?? ['instagram']).filter((p) => p === 'youtube' || p === 'instagram')) as ('youtube' | 'instagram')[];
   const clipShown = (c: Clip) => (clipDraft[c.id] ?? clipWhere(c)) as ('youtube' | 'instagram')[];
-  const names = (ps: string[]) => ps.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ');
+  const names = (ps: string[]) => ps.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' and ');
 
   async function postNow(c: Clip) {
     if (clipDraft[c.id]) { setErr('Save or cancel the platform change on this clip first.'); return; }
@@ -190,12 +195,12 @@ export default function SongsApp() {
     if (!where.length) { setErr('Pick Instagram or YouTube for this clip first.'); return; }
     const at = when[c.id] ? new Date(when[c.id]) : null;
     if (at && (isNaN(at.getTime()) || at.getTime() < Date.now() + 60_000)) { setErr('Pick a time in the future.'); return; }
-    const risks = where.map((p) => { const r = c.safety?.platforms?.[p]; return `${p === 'youtube' ? 'YouTube' : 'Instagram'}: ${r ? `${RISK[r.risk]} — ${r.effect}` : 'not checked'}`; }).join('\n');
+    const risks = where.map((p) => { const r = c.safety?.platforms?.[p]; return `${p === 'youtube' ? 'YouTube' : 'Instagram'}: ${r ? `${RISK[r.risk]}, ${r.effect}` : 'not checked'}`; }).join('\n');
     const goes = at ? `goes out ${fmt(at.toISOString())}` : 'goes out within about 5 minutes';
     if (!(await ask({ title: `${at ? 'Schedule' : 'Post'} to ${names(where)}?`, text: `“${c.title}” ${goes}.\n\n${risks}`, ok: at ? 'Schedule' : 'Post now', danger: where.some((p) => c.safety?.platforms?.[p]?.risk === 'high') }))) return;
     try {
       await api(`/api/library/${c.id}`, { action: 'post', force: true, at: at ? at.toISOString() : null });
-      setMsg(at ? `Scheduled — it goes out ${fmt(at.toISOString())}.` : 'Queued — it goes out within minutes (5 minutes after the previous post).');
+      setMsg(at ? `Scheduled. It goes out ${fmt(at.toISOString())}.` : 'It goes out within minutes.');
       setWhen((w) => { const n = { ...w }; delete n[c.id]; return n; });
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
@@ -203,7 +208,7 @@ export default function SongsApp() {
 
   // Posting settings: changes wait in a draft until you press Save.
   const saved = { platforms: s?.platforms || ['instagram'], on: !!s?.autoPost, risk: (s?.autoRisk || 'low') as 'low' | 'medium', sound: (s?.sound ?? 'dreamy') as Sound };
-  const cur = draft || saved;
+  const cfg = draft || saved;
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
   const dirty = !!draft && (!same(draft.platforms, saved.platforms) || draft.on !== saved.on || draft.risk !== saved.risk || draft.sound !== saved.sound);
   const flip = (list: string[], p: string) => (list.includes(p) ? list.filter((y) => y !== p) : [...list, p]);
@@ -225,16 +230,16 @@ export default function SongsApp() {
     try {
       await api('/api/songs', { action: 'clipPlatforms', clipId: c.id, platforms: next });
       setClipDraft((m) => { const n = { ...m }; delete n[c.id]; return n; });
-      setMsg(`Saved — this clip goes to ${next.length ? names(next) : 'nowhere (pick a platform)'}.`);
+      setMsg(`Saved. This clip goes to ${next.length ? names(next) : 'nowhere (pick a platform)'}.`);
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
 
   async function clipAct(c: Clip, action: 'approve' | 'delete' | 'hold') {
-    if (action === 'delete' && !(await ask({ title: 'Delete this clip?', text: `“${c.title}” is deleted from the VM (frees its space).`, ok: 'Delete', danger: true }))) return;
+    if (action === 'delete' && !(await ask({ title: 'Delete this clip?', text: `“${c.title}” is deleted from the server.`, ok: 'Delete', danger: true }))) return;
     try {
       await api(`/api/library/${c.id}`, { action });
-      setMsg(action === 'approve' ? 'Approved — it joins the posting plan (the other version of this part waits 2 days).' : action === 'hold' ? 'Put on hold.' : 'Deleted.');
+      setMsg(action === 'approve' ? 'Approved. Nova posts it at a good time (the other version of this part waits 2 days).' : action === 'hold' ? 'Put on hold.' : 'Deleted.');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }
@@ -245,334 +250,256 @@ export default function SongsApp() {
     setSaving(true); setErr('');
     try {
       await api(`/api/library/${editing.id}`, { action: 'edit', title: editing.title, description: editing.description, hashtags: editing.hashtags });
-      setEditing(null); setMsg('Saved — the clip posts with your new title.');
+      setEditing(null); setMsg('Saved. The clip posts with your new title.');
       await load();
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
   }
 
-  const songName = (id: string) => { const x = s?.songs.find((y) => y.id === id); return x ? x.title || x.name : 'Removed song'; };
-  const inTab = (c: Clip, key: string) => TABS.find((t) => t.key === key)!.statuses.includes(c.status);
-  const counts = Object.fromEntries(TABS.map((t) => [t.key, (s?.clips || []).filter((c) => (songFilter === 'all' || c.song.songId === songFilter) && inTab(c, t.key)).length]));
-  const shown = useMemo(() => (s?.clips || [])
-    .filter((c) => (songFilter === 'all' || c.song.songId === songFilter) && TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
-    .sort((a, b) => a.song.songId === b.song.songId ? a.song.part - b.song.part || a.song.version.localeCompare(b.song.version) : b.createdAt.localeCompare(a.createdAt)), [s, songFilter, tab]);
+  const counts = Object.fromEntries(TABS.map((t) => [t.key, (s?.clips || []).filter((c) => t.statuses.includes(c.status)).length]));
+  const byPart = (a: Clip, b: Clip) => a.song.part - b.song.part || a.song.version.localeCompare(b.song.version);
+  const shown = useMemo(() => (s?.clips || []).filter((c) => TABS.find((t) => t.key === tab)!.statuses.includes(c.status)), [s, tab]);
+  const known = new Set((s?.songs || []).map((x) => x.id));
+  const loose = shown.filter((c) => !known.has(c.song.songId)).sort(byPart); // clips whose song was removed
+  const songs = (s?.songs || []).filter((x) => tab === 'all' || shown.some((c) => c.song.songId === x.id));
+  const open = shown.find((c) => c.id === cur) || null;
+
+  const pick = (c: Clip) => (
+    <button key={c.id} type="button" className="pick" aria-pressed={cur === c.id} onClick={() => { setCur(c.id); setEditing(null); }}>
+      <ClipPic src={c.preview} len={c.duration} />
+      <span className="pick-t">Part {c.song.part}</span>
+      <span className="pick-n">{c.song.label}</span>
+      <SafeTag c={c} />
+    </button>
+  );
+
+  const songCard = (x: Song) => {
+    const c = chip(x);
+    const going = BUSY.includes(x.state) || x.redo.length > 0;
+    const mine = shown.filter((y) => y.song.songId === x.id).sort(byPart);
+    const info = [x.languageName || x.language, x.mood ? MOOD[x.mood] || x.mood : '', x.movie, x.duration ? mmss(x.duration) : ''].filter(Boolean).join(', ');
+    return (
+      <article key={x.id} className="card song" style={{ paddingBottom: 8 }}>
+        <div className="row wrap" style={{ justifyContent: 'space-between' }}>
+          <div className="grow"><h2 style={{ fontSize: 22 }}>{x.title || x.name}</h2>{info ? <p className="hint" style={{ marginTop: 4 }}>{info}</p> : null}</div>
+          <span className="row"><span className={`chip ${c.tone}`}>{c.text}</span>
+            {x.state === 'failed' ? <button type="button" className="btn btn-primary" onClick={() => songAct(x.id, { action: 'retry' }, 'Trying again.')}>Try again</button> : null}
+            {x.state === 'done' || x.state === 'waiting' || x.state === 'failed' ? <button type="button" className="btn btn-text" onClick={() => remove(x)}>Remove</button> : null}
+          </span>
+        </div>
+        {x.state === 'failed' ? <p className="error">{x.error}</p> : x.state === 'waiting' ? <p className="hint">{x.why || 'Waiting for its turn'}</p> : going ? (
+          <div className="col" style={{ gap: 8 }}><span className="progress" style={{ flex: 'none' }}><span style={{ width: `${pct(x)}%` }} /></span><span className="hint">{x.step || 'Working…'}</span></div>
+        ) : null}
+        {mine.length ? <div className="picks song-picks">{mine.map(pick)}</div> : x.state === 'done' && !going ? <p className="hint">Its clips are deleted from the server.</p> : null}
+        <Folds plain>
+          {x.parts.length ? (
+            <Fold id={`lyrics-${x.id}`} title="Lyrics" meta={x.canFix ? 'Fix a wrong word here' : `${x.lines.length} lines`}>
+              <p className="hint">{x.canFix ? 'Fix a wrong word, then save. Only that part’s clips are made again.' : 'The song file is deleted after clipping to save space, so parts can’t be made again. Add the song again if a word needs fixing.'}</p>
+              {x.parts.map((p) => (
+                <div key={p.n} className="song-part">
+                  <div className="row"><b style={{ fontWeight: 550 }}>Part {p.n}</b><span className="hint num">{mmss(p.start)} to {mmss(p.end)}</span></div>
+                  {x.lines.slice(p.first, p.last + 1).map((l, k) => {
+                    const i = p.first + k;
+                    const e = edits[`${x.id}:${i}`] || {};
+                    return (
+                      <div key={i} className="song-line">
+                        <span className="hint song-time">{mmss(l.start)}</span>
+                        <input className="input" value={e.native ?? l.native} aria-label={`Line ${i + 1}`} disabled={!x.canFix}
+                          onChange={(ev) => setEdits((c2) => ({ ...c2, [`${x.id}:${i}`]: { ...c2[`${x.id}:${i}`], native: ev.target.value } }))} />
+                        {x.language !== 'en' ? (
+                          <input className="input" value={e.roman ?? l.roman} aria-label={`Line ${i + 1} in English letters`} disabled={!x.canFix}
+                            onChange={(ev) => setEdits((c2) => ({ ...c2, [`${x.id}:${i}`]: { ...c2[`${x.id}:${i}`], roman: ev.target.value } }))} />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                  {x.canFix ? <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={BUSY.includes(x.state) || x.redo.includes(p.n)} onClick={() => saveLyrics(x, p)}>{x.redo.includes(p.n) ? 'Making it again…' : 'Save and make this part again'}</button> : null}
+                </div>
+              ))}
+            </Fold>
+          ) : null}
+          <Fold id={`times-${x.id}`} title="Details" meta={x.from === 'drive' ? 'From Google Drive' : 'Uploaded'}>
+            <SongTimes x={x} />
+            {x.style ? <p className="hint">Look: {x.style}</p> : null}
+            {x.error && x.state !== 'failed' ? <p className="hint">{x.error}</p> : null}
+          </Fold>
+        </Folds>
+      </article>
+    );
+  };
 
   return (
     <>
-      <div className="page-head">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h1 className="display">Songs</h1>
-          <p className="muted">Give it a full video song. Nova writes the lyrics, picks 4 parts of up to 60 s and makes lyric clips — Telugu &amp; Hindi songs in both their own letters and English letters.</p>
-        </div>
-      </div>
+      <header className="page-head">
+        <h1>Turn a song into lyric clips</h1>
+        <CreateTabs at="/songs" />
+      </header>
 
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
-      {msg ? <div className="banner" role="status">{msg}</div> : null}
-      {s && !s.gemini ? <div className="banner banner-warn">Add your Gemini key in <Link href="/settings#ai">Settings</Link> — Nova uses it to write the lyrics.</div> : null}
+      {msg ? <div className="banner banner-ok" role="status">{msg}</div> : null}
+      {s && !s.gemini ? <div className="banner banner-warn"><span>Add your Gemini key in <Link href="/settings#ai">Settings</Link>. Nova uses it to write the lyrics.</span></div> : null}
       {s?.drive.left?.length ? (
-        <div className="banner banner-warn">
-          Clips are made, but Drive did not let Nova delete {s.drive.left.length === 1 ? 'this song' : `these ${s.drive.left.length} songs`} (the robot account can’t delete files you own): <b>{s.drive.left.join(', ')}</b>. They are in <b>Songs / Clipped</b> — delete them there and empty the Drive trash to free the space. Tip: use <b>Upload a song</b> instead, then nothing is stored in Drive.
-        </div>
+        <div className="banner banner-warn"><span>The clips are made, but Google Drive did not let Nova delete {s.drive.left.length === 1 ? 'this song' : `these ${s.drive.left.length} songs`}: {s.drive.left.join(', ')}. Delete them yourself in Songs / Clipped, and empty the Drive trash.</span></div>
       ) : null}
 
-      <SongIdeas />
-
-      {s ? (
-        <section className="card">
-          <div className="sg-settings">
-            <div className="sg-setting">
-              <span className="sg-label">Post lyric clips to</span>
-              <div className="sg-toggles">
-                <button type="button" className="toggle-btn ig" aria-pressed={cur.platforms.includes('instagram')} onClick={() => setDraft({ ...cur, platforms: flip(cur.platforms, 'instagram') })}>Instagram</button>
-                <button type="button" className="toggle-btn yt" aria-pressed={cur.platforms.includes('youtube')} onClick={() => setDraft({ ...cur, platforms: flip(cur.platforms, 'youtube') })}>YouTube</button>
-              </div>
-              <span className="hint">Every clip uses this unless you change it on the clip.</span>
-            </div>
-            <div className="sg-setting">
-              <span className="sg-label">Auto-post new clips</span>
-              <div className="sg-when sg-wide" role="radiogroup" aria-label="Auto-post">
-                <button type="button" role="radio" aria-checked={!cur.on} onClick={() => setDraft({ ...cur, on: false })}>Off — I post</button>
-                <button type="button" role="radio" aria-checked={cur.on && cur.risk === 'low'} onClick={() => setDraft({ ...cur, on: true, risk: 'low' })}>Only safe</button>
-                <button type="button" role="radio" aria-checked={cur.on && cur.risk === 'medium'} onClick={() => setDraft({ ...cur, on: true, risk: 'medium' })}>Safe + claims</button>
-              </div>
-              <span className="hint">
-                {!cur.on ? 'Nothing posts by itself. Every clip waits for your Post now or Schedule.'
-                  : cur.risk === 'low' ? 'Posts a clip only when the copyright check says Low risk on every platform you chose. Everything else waits for you.'
-                  : 'Also posts when a claim is likely (the label may take the ad money, the video stays up). Clips likely to be blocked always wait for you.'}
-                {cur.on ? ' One version of each part; the other version waits for you.' : ''}
-              </span>
-            </div>
-            <div className="sg-setting">
-              <span className="sg-label">Song sound</span>
-              <div className="sg-when sg-wide" role="radiogroup" aria-label="Song sound">
-                {SOUNDS.map((x) => (
-                  <button key={x.id} type="button" role="radio" aria-checked={cur.sound === x.id} onClick={() => setDraft({ ...cur, sound: x.id })}>{x.label}</button>
-                ))}
-              </div>
-              <span className="hint">{SOUNDS.find((x) => x.id === cur.sound)?.hint} Applies to clips made from now on; older clips stay as they are. Use it for songs you have the rights to.</span>
-            </div>
+      <section className="card" style={{ padding: 18 }}>
+        <div className="row wrap">
+          <div className="grow" style={{ minWidth: 240, paddingLeft: 8 }}>
+            {file ? <p className="truncate" style={{ fontWeight: 550 }}>{file.name}</p> : <><p style={{ fontWeight: 550 }}>Add a full video song</p><p className="hint">Nova picks 4 parts, writes the lyrics and adds the effects.</p></>}
           </div>
-          {dirty ? (
-            <div className="sg-save">
-              <span className="hint">You have unsaved changes.</span>
-              <button type="button" className="btn btn-ghost" disabled={savingSettings} onClick={() => setDraft(null)}>Cancel</button>
-              <button type="button" className="btn btn-primary" disabled={savingSettings} onClick={saveSettings}>{savingSettings ? 'Saving…' : 'Save'}</button>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      <section className="card" style={{ gap: 14 }}>
-        <div className="seg" role="radiogroup" style={{ alignSelf: 'flex-start' }}>
-          <button type="button" role="radio" aria-checked={mode === 'file'} onClick={() => setMode('file')} style={{ padding: '0 16px' }}>Upload a song</button>
-          <button type="button" role="radio" aria-checked={mode === 'drive'} onClick={() => setMode('drive')} style={{ padding: '0 16px' }}>Google Drive</button>
+          {file ? (
+            <>
+              {!busy ? <button type="button" className="icon-btn" aria-label="Remove this file" onClick={() => setFile(null)}><IconX /></button> : null}
+              <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={upload}>{upPct !== null ? `Uploading ${upPct}%` : busy ? 'Starting…' : 'Make lyric clips'}</button>
+            </>
+          ) : (
+            <>
+              {s?.drive.connected ? <button type="button" className="btn btn-ghost btn-lg" disabled={busy} onClick={scan}>{busy ? 'Checking…' : 'Check Google Drive'}</button> : null}
+              <label className="btn btn-primary btn-lg"><IconUpload /> Upload a song<input type="file" accept="video/*,audio/*" className="sr-only" onChange={(e) => { setFile(e.target.files?.[0] || null); e.target.value = ''; }} /></label>
+            </>
+          )}
         </div>
-        {mode === 'file' ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-            <input className="input" type="file" accept="video/*,audio/*" style={{ flex: '1 1 260px' }} onChange={(e) => setFile(e.target.files?.[0] || null)} disabled={busy} />
-            <button type="button" className="btn btn-primary" disabled={!file || busy} onClick={upload}>{upPct !== null ? `Uploading ${upPct}%` : 'Make lyric clips'}</button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <p className="hint" style={{ margin: 0 }}>
-              Put full video songs in <b>Nova Clipping / Clipdose / Songs / Raw</b>. Nova checks every 30 minutes and makes one song at a time. When its clips are made, the song is <b>deleted for good</b> from Drive and the VM (after 3 failed tries it goes to <b>Failed</b>). Uploading saves more space: nothing is kept in Drive.
-            </p>
-            {s?.drive.connected ? (
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-primary" disabled={busy} onClick={scan}>{busy ? 'Checking…' : 'Check Drive now'}</button>
-                <span className="hint">Last checked {s.drive.lastScanAt ? fmt(s.drive.lastScanAt) : 'not yet'}</span>
-              </div>
-            ) : <p className="hint" style={{ margin: 0 }}>Drive is not connected — see <Link href="/settings#drive">Settings</Link>.</p>}
-            {s?.drive.lastError ? <span className="error" style={{ fontSize: 13 }}>Drive: {s.drive.lastError}</span> : null}
-          </div>
-        )}
       </section>
 
-      {s?.songs.length ? (
-        <section className="card" style={{ gap: 12 }}>
-          <h2 style={{ fontSize: 18 }}>Songs</h2>
-          {s.songs.map((x) => {
-            const c = chip(x);
-            const going = BUSY.includes(x.state) || x.redo.length > 0;
-            return (
-              <div key={x.id} className="st-job">
-                <div className="st-job-head">
-                  <span style={{ minWidth: 0 }}>
-                    <strong>{x.from === 'drive' ? 'Google Drive' : 'Upload'}</strong> · <span className="muted">{x.title ? `${x.title}${x.movie ? ` · ${x.movie}` : ''}` : x.name}</span>
-                  </span>
-                  <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
-                    <span className={`chip ${c.tone}`}>{c.text}</span>
-                    {x.parts.length ? (
-                      <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} aria-expanded={!!open[x.id]} onClick={() => setOpen((o) => ({ ...o, [x.id]: !o[x.id] }))}>
-                        {open[x.id] ? 'Hide lyrics' : 'Lyrics'}
-                      </button>
-                    ) : null}
-                  </span>
-                </div>
-
-                {x.language || x.mood ? (
-                  <div className="st-actions">
-                    {x.languageName || x.language ? <span className="chip">{x.languageName || x.language}</span> : null}
-                    {x.mood ? <span className="chip chip-accent">{MOOD[x.mood] || x.mood}</span> : null}
-                    {x.style ? <span className="chip" title="The look Nova picked for this mood">{x.style}</span> : null}
-                    {x.duration ? <span className="hint">Song {mmss(x.duration)}</span> : null}
-                  </div>
-                ) : null}
-
-                {x.state === 'failed' ? (
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                    <span className="error" style={{ fontSize: 13 }}><b>Error:</b> {x.error}</span>
-                    <span style={{ display: 'flex', gap: 8 }}>
-                      <button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} onClick={() => songAct(x.id, { action: 'retry' }, 'Trying again.')}>Retry</button>
-                      <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: 13 }} onClick={() => remove(x)}>Remove</button>
-                    </span>
-                  </div>
-                ) : x.state === 'waiting' ? (
-                  <>
-                    <span className="progress"><span style={{ width: '0%' }} /></span>
-                    <span className="hint">⏳ {x.why || 'Waiting for its turn'}</span>
-                  </>
-                ) : going ? (
-                  <>
-                    <span className="progress"><span style={{ width: `${pct(x)}%` }} /></span>
-                    <span className="hint">{x.step || 'Working…'}</span>
-                  </>
-                ) : (
-                  <span className="hint">{x.parts.length} parts · {s.clips.filter((y) => y.song.songId === x.id).length} clips — see them below{x.error ? ` · ${x.error}` : ''}</span>
-                )}
-
-                <SongTimes x={x} />
-
-                {x.state === 'done' || x.state === 'waiting' ? (
-                  <div className="st-actions">
-                    {x.state === 'done' ? <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} onClick={() => { setSongFilter(x.id); setTab('needs'); document.getElementById('song-clips')?.scrollIntoView({ behavior: 'smooth' }); }}>Show its clips</button> : null}
-                    <button type="button" className="btn btn-ghost" style={{ minHeight: 32, fontSize: 13 }} onClick={() => remove(x)}>Remove</button>
-                  </div>
-                ) : null}
-
-                {open[x.id] ? (
-                  <div className="song-lyrics">
-                    {!x.canFix ? <p className="hint">The song file is deleted right after clipping (to save space), so parts can’t be re-made — add the song again if a lyric needs fixing.</p> : <p className="hint">Fix a wrong word, then press “Save &amp; make again” — only that part’s clips are re-made.</p>}
-                    {x.parts.map((p) => (
-                      <div key={p.n} className="song-part">
-                        <div className="song-part-head">
-                          <b>Part {p.n}</b><span className="hint">{mmss(p.start)}–{mmss(p.end)} · {Math.round(p.end - p.start)} s{p.n === 1 ? ' · chorus' : ''}</span>
-                        </div>
-                        {x.lines.slice(p.first, p.last + 1).map((l, k) => {
-                          const i = p.first + k;
-                          const e = edits[`${x.id}:${i}`] || {};
-                          const two = x.language !== 'en';
-                          return (
-                            <div key={i} className="song-line">
-                              <span className="hint song-time">{mmss(l.start)}</span>
-                              <input className="input" value={e.native ?? l.native} aria-label={`Line ${i + 1}`}
-                                onChange={(ev) => setEdits((c2) => ({ ...c2, [`${x.id}:${i}`]: { ...c2[`${x.id}:${i}`], native: ev.target.value } }))} />
-                              {two ? (
-                                <input className="input" value={e.roman ?? l.roman} aria-label={`Line ${i + 1} in English letters`}
-                                  onChange={(ev) => setEdits((c2) => ({ ...c2, [`${x.id}:${i}`]: { ...c2[`${x.id}:${i}`], roman: ev.target.value } }))} />
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                        {x.canFix ? (
-                          <div><button type="button" className="btn btn-primary" style={{ minHeight: 34, fontSize: 13 }} disabled={BUSY.includes(x.state) || x.redo.includes(p.n)} onClick={() => saveLyrics(x, p)}>
-                            {x.redo.includes(p.n) ? 'Making again…' : `Save & make part ${p.n} again`}
-                          </button></div>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </section>
-      ) : s ? (
-        <section className="card"><div className="empty"><p>No songs yet — upload one or put it in Drive.</p></div></section>
+      {s?.clips.length ? (
+        <div className="tabs" role="tablist" aria-label="Song clips by status">
+          {TABS.map((t) => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => { setTab(t.key); setCur(null); }}>{t.label} <b className={t.key === 'needs' && counts[t.key] ? 'hot' : ''}>{counts[t.key]}</b></button>)}
+        </div>
       ) : null}
 
-      <section className="card" style={{ gap: 14 }} id="song-clips">
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-          <div className="st-tabs" role="tablist">
-            {TABS.map((t) => (
-              <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
-                {t.label} <span className={`count${t.key === 'needs' && counts[t.key] ? ' hot' : ''}`}>{counts[t.key]}</span>
-              </button>
-            ))}
-          </div>
-          <select className="input" style={{ maxWidth: 260, minHeight: 36 }} value={songFilter} onChange={(e) => setSongFilter(e.target.value)} aria-label="Song">
-            <option value="all">All songs</option>
-            {s?.songs.map((x) => <option key={x.id} value={x.id}>{x.title || x.name}</option>)}
-          </select>
+      <section className="split">
+        <div className="split-main">
+          {!s ? <ClipGridSkeleton n={4} /> : songs.map(songCard)}
+          {loose.length ? <article className="card"><h2 style={{ fontSize: 22 }}>From removed songs</h2><div className="picks song-picks">{loose.map(pick)}</div></article> : null}
+          {s && !songs.length && !loose.length ? <div className="empty"><p>{s.songs.length ? 'No song clips here.' : 'No songs yet. Upload one, or put it in Songs / Raw in your Google Drive.'}</p></div> : null}
         </div>
-        {s?.times?.length ? (
-          <div className="banner" role="note" style={{ margin: 0 }}>
-            🕒 Approved song clips go out in the daily posting plan at the best times for Indian viewers: <b>{s.times.join(' · ')}</b>, taking turns with montages (stories on Mon / Wed / Fri)
-            {s.nextTime ? <> — next post <b>{fmt(s.nextTime)}</b></> : null}. Change how many a day on the <Link href="/schedule">Schedule</Link> page.
-          </div>
+
+        {open ? (
+          <>
+            <button type="button" className="side-scrim" aria-label="Close" onClick={() => setCur(null)} />
+            <aside className="card side open" aria-label="Chosen song clip">{panel(open)}</aside>
+          </>
         ) : null}
-        {shown.length === 0 ? (
-          s ? <div className="empty"><p>Nothing here yet.</p></div> : <ClipGridSkeleton />
-        ) : (
-          <div className="st-grid">
-            {shown.map((c) => (
-              <article key={c.id} className="st-clip">
-                <div className="st-video">
-                  {c.preview ? <video src={c.preview} controls preload="metadata" playsInline /> : <span>Making preview…</span>}
-                  <span className="song-badge">🎵 {c.song.label} · Part {c.song.part}</span>
-                </div>
-                <div className="st-body">
-                  {editing?.id === c.id ? (
-                    <div className="clip-edit">
-                      <label className="hint" htmlFor={`t-${c.id}`}>Title <span style={{ float: 'right' }}>{editing.title.length}/100</span></label>
-                      <input id={`t-${c.id}`} className="input" value={editing.title} maxLength={100} autoFocus
-                        onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-                        onKeyDown={(e) => { if (e.key === 'Enter') void saveEdit(); if (e.key === 'Escape') setEditing(null); }} />
-                      <label className="hint" htmlFor={`d-${c.id}`}>Description</label>
-                      <textarea id={`d-${c.id}`} className="input" rows={3} value={editing.description} maxLength={2000}
-                        onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
-                      <label className="hint" htmlFor={`h-${c.id}`}>Hashtags (space between)</label>
-                      <input id={`h-${c.id}`} className="input" value={editing.hashtags}
-                        onChange={(e) => setEditing({ ...editing, hashtags: e.target.value })} />
-                      <div className="st-actions">
-                        <button type="button" className="btn btn-primary" disabled={saving} onClick={saveEdit}>{saving ? 'Saving…' : 'Save'}</button>
-                        <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => setEditing(null)}>Cancel</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <span className="st-title">{c.title}</span>
-                  )}
-                  <span className="hint">{songName(c.song.songId)}{c.duration ? ` · ${Math.round(c.duration)} s` : ''} · {
-                    c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'scheduled' ? `🕒 Posts ${fmt(c.scheduledFor)}` : c.status === 'ready' ? '🕒 Ready — goes out in the daily plan' : `Made ${fmt(c.createdAt)}`}</span>
-                  <div className="st-actions">
-                    {c.watermarked === false ? <span className="chip chip-danger">No watermark</span> : c.watermarked !== true ? <span className="chip chip-warn">Adding watermark…</span> : null}
-                    {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {p === 'youtube' ? 'YouTube' : 'Instagram'}</span>)}
-                    <CheckChip c={c} />
-                  </div>
-                  <CheckInfo c={c} />
-                  {['approval', 'confirm', 'on_hold', 'ready'].includes(c.status) && editing?.id !== c.id ? (() => {
-                    const ready = c.watermarked === true && c.safety?.status === 'done';
-                    const picking = when[c.id] !== undefined;
-                    const where = clipShown(c);
-                    const changed = !!clipDraft[c.id] && !same(clipDraft[c.id], clipWhere(c));
-                    return (
-                      <div className="sg-section">
-                        <div className="sg-row">
-                          <span className="sg-mini">Post to</span>
-                          <button type="button" className="plat ig" aria-pressed={where.includes('instagram')} onClick={() => setClipDraft((m) => ({ ...m, [c.id]: flip(where, 'instagram') }))}>Instagram</button>
-                          <button type="button" className="plat yt" aria-pressed={where.includes('youtube')} onClick={() => setClipDraft((m) => ({ ...m, [c.id]: flip(where, 'youtube') }))}>YouTube</button>
-                        </div>
-                        {changed ? (
-                          <div className="sg-save sm">
-                            <button type="button" className="btn btn-ghost" onClick={() => setClipDraft((m) => { const n = { ...m }; delete n[c.id]; return n; })}>Cancel</button>
-                            <button type="button" className="btn btn-primary" onClick={() => saveClipPlatforms(c)}>Save</button>
-                          </div>
-                        ) : null}
-                        <div className="sg-row">
-                          <span className="sg-mini">When</span>
-                          <div className="sg-when" role="radiogroup" aria-label="When to post">
-                            <button type="button" role="radio" aria-checked={!picking} onClick={() => setWhen((w) => { const n = { ...w }; delete n[c.id]; return n; })}>Now</button>
-                            <button type="button" role="radio" aria-checked={picking} onClick={() => setWhen((w) => ({ ...w, [c.id]: w[c.id] ?? '' }))}>Pick a time</button>
-                          </div>
-                        </div>
-                        {picking ? (
-                          <input className="input" type="datetime-local" style={{ minHeight: 38, fontSize: 14 }} value={when[c.id] || ''}
-                            onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} aria-label="Date and time to post" />
-                        ) : null}
-                        <div className="sg-actions">
-                          <button type="button" className="btn btn-primary" disabled={!ready || !where.length || changed || (picking && !when[c.id])}
-                            title={changed ? 'Save the platform change first' : c.watermarked !== true ? 'Ready once the watermark is on' : c.safety?.status !== 'done' ? 'Ready once the copyright check is done' : !where.length ? 'Pick Instagram or YouTube' : undefined}
-                            onClick={() => postNow(c)}>{!ready ? 'Getting ready…' : picking ? 'Schedule' : 'Post now'}</button>
-                          <button type="button" className="btn btn-ghost" aria-label="Edit title and description" title="Edit" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
-                          <button type="button" className="btn btn-ghost" aria-label="Delete clip" title="Delete" onClick={() => clipAct(c, 'delete')}>🗑</button>
-                        </div>
-                      </div>
-                    );
-                  })() : null}
-                  {c.status === 'scheduled' && editing?.id !== c.id ? (
-                    <div className="sg-actions">
-                      <button type="button" className="btn btn-ghost" onClick={() => setEditing({ id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') })}>✎ Edit</button>
-                    </div>
-                  ) : null}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
       </section>
+
+      <Folds label="More about songs">
+        <SongIdeas />
+        {s ? (
+          <Fold id="songs-posting" title="How songs are posted" meta={`${!saved.on ? 'You post them yourself' : saved.risk === 'low' ? 'Only the safe ones, by itself' : 'Safe ones and likely claims, by itself'}, ${saved.platforms.length ? names(saved.platforms) : 'no platform picked'}`}>
+            <div className="form-grid">
+              <label className="field"><span>Post by itself</span>
+                <select className="select" value={!cfg.on ? 'off' : cfg.risk} onChange={(e) => setDraft({ ...cfg, on: e.target.value !== 'off', risk: e.target.value === 'medium' ? 'medium' : 'low' })}>
+                  <option value="off">Never, I post</option>
+                  <option value="low">Only the safe ones</option>
+                  <option value="medium">Safe ones and likely claims</option>
+                </select>
+              </label>
+              <label className="field"><span>Post to</span>
+                <select className="select" value={[...cfg.platforms].sort().join(',')} onChange={(e) => setDraft({ ...cfg, platforms: e.target.value ? e.target.value.split(',') : [] })}>
+                  <option value="instagram,youtube">Instagram and YouTube</option>
+                  <option value="instagram">Only Instagram</option>
+                  <option value="youtube">Only YouTube</option>
+                  <option value="">Nowhere for now</option>
+                </select>
+              </label>
+              <label className="field"><span>Song sound</span>
+                <select className="select" value={cfg.sound} onChange={(e) => setDraft({ ...cfg, sound: e.target.value as Sound })}>{SOUNDS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
+              </label>
+            </div>
+            <p className="hint">
+              {!cfg.on ? 'Nothing posts by itself.' : cfg.risk === 'low' ? 'Posts a clip only when the copyright check says low risk on every platform you chose.' : 'Also posts when a claim is likely: the label may take the ad money, the video stays up. Clips likely to be blocked always wait for you.'}{cfg.on ? ' One version of each part goes out; the other waits for you.' : ''} {SOUNDS.find((x) => x.id === cfg.sound)?.hint} The sound applies to clips made from now on.
+            </p>
+            {s.times?.length ? <p className="hint">Best times: {s.times.join(', ')}.{s.nextTime ? ` Next post: ${fmt(s.nextTime)}.` : ''} Change how many a day in the <Link href="/schedule">schedule</Link>.</p> : null}
+            {dirty ? <div className="row wrap"><button type="button" className="btn btn-primary" disabled={savingSettings} onClick={saveSettings}>{savingSettings ? 'Saving…' : 'Save'}</button><button type="button" className="btn btn-text" disabled={savingSettings} onClick={() => setDraft(null)}>Cancel</button></div> : null}
+          </Fold>
+        ) : null}
+        {s ? (
+          <Fold id="songs-drive" title="Songs from Google Drive" meta={!s.drive.connected ? 'Not connected' : s.drive.lastError ? <span style={{ color: 'var(--warn)' }}>Needs a look</span> : `Last checked ${s.drive.lastScanAt ? fmt(s.drive.lastScanAt) : 'not yet'}`}>
+            <p>Put full video songs in Nova Clipping / Clipdose / Songs / Raw. Nova looks every 30 minutes and makes one song at a time.</p>
+            <p className="hint">When its clips are made, the song is deleted for good from Drive and the server. After 3 failed tries it goes to the Failed folder.</p>
+            {!s.drive.connected ? <p><Link href="/settings#drive">Connect Google Drive</Link></p> : null}
+            {s.drive.lastError ? <p className="error">{s.drive.lastError}</p> : null}
+          </Fold>
+        ) : null}
+      </Folds>
     </>
   );
+
+  /** The chosen clip: watch it, check the copyright risk, post it. */
+  function panel(c: Clip) {
+    const name = s?.songs.find((y) => y.id === c.song.songId);
+    const waiting = ['approval', 'confirm', 'on_hold', 'ready'].includes(c.status);
+    const ready = c.watermarked === true && c.safety?.status === 'done';
+    const where = clipShown(c);
+    const changed = !!clipDraft[c.id] && !same(clipDraft[c.id], clipWhere(c));
+    const k = c.safety;
+    const editNow = editing?.id === c.id ? editing : { id: c.id, title: c.title, description: c.description || '', hashtags: (c.hashtags || []).join(' ') };
+    return (
+      <>
+        <div className="row" style={{ marginBottom: 12, alignItems: 'flex-start' }}>
+          <div className="grow">
+            <h2 style={{ fontSize: 20 }}>{c.title}</h2>
+            <p className="hint" style={{ marginTop: 6 }}>{name ? `${name.title || name.name}, ` : ''}part {c.song.part}, {c.song.label}. {c.status === 'posted' ? `Posted ${fmt(c.postedAt)} to ${names(c.postedTo)}` : c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.status === 'ready' ? 'Approved, Nova picks the time' : c.status === 'on_hold' ? 'On hold' : 'Needs a yes'}</p>
+          </div>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={() => setCur(null)}><IconX /></button>
+        </div>
+        {c.preview ? <video key={c.id} className="side-video" src={`${c.preview}#t=0.6`} controls playsInline preload="metadata" /> : <div className="empty"><p>The preview is being made.</p></div>}
+        {waiting ? (
+          <div className="row wrap" style={{ margin: '16px 0 8px' }}>
+            <button type="button" className="btn btn-primary grow" disabled={!ready || !where.length || changed} onClick={() => postNow(c)}>{!ready ? 'Getting ready…' : when[c.id] ? 'Post at that time' : 'Post it'}</button>
+            {c.status !== 'ready' ? <button type="button" className="btn btn-ghost" disabled={!ready} onClick={() => clipAct(c, 'approve')}>Nova picks the time</button> : null}
+          </div>
+        ) : null}
+        <Folds plain>
+          <Fold id="song-check" title="Copyright check" meta={<span style={k?.verdict && k.verdict !== 'pass' ? { color: 'var(--warn)' } : undefined}>{!k || k.status === 'pending' || k.status === 'checking' ? 'Checking now' : k.status === 'failed' ? 'Tries again soon' : `${k.verdict === 'pass' ? 'Safe' : k.verdict === 'warn' ? 'Warning' : 'Not safe'}, ${k.score ?? '–'} of 100`}</span>}>
+            <CheckInfo c={c} />
+            {c.watermarked === false ? <p className="hint">The watermark could not be added.</p> : c.watermarked !== true ? <p className="hint">The watermark is being added.</p> : null}
+          </Fold>
+          {waiting ? (
+            <Fold id="song-where" title="Post to" meta={where.length ? names(where) : 'Nowhere yet'}>
+              <div className="row wrap">
+                <button type="button" className="toggle-btn ig" aria-pressed={where.includes('instagram')} onClick={() => setClipDraft((m) => ({ ...m, [c.id]: flip(where, 'instagram') }))}>Instagram</button>
+                <button type="button" className="toggle-btn yt" aria-pressed={where.includes('youtube')} onClick={() => setClipDraft((m) => ({ ...m, [c.id]: flip(where, 'youtube') }))}>YouTube</button>
+              </div>
+              {changed ? <div className="row"><button type="button" className="btn btn-primary" onClick={() => saveClipPlatforms(c)}>Save</button><button type="button" className="btn btn-text" onClick={() => setClipDraft((m) => { const n = { ...m }; delete n[c.id]; return n; })}>Cancel</button></div> : null}
+            </Fold>
+          ) : null}
+          {waiting ? (
+            <Fold id="song-time" title="Post at another time" meta={when[c.id] ? fmt(new Date(when[c.id]).toISOString()) : 'As soon as possible'}>
+              <label className="field"><span>Day and time</span><input className="input" type="datetime-local" value={when[c.id] || ''} onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} /></label>
+            </Fold>
+          ) : null}
+          {waiting || c.status === 'scheduled' ? (
+            <Fold id="song-text" title="Title and text" meta="Written by Nova">
+              <label className="field"><span>Title</span><input className="input" value={editNow.title} maxLength={100} onChange={(e) => setEditing({ ...editNow, title: e.target.value })} /></label>
+              <label className="field"><span>Description</span><textarea className="textarea" rows={3} value={editNow.description} maxLength={2000} onChange={(e) => setEditing({ ...editNow, description: e.target.value })} /></label>
+              <label className="field"><span>Hashtags</span><input className="input" value={editNow.hashtags} onChange={(e) => setEditing({ ...editNow, hashtags: e.target.value })} /></label>
+              {editing?.id === c.id ? <div className="row"><button type="button" className="btn btn-primary" disabled={saving} onClick={saveEdit}>{saving ? 'Saving…' : 'Save'}</button><button type="button" className="btn btn-text" disabled={saving} onClick={() => setEditing(null)}>Cancel</button></div> : null}
+            </Fold>
+          ) : null}
+          {waiting ? (
+            <Fold id="song-more" title="More" meta="Hold, delete">
+              <div className="row wrap">
+                {c.status !== 'on_hold' ? <button type="button" className="btn btn-ghost" onClick={() => clipAct(c, 'hold')}>Put on hold</button> : null}
+                <button type="button" className="btn btn-text" style={{ color: 'var(--danger)' }} onClick={() => clipAct(c, 'delete')}>Delete</button>
+              </div>
+            </Fold>
+          ) : null}
+        </Folds>
+      </>
+    );
+  }
 }
 
-const RISK: Record<'low' | 'medium' | 'high', string> = { low: '🟢 Low risk', medium: '🟠 Claim likely', high: '🔴 Likely blocked' };
+const RISK: Record<'low' | 'medium' | 'high', string> = { low: 'Low risk', medium: 'Claim likely', high: 'Likely blocked' };
 
-/** The copyright / guidelines check of a song clip, as a chip. */
-function CheckChip({ c }: { c: Clip }) {
+/** One word on each part: safe, or what may happen. */
+function SafeTag({ c }: { c: Clip }) {
+  if (c.status === 'posted') return <span className="chip pick-tag">Posted</span>;
+  if (c.status === 'scheduled') return <span className="chip chip-accent pick-tag">Scheduled</span>;
   const k = c.safety;
-  if (!k || k.status === 'pending' || k.status === 'checking') return <span className="chip chip-warn">{c.watermarked === true ? 'Checking copyright…' : 'Copyright check after the watermark'}</span>;
-  if (k.status === 'failed') return <span className="chip chip-warn">Check failed — trying again</span>;
-  const cls = k.verdict === 'pass' ? 'chip-ok' : k.verdict === 'warn' ? 'chip-warn' : 'chip-danger';
-  return <span className={`chip ${cls}`} title={`Copyright ${k.copyright ?? '–'}/100 · Guidelines ${k.guidelines ?? '–'}/100`}>Safety {k.score ?? '–'}/100</span>;
+  if (!k || k.status !== 'done') return <span className="chip pick-tag">Checking</span>;
+  const worst = (['high', 'medium', 'low'] as const).find((r) => Object.values(k.platforms || {}).some((x) => x?.risk === r)) || (k.verdict === 'pass' ? 'low' : k.verdict === 'warn' ? 'medium' : 'high');
+  return <span className={`chip pick-tag ${worst === 'low' ? 'chip-ok' : worst === 'medium' ? 'chip-warn' : 'chip-danger'}`}>{worst === 'low' ? 'Safe' : worst === 'medium' ? 'May get a claim' : 'May be blocked'}</span>;
 }
 
 /** What posting would likely do on each platform, and why. */
@@ -583,14 +510,14 @@ function CheckInfo({ c }: { c: Clip }) {
   const LVL = { low: 'Low risk', medium: 'Claim likely', high: 'Likely blocked' } as const;
   return (
     <div className="sg-risk">
-      {k.heard ? <span className="why">🎵 {k.heard}</span> : null}
+      {k.heard ? <span className="why">Song heard: {k.heard}</span> : null}
       {rows.map((p) => (
         <div key={p} className="r">
           <b>{p === 'youtube' ? 'YouTube' : 'Instagram'}</b>
           <span><span className={`lvl ${k.platforms![p]!.risk}`}>{LVL[k.platforms![p]!.risk]}</span> {k.platforms![p]!.effect}</span>
         </div>
       ))}
-      {k.reasons.length ? <span className="why">{k.reasons.slice(0, 3).join(' · ')}</span> : null}
+      {k.reasons.length ? <span className="why">{k.reasons.slice(0, 3).join('. ')}</span> : null}
     </div>
   );
 }

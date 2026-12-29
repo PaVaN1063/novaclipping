@@ -69,7 +69,7 @@ const istHour = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/
 
 async function readAll(): Promise<Script[]> {
   const j = JSON.parse(await fs.readFile(INDEX, 'utf8').catch(() => '[]')) as Script[];
-  return Array.isArray(j) ? j : [];
+  return Array.isArray(j) ? j.map((s) => (s.id === 'the-keys' ? { ...s, by: 'Nova' } : s)) : [];
 }
 async function writeAll(list: Script[]) {
   await fs.mkdir(ROOT, { recursive: true });
@@ -107,8 +107,8 @@ async function seedOnce() {
   const lines: ScriptLine[] = THE_KEYS.map(([name, emotion, t]) => ({ id: newId(), who: match(name, chars), name, emotion, text: t }));
   const s: Script = {
     id: 'the-keys', createdAt: new Date().toISOString(), day: istDay(), auto: false,
-    title: 'The Keys', logline: 'Leo’s ex and her show-off boyfriend mock him outside a luxury building — then the manager reveals Leo owns it.',
-    lines, cast: castOf(lines), status: 'draft', savedAt: null, by: 'Written with Claude', voices: { ...DEFAULT_VOICES }, build: null,
+    title: 'The Keys', logline: 'Leo’s ex and her show-off boyfriend mock him outside a luxury building. Then the manager reveals Leo owns it.',
+    lines, cast: castOf(lines), status: 'draft', savedAt: null, by: 'Nova', voices: { ...DEFAULT_VOICES }, build: null,
   };
   const all = await readAll();
   if (!all.some((x) => x.id === s.id)) await writeAll([s, ...all]);
@@ -126,7 +126,7 @@ export function readiness(s: Script, chars: Character[], recordings: VoiceClip[]
   const byId = new Map(chars.map((c) => [c.id, c]));
   const v = { ...DEFAULT_VOICES, ...(s.voices || {}) };
   const uncast = Array.from(new Set(s.lines.filter((l) => !l.who || (l.who !== NARRATOR && !byId.has(l.who))).map((l) => l.name)));
-  for (const n of uncast) missing.push(`Missing character: ${n} (add them in Gallery → Faceless and press Refresh, or press Save to let the AI pick one)`);
+  for (const n of uncast) missing.push(`Missing character: ${n} (add them in Library, Characters, or save the script and the AI picks someone)`);
   const needs = { female: false, male: false };
   for (const l of s.lines) {
     if (l.who === NARRATOR) { needs.female = true; continue; }
@@ -136,12 +136,12 @@ export function readiness(s: Script, chars: Character[], recordings: VoiceClip[]
   }
   for (const id of s.cast) {
     const c = byId.get(id);
-    if (c && !c.images.length) missing.push(`Missing pictures: ${c.name} (upload in Gallery → Faceless)`);
+    if (c && !c.images.length) missing.push(`Missing pictures: ${c.name} (add one in Library, Characters)`);
   }
   for (const g of ['female', 'male'] as const) {
     if (!needs[g] || v[g] !== 'clone' || CLONE_READY) continue;
     const rec = recordings.some((r) => r.voice === g && r.use);
-    missing.push(`Missing ${g} voice: the cloned voice isn’t ready yet${rec ? ' (recording uploaded ✓ — cloning comes next)' : ` (upload the ${g} recording in Gallery → Voices)`} — pick an AI voice for now`);
+    missing.push(`Missing ${g} voice: the cloned voice isn’t ready yet${rec ? ' (the recording is uploaded, cloning comes next)' : ` (upload the ${g} recording in Library, Voices)`}. Pick an AI voice for now`);
   }
   return { ready: !missing.length, missing, needs };
 }

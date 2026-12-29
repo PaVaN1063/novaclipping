@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { Fold, Folds } from './Accordion';
 import { useAsk } from './Ask';
+import { IconX } from './Icons';
 
 type Line = { who: string; name: string; emotion: string; text: string };
 type Shot = { id: string; title: string; place: string; action: string; camera: string; who: string[]; lines: Line[]; prompt: string; background?: { id: string; name: string; image: string } | null; clip: { file: string; size: number; seconds: number; audio: boolean; at: string } | null };
@@ -18,6 +20,7 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
   const [up, setUp] = useState<Record<string, number>>({}); // shot id → % uploaded
   const [copied, setCopied] = useState('');
   const [over, setOver] = useState('');
+  const [cur, setCur] = useState<string | null>(null);
   const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
   async function run(body: object) { onError(''); try { await act(body); } catch (e) { fail(e); } }
@@ -42,87 +45,116 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
   }
 
   async function copy(shot: Shot) {
-    try { await navigator.clipboard.writeText(shot.prompt); setCopied(shot.id); setTimeout(() => setCopied((c) => (c === shot.id ? '' : c)), 2000); } catch { onError('Could not copy — open “See the prompt” and copy it by hand.'); }
+    try { await navigator.clipboard.writeText(shot.prompt); setCopied(shot.id); setTimeout(() => setCopied((c) => (c === shot.id ? '' : c)), 2000); } catch { onError('Could not copy. Open “Full prompt” and copy it by hand.'); }
   }
 
   async function build(have: number, total: number) {
     const gap = total - have;
-    if (!(await ask({ title: `Build “${title}”?`, text: gap ? `${gap} of ${total} shots have no clip yet. Those will show a still character picture with a voice.` : 'Nova joins the clips into one video. It then waits in Studio for your approval.', ok: '🎬 Build video' }))) return;
+    if (!(await ask({ title: `Make the video of “${title}”?`, text: gap ? `${gap} of ${total} shots have no clip yet. Those will show a still character picture with a voice.` : 'Nova joins the clips into one video. It then waits in Clips for your approval.', ok: 'Make the video' }))) return;
     await run({ action: 'build', id: scriptId });
   }
 
-  if (state.making) return <p className="muted" style={{ margin: 0 }}>🎬 Splitting the story into shots… about a minute.</p>;
+  if (state.making) return <div className="empty"><p>Planning the shots. It takes about a minute.</p></div>;
   if (!list) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <strong>🎬 Shots</strong>
-        <span className="muted" style={{ fontSize: 14 }}>Nova turns the script into 6 shots: the place, what happens, the camera and the words.</span>
-        {state.error ? <span className="error" style={{ fontSize: 14 }}>Last try failed: {state.error}</span> : null}
-        <div className="sg-actions"><button type="button" className="btn btn-primary" disabled={dirty} onClick={make}>🎬 Make the shots</button>{dirty ? <span className="hint">Save your changes first.</span> : null}</div>
+      <div className="empty">
+        <p>Nova turns the script into 6 shots: the place, what happens, the camera and the words.</p>
+        {state.error ? <p className="error">The last try failed: {state.error}</p> : null}
+        <button type="button" className="btn btn-primary" disabled={dirty} onClick={make}>Make the shots</button>
+        {dirty ? <p className="hint">Save your changes first.</p> : null}
       </div>
     );
   }
 
   const have = list.shots.filter((s) => s.clip).length;
   const total = list.shots.length;
+  const at = Math.max(0, list.shots.findIndex((s) => s.id === cur));
+  const shot = list.shots[at];
+  const clipUrl = (s: Shot) => `/api/scripts/clip?id=${encodeURIComponent(scriptId)}&shot=${encodeURIComponent(s.id)}&v=${encodeURIComponent(s.clip!.file)}`;
+  const file = (id: string, image: string) => `/api/characters/file?id=${encodeURIComponent(id)}&file=${encodeURIComponent(image)}`;
+  const castOf = (s: Shot) => s.who.map((id) => characters.find((c) => c.id === id)).filter(Boolean) as Char[];
+  const still = (s: Shot) => { const c = castOf(s).find((x) => x.image); return c?.image ? file(c.id, c.image) : s.background ? file(s.background.id, s.background.image) : null; };
+  const busy = up[shot.id] !== undefined;
+  const cast = castOf(shot);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <strong>🎬 Shots</strong>
-        <span className={`chip ${have === total ? 'chip-ok' : 'chip-accent'}`}>{have} of {total} clips</span>
-        <span style={{ flex: 1 }} />
-        <a className="btn btn-ghost" style={{ minHeight: 34 }} href="https://labs.google/fx/tools/flow" target="_blank" rel="noreferrer">Open Google Flow ↗</a>
-        <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} disabled={dirty} onClick={make}>New shots</button>
-      </div>
-      {state.error ? <span className="error" style={{ fontSize: 14 }}>Making new shots failed: {state.error}</span> : null}
-      {list.stale ? <span className="hint">You changed the script after these shots were made. Press “New shots” to use your changes.</span> : null}
-      <span className="hint">In Flow choose Video → Ingredients, model Veo 3.1 Lite (10 credits a clip), 9:16, 8 seconds, number of outputs 1. Add the character and background pictures shown on the shot, paste the prompt, download the clip and drop it here. When all {total} are in, the video builds itself. After 6 PM it is built with what is there if at least {list.need} clips are in.</span>
+    <>
+      {state.error ? <p className="error">Making new shots failed: {state.error}</p> : null}
+      {list.stale ? <div className="banner banner-warn"><span className="grow">You changed the script after these shots were made.</span><button type="button" className="btn btn-ghost" disabled={dirty} onClick={make}>Make new shots</button></div> : null}
+      <section className="split">
+        <div className="split-main">
+          <div className="shots">
+            {list.shots.map((s, i) => (
+              <button key={s.id} type="button" className={`pick${!cur ? ' auto' : ''}${over === s.id ? ' over' : ''}`} aria-pressed={shot.id === s.id} onClick={() => setCur(s.id)}
+                onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); void upload(s, e.dataTransfer.files?.[0]); }}>
+                <span className="pic">
+                  {s.clip ? <video src={`${clipUrl(s)}#t=0.6`} muted playsInline preload="metadata" tabIndex={-1} /> : still(s) ? <img src={still(s)!} alt="" loading="lazy" style={{ objectPosition: '50% 0' }} /> : null}
+                  <span className="pic-len">{up[s.id] !== undefined ? `Uploading ${up[s.id]}%` : s.clip ? `Clip added, ${Math.round(s.clip.seconds)} s` : 'Needs a clip'}</span>
+                </span>
+                <span className="pick-t"><span className="muted num">{i + 1}</span> {s.title}</span>
+              </button>
+            ))}
+          </div>
+          <div className="row wrap">
+            <button type="button" className="btn btn-primary" disabled={have < list.need} onClick={() => build(have, total)}>Make the video</button>
+            <span className="hint">{have < list.need ? `Add at least ${list.need} clips first. When all ${total} are in, it starts by itself.` : have < total ? `${total - have} ${total - have === 1 ? 'shot' : 'shots'} without a clip will show a still picture with a voice.` : 'All clips are in.'}</span>
+          </div>
+        </div>
 
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))' }}>
-        {list.shots.map((s, i) => {
-          const busy = up[s.id] !== undefined;
-          const cast = s.who.map((id) => characters.find((c) => c.id === id)).filter(Boolean) as Char[];
-          return (
-            <article key={s.id} className="card" style={{ gap: 8, padding: 12, outline: over === s.id ? '2px dashed var(--accent)' : undefined }}
-              onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver('')}
-              onDrop={(e) => { e.preventDefault(); setOver(''); void upload(s, e.dataTransfer.files?.[0]); }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <strong style={{ flex: 1 }}>{i + 1}. {s.title}</strong>
-                {s.clip ? <span className="chip chip-ok">✓ {s.clip.seconds}s</span> : null}
+        {cur ? <button type="button" className="side-scrim" aria-label="Close" onClick={() => setCur(null)} /> : null}
+        <aside className={`card side${cur ? ' open' : ''}`} aria-label="Chosen shot">
+          <div className="row" style={{ alignItems: 'flex-start' }}>
+            <div className="grow"><p className="hint num">Shot {at + 1} of {total}</p><h2 style={{ fontSize: 25, margin: '4px 0 14px' }}>{shot.title}</h2></div>
+            <button type="button" className="icon-btn side-close" aria-label="Close" onClick={() => setCur(null)}><IconX /></button>
+          </div>
+          {shot.clip ? <video key={shot.clip.file} className="side-video" style={{ marginBottom: 14 }} src={`${clipUrl(shot)}#t=0.6`} controls playsInline preload="metadata" /> : null}
+          <p>{shot.action}</p>
+          <div className="col" style={{ margin: '18px 0', gap: 12 }}>
+            {shot.lines.map((l, k) => {
+              const c = characters.find((x) => x.id === l.who || x.name === l.name);
+              return (
+                <div key={k} className="say">
+                  {c?.image ? <img src={file(c.id, c.image)} alt="" /> : <span aria-hidden="true">{l.name.slice(0, 1)}</span>}
+                  <div><p className="hint">{l.name}{l.emotion ? `, ${l.emotion}` : ''}</p><p style={{ fontWeight: 550 }}>{l.text}</p></div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="col" style={{ gap: 10 }}>
+            <button type="button" className={`btn ${shot.clip ? 'btn-ghost' : 'btn-primary'}`} onClick={() => copy(shot)}>{copied === shot.id ? 'Copied' : 'Copy prompt for Flow'}</button>
+            <label className="btn btn-ghost" style={busy ? { opacity: 0.6 } : undefined}>{busy ? `Uploading ${up[shot.id]}%` : shot.clip ? 'Replace the clip' : 'Add the finished clip'}
+              <input type="file" className="sr-only" disabled={busy} accept="video/mp4,video/quicktime,video/webm" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void upload(shot, f); }} />
+            </label>
+          </div>
+          <Folds plain>
+            <Fold id="shot-pics" title="Pictures for Flow" meta={`${cast.filter((c) => c.image).length + (shot.background ? 1 : 0)} to download`}>
+              <div className="flow-pics">
+                {shot.background ? <a href={file(shot.background.id, shot.background.image)} download={`${shot.background.name}.${shot.background.image.split('.').pop()}`}><img src={file(shot.background.id, shot.background.image)} alt="" /><span>{shot.background.name}</span></a> : null}
+                {cast.map((c) => c.image ? <a key={c.id} href={file(c.id, c.image)} download={`${c.name}.${c.image.split('.').pop()}`}><img src={file(c.id, c.image)} alt="" /><span>{c.name}</span></a> : <span key={c.id} className="hint">{c.name} has no picture yet. Add one in <a href="/gallery">Characters</a>.</span>)}
               </div>
-              {s.clip ? <video src={`/api/scripts/clip?id=${encodeURIComponent(scriptId)}&shot=${encodeURIComponent(s.id)}&v=${encodeURIComponent(s.clip.file)}`} controls playsInline preload="none" style={{ width: '100%', aspectRatio: '9 / 16', maxHeight: 340, background: '#000', borderRadius: 8 }} /> : null}
-              <span style={{ fontSize: 14 }}>{s.action}</span>
-              {s.lines.map((l, k) => <span key={k} style={{ fontSize: 14 }}><b>{l.name}:</b> “{l.text}”</span>)}
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {s.background ? <a className="chip" href={`/api/characters/file?id=${encodeURIComponent(s.background.id)}&file=${encodeURIComponent(s.background.image)}`} download={`${s.background.name}.${s.background.image.split('.').pop()}`} title="Download the background for Flow">⬇ 🏙 {s.background.name}</a> : null}
-                {cast.map((c) => c.image
-                  ? <a key={c.id} className="chip" href={`/api/characters/file?id=${encodeURIComponent(c.id)}&file=${encodeURIComponent(c.image)}`} download={`${c.name}.${c.image.split('.').pop()}`} title="Download the picture for Flow">⬇ {c.name}</a>
-                  : <span key={c.id} className="chip chip-warn" title="Upload a picture in Gallery → Faceless">{c.name}: no picture</span>)}
-              </div>
-              <details><summary className="hint" style={{ cursor: 'pointer' }}>See the prompt</summary><p style={{ fontSize: 13, whiteSpace: 'pre-wrap', margin: '6px 0 0' }}>{s.prompt}</p></details>
-              <div className="sg-actions" style={{ flexWrap: 'wrap', marginTop: 'auto' }}>
-                <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} onClick={() => copy(s)}>{copied === s.id ? '✓ Copied' : '📋 Copy prompt'}</button>
-                <label className={`btn ${s.clip ? 'btn-ghost' : 'btn-primary'}`} style={{ minHeight: 34, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
-                  {busy ? `Uploading ${up[s.id]}%` : s.clip ? 'Replace' : '+ Add clip'}
-                  <input type="file" hidden disabled={busy} accept="video/mp4,video/quicktime,video/webm" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void upload(s, f); }} />
-                </label>
-                {s.clip ? <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} disabled={busy} onClick={() => run({ action: 'clip-remove', id: scriptId, shot: s.id })}>Remove</button> : null}
-              </div>
-            </article>
-          );
-        })}
-      </div>
+              <p className="hint">Press a picture to download it.</p>
+            </Fold>
+            <Fold id="shot-prompt" title="Full prompt" meta="Camera, place, style">
+              <div className="kv"><div><p>Camera</p><p>{shot.camera}</p></div><div><p>Place</p><p>{shot.place}</p></div></div>
+              <p className="prompt">{shot.prompt}</p>
+            </Fold>
+            {shot.clip ? <Fold id="shot-change" title="Remove this clip" meta=""><button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run({ action: 'clip-remove', id: scriptId, shot: shot.id })}>Remove the clip</button></Fold> : null}
+          </Folds>
+        </aside>
+      </section>
 
-      <label className="field" style={{ maxWidth: 380 }}><span>Voices</span>
-        <select className="select" value={list.sound} onChange={(e) => run({ action: 'sound', id: scriptId, sound: e.target.value })}>
-          <option value="clip">From the clips (lips match the words)</option>
-          <option value="nova">Nova’s AI voices (same voice in every video, lips may not match)</option>
-        </select>
-      </label>
-      <div className="sg-actions" style={{ flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-primary" disabled={have < list.need} onClick={() => build(have, total)}>🎬 Build video</button>
-        {have < list.need ? <span className="hint">Needs at least {list.need} clips.</span> : null}
-      </div>
-    </div>
+      <Folds>
+        <Fold id="shot-how" title="How to make the clips" meta="In Google Flow, about 10 credits each">
+          <ol className="plain-list">
+            <li>Open Google Flow and choose Video, then Ingredients.</li>
+            <li>Pick Veo 3.1 Lite, 9:16, 8 seconds, 1 output.</li>
+            <li>Add the pictures of the characters and the place shown on the shot.</li>
+            <li>Paste the prompt, make the clip, download it and add it to the shot here.</li>
+          </ol>
+          <p className="hint">After 6 PM the video is made with what is there, if at least {list.need} clips are in.</p>
+          <div className="row wrap"><a className="btn btn-ghost" href="https://labs.google/fx/tools/flow" target="_blank" rel="noreferrer">Open Google Flow</a><button type="button" className="btn btn-text" disabled={dirty} onClick={make}>Plan new shots</button></div>
+        </Fold>
+      </Folds>
+    </>
   );
 }
