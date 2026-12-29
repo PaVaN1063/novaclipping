@@ -23,24 +23,23 @@ export default function ClippingSwitches(p: Props) {
   }
 
   const rows: { key: keyof Props; name: string; about: string }[] = [
-    { key: 'studio', name: 'Studio', about: 'Videos from Google Drive, links and uploads, and their montages.' },
-    { key: 'songs', name: 'Songs', about: 'Lyric clips from your songs.' },
+    { key: 'studio', name: 'Clips and montages', about: 'From links, uploads and Google Drive' },
+    { key: 'songs', name: 'Song clips', about: 'Lyric clips from your songs' },
   ];
 
   return (
-    <section className="card" style={{ gap: 14 }}>
+    <div className="col set-panel">
+      <p className="hint">Switch one off and nothing new is made there. What is already running finishes.</p>
       <div>
-        <h2 style={{ fontSize: 18 }}>Clipping on / off</h2>
-        <span className="muted" style={{ fontSize: 14 }}>Turn a section off and nothing new is clipped there until you turn it on again. What is already running finishes.</span>
+        {rows.map((r) => (
+          <label key={r.key} className="switch-row">
+            <span className="grow">{r.name}<span className="hint">{r.about}</span></span>
+            <span className="ai-switch"><input type="checkbox" role="switch" aria-label={r.name} checked={v[r.key]} onChange={(e) => setV({ ...v, [r.key]: e.target.checked })} /><span className="ai-switch-ui" aria-hidden="true" /></span>
+          </label>
+        ))}
       </div>
-      {rows.map((r) => (
-        <label key={r.key} style={{ display: 'flex', gap: 12, alignItems: 'center', fontSize: 15, flexWrap: 'wrap' }}>
-          <input type="checkbox" checked={v[r.key]} onChange={(e) => setV({ ...v, [r.key]: e.target.checked })} />
-          <span><strong>{r.name}</strong> — {v[r.key] ? 'clipping is ON' : 'clipping is OFF'}<br /><span className="muted" style={{ fontSize: 13 }}>{r.about}</span></span>
-        </label>
-      ))}
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
-      <div><button type="button" className="btn btn-primary" disabled={busy || !dirty} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
-    </section>
+      <div><button type="button" className="btn btn-primary" hidden={!dirty} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
+    </div>
   );
 }

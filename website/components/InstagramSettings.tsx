@@ -38,18 +38,17 @@ export default function InstagramSettings({ connected, account, publicUrl: saved
   const ready = connected && !!savedUrl;
 
   return (
-    <section className="card" style={{ gap: 20 }}>
+    <div className="col set-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ color: 'var(--ig)' }}><IconInstagram size={28} /></span>
         <div style={{ flex: 1, minWidth: 200 }}>
-          <h2 style={{ fontSize: 18 }}>Instagram</h2>
           <span className="muted" style={{ fontSize: 14 }}>
-            {connected ? `Connected as ${account}${daysLeft !== null ? ` · token renews automatically (${daysLeft} days left)` : ''}` : 'Not connected'}
+            {connected ? `Connected as ${account}${daysLeft !== null ? `. It renews by itself, ${daysLeft} days left` : ''}` : 'Not connected'}
           </span>
         </div>
         <span className={`chip ${ready ? 'chip-ok' : 'chip-warn'}`}>{ready ? 'Ready to post' : connected ? 'Needs public address' : 'Not connected'}</span>
         {connected ? (
-          <button type="button" className="btn btn-ghost" style={{ fontSize: 14 }} disabled={busy} onClick={() => call('/api/instagram', { disconnect: true }, 'Disconnected.')}>Disconnect</button>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => call('/api/instagram', { disconnect: true }, 'Disconnected.')}>Disconnect</button>
         ) : null}
       </div>
 
@@ -58,7 +57,7 @@ export default function InstagramSettings({ connected, account, publicUrl: saved
           <label className="field">
             <span>Instagram access token</span>
             <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste the token from your Meta app" autoComplete="off" required />
-            <span className="hint">Kept only on this computer. Nova renews it before it expires.</span>
+            <span className="hint">Kept on your server only. Nova renews it before it expires.</span>
           </label>
           <div><button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Connect Instagram'}</button></div>
         </form>
@@ -76,6 +75,6 @@ export default function InstagramSettings({ connected, account, publicUrl: saved
       </form>
 
       {msg ? <p className={msg.ok ? 'hint' : 'error'} role="status" style={msg.ok ? { color: 'var(--ok)' } : undefined}>{msg.text}</p> : null}
-    </section>
+    </div>
   );
 }

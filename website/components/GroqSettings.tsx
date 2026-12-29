@@ -32,32 +32,31 @@ export default function GroqSettings() {
     : !st.set ? ['chip-warn', 'Not set']
     : st.valid === true ? ['chip-ok', 'Working']
     : st.valid === false ? ['chip-danger', 'Key not valid']
-    : ['chip-warn', 'Saved · not checked'];
+    : ['chip-warn', 'Saved, not checked'];
 
   return (
-    <section className="card" style={{ gap: 14 }}>
+    <div className="col set-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 220 }}>
-          <h2 style={{ fontSize: 18 }}>Groq (free backup AI + fast listening)</h2>
           <span className="muted" style={{ fontSize: 14 }}>
-            When Gemini is busy, finding moments switches to Groq instead of failing. Groq also turns speech into text in seconds instead of minutes on the VM.
+            When Gemini is busy, finding moments switches to Groq instead of failing. Groq also turns speech into text in seconds instead of minutes on the server.
           </span>
         </div>
         <span className={`chip ${chip[0]}`}>{chip[1]}</span>
       </div>
       {st?.set && st.valid ? (
-        <span className="hint">{st.chat} AI models available{st.whisper ? ' · Whisper listening on' : ''} · saved {st.savedAt ? new Date(st.savedAt).toLocaleString() : ''}</span>
+        <span className="hint">{st.chat} AI models available{st.whisper ? ', listening is on' : ''}. Saved {st.savedAt ? new Date(st.savedAt).toLocaleString() : ''}</span>
       ) : st?.set && st.reason ? <span className="hint">{st.reason}</span> : null}
-      <label className="field"><span>Groq API key {st?.set ? '(saved — type to replace)' : ''}</span>
+      <label className="field"><span>Groq API key {st?.set ? '(saved, type to replace it)' : ''}</span>
         <input className="input" type="password" autoComplete="off" placeholder="gsk_…" value={key} onChange={(e) => setKey(e.target.value)} />
       </label>
-      <span className="hint">Free key at <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys</a>. Kept on your VM only.</span>
+      <span className="hint">Free key at <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys</a>. Kept on your server only.</span>
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-primary" disabled={busy || !key.trim()} onClick={() => send({ key }, 'Saved and checked with Groq.')}>Save key</button>
         <button type="button" className="btn btn-ghost" disabled={busy || !st?.set} onClick={() => load().then(() => setMsg({ ok: true, text: 'Checked.' }))}>Check again</button>
         <button type="button" className="btn btn-ghost" disabled={busy || !st?.set} onClick={() => send({ remove: true }, 'Removed.')}>Remove</button>
       </div>
-    </section>
+    </div>
   );
 }

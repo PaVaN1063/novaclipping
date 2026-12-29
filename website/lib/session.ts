@@ -25,8 +25,10 @@ export async function readSession(token?: string): Promise<{ user: string } | nu
   const payload = token.slice(0, cut);
   const sig = token.slice(cut + 1);
   if (!safeEqual(await sign(payload), sig)) return null;
-  const [user, exp] = payload.split('.');
-  if (!user || !exp || Number(exp) < Date.now()) return null;
+  const dot = payload.lastIndexOf('.'); // the e-mail address has dots too, the time is the last part
+  const user = payload.slice(0, dot);
+  const exp = payload.slice(dot + 1);
+  if (dot < 1 || !(Number(exp) > Date.now())) return null;
   return { user: decodeURIComponent(user) };
 }
 

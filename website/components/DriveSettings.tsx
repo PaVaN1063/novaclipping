@@ -54,10 +54,9 @@ export default function DriveSettings() {
   const chip = !st ? ['chip-warn', 'Checking…'] : !st.set ? ['chip-warn', 'Not connected'] : st.lastError ? ['chip-danger', 'Problem'] : st.found ? ['chip-ok', 'Connected'] : ['chip-warn', 'Folder not shared yet'];
 
   return (
-    <section className="card" style={{ gap: 14 }}>
+    <div className="col set-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 220 }}>
-          <h2 style={{ fontSize: 18 }}>Google Drive (raw videos)</h2>
           <span className="muted" style={{ fontSize: 14 }}>
             Every day at {hourName(st?.pickHour ?? 0)} (India time) Nova takes one video from a <b>Raw</b> folder in <b>Nova Clipping → {st?.channels.join(', ') || 'Clipdose'}</b>, clips it (your “My …” folders first), then moves it to <b>Clipped</b>. Its clips fill your backups first.
           </span>
@@ -69,16 +68,16 @@ export default function DriveSettings() {
         <div className="drive-email">
           <span className="hint">Share the <b>Nova Clipping</b> folder with this email as <b>Editor</b>:</span>
           <code>{st.email}</code>
-          <button type="button" className="link-btn" onClick={() => { navigator.clipboard?.writeText(st.email!); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied' : 'Copy'}</button>
+          <button type="button" className="btn btn-text" onClick={() => { navigator.clipboard?.writeText(st.email!); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? 'Copied' : 'Copy'}</button>
         </div>
       ) : null}
       {st?.lastError ? <p className="error">{st.lastError}</p> : null}
 
       <label className="field">
-        <span>{st?.set ? 'Replace the key (paste the new .json file)' : 'Service account key — open the .json file in Notepad, copy everything, paste here'}</span>
+        <span>{st?.set ? 'Replace the key (paste the new .json file)' : 'Service account key: open the .json file in Notepad, copy everything and paste it here'}</span>
         <textarea className="textarea" rows={4} spellCheck={false} autoComplete="off" placeholder='{ "type": "service_account", … }' value={key} onChange={(e) => setKey(e.target.value)} />
       </label>
-      <span className="hint">Kept on your VM only — it never comes back to the browser.</span>
+      <span className="hint">Kept on your server only. It never comes back to the browser.</span>
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-primary" disabled={busy || !key.trim()} onClick={() => act({ action: 'save', key })}>Save key</button>
@@ -102,13 +101,13 @@ export default function DriveSettings() {
           {st.sources.map((s) => (
             <div className="drive-row" key={s.key}>
               <span>{s.key.split('/').join(' → ')}</span>
-              <span>{s.owner === 'own' ? <span className="chip chip-ok">Yours · posts itself</span> : <span className="chip chip-warn">Others · needs your OK</span>}</span>
+              <span>{s.owner === 'own' ? <span className="chip chip-ok">Yours, posts by itself</span> : <span className="chip chip-warn">Others, needs your OK</span>}</span>
               <span><b>{s.raw}</b></span><span>{s.clipped}</span><span>{s.failed}</span>
             </div>
           ))}
-          <span className="hint">Folders read {st.lastScanAt ? when(st.lastScanAt) : '—'}{st.lastRunDay ? ` · last nightly pick ${st.lastRunDay}` : ''}. Add a folder in Drive and it shows up here by itself.</span>
+          <span className="hint">Folders read {st.lastScanAt ? when(st.lastScanAt) : '—'}{st.lastRunDay ? `. Last nightly pick ${st.lastRunDay}` : ''}. Add a folder in Drive and it shows up here by itself.</span>
         </div>
-      ) : st?.found ? <p className="hint">No folders yet — make e.g. Nova Clipping → Clipdose → Gaming → My game. Nova adds Raw / Clipped / Failed inside.</p> : null}
+      ) : st?.found ? <p className="hint">No folders yet. Make one, like Nova Clipping, Clipdose, Gaming, My game. Nova adds Raw / Clipped / Failed inside.</p> : null}
 
       {st?.files.length ? (
         <div className="drive-table">
@@ -117,12 +116,12 @@ export default function DriveSettings() {
             <div className="drive-row drive-files" key={f.name + f.at} title={f.error || ''}>
               <span className="plan-title">{f.name}</span>
               <span className="hint">{f.sourceKey.split('/').slice(1).join(' → ')}</span>
-              <span className={`chip ${STATE[f.state]?.[0] || ''}`}>{STATE[f.state]?.[1] || f.state}{f.tries ? ` · try ${f.tries + (f.state === 'failed' ? 0 : 1)}` : ''}</span>
+              <span className={`chip ${STATE[f.state]?.[0] || ''}`}>{STATE[f.state]?.[1] || f.state}{f.tries ? `, try ${f.tries + (f.state === 'failed' ? 0 : 1)}` : ''}</span>
               <span className="hint">{when(f.at)}</span>
             </div>
           ))}
         </div>
       ) : null}
-    </section>
+    </div>
   );
 }

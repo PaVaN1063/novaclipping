@@ -19,21 +19,19 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (!error && (await readSession((await cookies()).get(COOKIE)?.value))) redirect(safeNext(next));
   const msg = error ? ERRORS[error] || 'Could not sign in. Please try again.' : '';
   return (
-    <div className="auth">
-      <div className="card auth-card">
-        <Link href="/" className="brand">
-          <NovaMark size={28} />
-          <span>Nova Clipping</span>
-        </Link>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h1 className="display" style={{ fontSize: 28 }}>Sign in</h1>
-          <p className="muted">Use your Google account to open the dashboard and Studio.</p>
-        </div>
-        {msg ? <p className="error" role="alert">{msg}</p> : null}
-        <a className="btn btn-primary btn-lg" href={`/api/auth/google/start?next=${encodeURIComponent(safeNext(next))}`}>
-          Continue with Google
-        </a>
-        <p className="hint" style={{ textAlign: 'center' }}>Only approved accounts can sign in.</p>
+    <div className="login">
+      <main className="login-main">
+        <NovaMark size={56} />
+        <h1>Welcome back</h1>
+        <p className="muted" style={{ fontSize: 17 }}>Your clips kept going while you were away.</p>
+        {msg ? <div className="banner banner-warn" role="alert">{msg}</div> : null}
+        <a className="btn btn-primary btn-lg" href={`/api/auth/google/start?next=${encodeURIComponent(safeNext(next))}`}>Continue with Google</a>
+        <p className="hint">Only approved accounts can sign in.</p>
+        <Link href="/" className="muted">Back to the website</Link>
+      </main>
+      <div className="login-art" aria-hidden="true">
+        <div style={{ marginTop: -120 }}>{['city', 'rain'].map((n) => <span key={n} className="pic"><img src={`/brand/art/${n}.svg`} alt="" /></span>)}</div>
+        <div>{['desert', 'drive'].map((n) => <span key={n} className="pic"><img src={`/brand/art/${n}.svg`} alt="" /></span>)}</div>
       </div>
     </div>
   );
