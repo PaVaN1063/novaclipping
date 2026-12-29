@@ -103,7 +103,9 @@ export async function makeShots(scriptId: string, directed?: AiShot[], ask = '')
   const s = await getScript(scriptId);
   if (!s) throw new Error('That script is gone.');
   const everything = await listCharacters();
-  const chars = everything.filter((c) => c.group !== 'background');
+  const everyone = everything.filter((c) => c.group !== 'background');
+  // only the people of this story: a scene must not bring in somebody you did not approve
+  const chars = !directed && s.cast.length > 1 ? everyone.filter((c) => s.cast.includes(c.id)) : everyone;
   const places = everything.filter((c) => c.group === 'background' && c.look).map((c) => `- ${c.name}: ${c.look}`).join('\n');
   const db = await readDb();
   const prompt = `You are the director of a 3D animated short film for YouTube Shorts. Turn this script into exactly ${SHOT_COUNT} shots. Each shot becomes ONE AI video clip of at most 8 seconds.
@@ -115,7 +117,7 @@ Story: ${s.logline}
 Script:
 ${s.lines.map((l) => `${l.who === NARRATOR ? 'Narrator' : l.name} (${l.emotion || 'natural'}): ${l.text}`).join('\n')}
 
-Characters you may use (exact names):
+Characters you may use (exact names; nobody else has a name, a face or a line, others are only a crowd in the background):
 ${chars.map((c) => `- ${c.name}: ${c.role}`).join('\n')}
 
 Rules:
