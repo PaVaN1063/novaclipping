@@ -3,10 +3,10 @@
 import { useState } from 'react';
 
 export type Draft = { id: string; label: string; state: 'making' | 'ready' | 'failed'; file: string | null; notes: string[]; error: string | null };
-type Props = { id: string; name: string; draft: Draft; onDone: () => void | Promise<void>; onError: (m: string) => void };
+type Props = { id: string; name: string; draft: Draft; hint?: string; onDone: () => void | Promise<void>; onError: (m: string) => void };
 
 // One AI picture waiting for you: approve it, or type what to change and make it again.
-export default function PictureDraft({ id, name, draft, onDone, onError }: Props) {
+export default function PictureDraft({ id, name, draft, hint = 'Shorter hair, blue jacket', onDone, onError }: Props) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const making = draft.state === 'making';
@@ -35,7 +35,7 @@ export default function PictureDraft({ id, name, draft, onDone, onError }: Props
       {draft.label !== 'base' ? <span className="hint">Mood: {draft.label}</span> : null}
       {draft.error && !making ? <span className="error" style={{ fontSize: 14 }}>{draft.error}</span> : null}
       <label className="field"><span>What should change?</span>
-        <textarea className="input" rows={2} value={note} maxLength={300} disabled={busy || making} placeholder="Shorter hair, blue jacket" onChange={(e) => setNote(e.target.value)} />
+        <textarea className="input" rows={2} value={note} maxLength={300} disabled={busy || making} placeholder={hint} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="row wrap" style={{ gap: 8 }}>
         <button type="button" className="btn btn-primary" disabled={busy || making || draft.state !== 'ready'} onClick={() => act({ action: 'draft-approve' })}>Use it</button>
