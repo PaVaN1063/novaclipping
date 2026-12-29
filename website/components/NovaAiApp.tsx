@@ -294,7 +294,7 @@ export default function NovaAiApp() {
 
       <div className="toast-wrap" aria-live="polite">
         <AnimatePresence>
-          {toasts.map((t) => <motion.div key={t.id} className={`toast ${t.tone}`} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{t.text}</motion.div>)}
+          {toasts.map((t) => <motion.div key={t.id} className={`toast ${t.tone}`} initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{t.text}</motion.div>)}
         </AnimatePresence>
       </div>
     </>

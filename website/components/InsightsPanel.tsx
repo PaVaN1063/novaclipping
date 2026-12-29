@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 type PostStat = { title: string; url: string | null; at: string | null; views: number | null; likes: number | null; comments: number | null; shares?: number | null; saves?: number | null };
 type Data = {
   ok: boolean; at: string;
+  kinds?: { kind: string; posts: number; youtube: { posts: number; avg: number } | null; instagram: { posts: number; avg: number } | null; best: { title: string; url: string | null; views: number } | null }[];
   nova: {
     clipsMade: number; postedYoutube: number; postedInstagram: number; waiting: number; onHold: number;
     avgViral: number | null; bestClip: { title: string; viral: number } | null;
@@ -71,8 +72,26 @@ export default function InsightsPanel() {
   );
   const { nova, youtube: yt, instagram: ig } = d || {};
   const views = [yt?.ok && yt.totals ? `YouTube ${n(yt.totals.views)}` : '', ig?.ok && ig.totals ? `Instagram ${n(ig.totals.views)}` : ''].filter(Boolean).join(', ');
+  const kinds = d?.kinds || [];
   return (
     <>
+      <Fold id="home-kinds" title="What works best" meta={!d ? err || 'Loading…' : kinds.length ? `${kinds[0].kind} get the most views` : 'Shows after your first posts'}>
+        {kinds.length ? (
+          <>
+            <div className="ins-table kinds" role="table" aria-label="Average views for each type of video">
+              <div className="ins-row ins-head" role="row"><span>Type</span><span>YouTube</span><span>Instagram</span></div>
+              {kinds.map((k) => (
+                <div key={k.kind} className="ins-row" role="row">
+                  <span className="ins-title">{k.kind}{k.best ? <span className="hint" style={{ display: 'block' }}>Best: {k.best.url ? <a href={k.best.url} target="_blank" rel="noreferrer">{k.best.title}</a> : k.best.title}, {n(k.best.views)} views</span> : null}</span>
+                  <span>{k.youtube ? <>{n(k.youtube.avg)}<span className="hint">{k.youtube.posts} {k.youtube.posts === 1 ? 'post' : 'posts'}</span></> : '–'}</span>
+                  <span>{k.instagram ? <>{n(k.instagram.avg)}<span className="hint">{k.instagram.posts} {k.instagram.posts === 1 ? 'post' : 'posts'}</span></> : '–'}</span>
+                </div>
+              ))}
+            </div>
+            <p className="hint">Average views per post, from the latest 50 YouTube and 36 Instagram posts.</p>
+          </>
+        ) : <p className="muted">{err || (d ? 'Once videos are posted, this compares stories, montages, songs and clips.' : 'Loading the numbers…')}</p>}
+      </Fold>
       <Fold id="home-channels" title="How your channels are doing" meta={!d ? err || 'Loading…' : views ? `Views on Nova posts: ${views}` : 'No numbers yet'}>
         {!yt || !ig ? <p className="muted">{err || 'Loading the numbers…'}</p> : (
           <div className="chan">

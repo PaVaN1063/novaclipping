@@ -14,12 +14,12 @@ export function AutoRefresh({ active, seconds = 5 }: { active: boolean; seconds?
   return null;
 }
 
-export function RetryButton({ id, label = 'Retry failed' }: { id: string; label?: string }) {
+export function RetryButton({ id, clip, label = 'Retry failed' }: { id: string; clip?: string; label?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   async function retry() {
     setBusy(true);
-    await fetch(`/api/batches/${id}/retry`, { method: 'POST' });
+    await fetch(`/api/batches/${id}/retry${clip ? `?clip=${encodeURIComponent(clip)}` : ''}`, { method: 'POST' });
     setBusy(false);
     router.refresh();
   }

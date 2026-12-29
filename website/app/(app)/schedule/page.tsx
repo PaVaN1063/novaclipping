@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { IconChevron } from '@/components/Icons';
 import { Fold, Folds } from '@/components/Accordion';
+import { RetryButton } from '@/components/BatchActions';
 import ClipPic, { ClipPics } from '@/components/ClipPic';
 import PlatformIcon from '@/components/PlatformIcon';
 import PostingPlan from '@/components/PostingPlan';
@@ -172,9 +173,10 @@ function DayRow({ it }: { it: DayItem }) {
         <span className="hint num">{fmtWhen(it.at)}</span>
         <span style={{ fontWeight: 550 }}>{it.title}</span>
         <span className="row wrap" style={{ gap: 6 }}>{it.posts.map((p) => <span key={p.id} className={`chip ${p.status === 'failed' ? 'chip-danger' : p.status === 'done' ? 'chip-ok' : ''}`}>{platformName[p.platform]}: {postLabel(p).text}</span>)}</span>
-        {err ? <span className="hint" style={{ color: 'var(--warn)' }}>{err.error}</span> : null}
+        {err ? <span className="hint" style={{ color: 'var(--warn)' }}>{err.error}{isFailed(it) && !it.hasFile ? ' Its video is no longer on the server.' : ''}</span> : null}
       </div>
-      <Link href={isFailed(it) && batch ? `/batches/${batch}` : it.href || `/batches/${batch}`} className="btn btn-ghost">{isFailed(it) ? 'Fix' : 'Open'}</Link>
+      {isFailed(it) && it.hasFile && batch ? <RetryButton id={batch} clip={it.key} label="Try again" /> : null}
+      <Link href={isFailed(it) && batch ? `/batches/${batch}` : it.href || `/batches/${batch}`} className="btn btn-ghost">{isFailed(it) ? 'Details' : 'Open'}</Link>
     </div>
   );
 }

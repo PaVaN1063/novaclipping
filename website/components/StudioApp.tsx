@@ -44,7 +44,7 @@ type Est = {
   now: { clips: number; label: string; basis: string };
   table: { clips: number; label: string }[];
 };
-type Toast = { id: number; text: string; tone?: 'ok' | 'warn' };
+type Toast = { id: number; text: string; tone?: 'ok' | 'warn'; undo?: () => void };
 
 const TABS: { key: string; label: string; statuses: Status[] }[] = [
   { key: 'needs', label: 'Needs you', statuses: ['confirm', 'approval'] },
@@ -175,10 +175,10 @@ export default function StudioApp() {
   }, [clips, link, mode, fileSecs]);
   const tabTouched = useRef(false);
 
-  const toast = useCallback((text: string, t?: Toast['tone']) => {
+  const toast = useCallback((text: string, t?: Toast['tone'], undo?: () => void) => {
     const id = Date.now() + Math.random();
-    setToasts((x) => [...x, { id, text, tone: t }]);
-    setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), 7000);
+    setToasts((x) => [...x, { id, text, tone: t, undo }]);
+    setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), undo ? 12000 : 7000);
   }, []);
 
   const load = useCallback(async () => {
@@ -325,9 +325,14 @@ export default function StudioApp() {
   }
 
   async function act(id: string, action: string, extra: Record<string, unknown> = {}) {
+    const before = s?.library.find((c) => c.id === id)?.status;
+    const undo = before && ['confirm', 'approval', 'ready', 'on_hold'].includes(before) ? () => void act(id, 'undo', { to: before }) : undefined;
     try {
       await api(`/api/library/${id}`, { action, ...extra });
-      if (action === 'post') toast(extra.at ? 'Scheduled. It goes out at its time.' : 'Queued — it goes out within minutes (5 minutes after the previous post).', 'ok');
+      if (action === 'post') toast(extra.at ? 'Scheduled. It goes out at its time.' : 'It goes out in a few minutes.', 'ok', undo);
+      if (action === 'hold') toast('Skipped. It is on hold.', undefined, undo);
+      if (action === 'approve') toast('Approved. Nova picks the time.', 'ok', undo);
+      if (action === 'undo') toast('Undone.');
       await load();
     } catch (e) {
       const msg = (e as Error).message;
@@ -592,7 +597,7 @@ export default function StudioApp() {
       ) : null}
 
       <div className="toast-wrap" aria-live="polite">
-        {toasts.map((t) => <div key={t.id} className={`toast ${t.tone || ''}`}>{t.text}</div>)}
+        {toasts.map((t) => <div key={t.id} className={`toast ${t.tone || ''}`}>{t.text}{t.undo ? <button type="button" onClick={() => { t.undo?.(); setToasts((x) => x.filter((y) => y.id !== t.id)); }}>Undo</button> : null}</div>)}
       </div>
     </>
   );
