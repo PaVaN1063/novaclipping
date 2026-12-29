@@ -24,7 +24,7 @@ const view = async () => {
       return { ...s, before: undefined, hasBefore: !!s.before, needs: needsOf(s, l, all).map((n) => ({ ...n, draft: n.id ? drafts[n.id] || null : null })),
         shots: l ? { ...l, shots: l.shots.map((x) => { const b = backgroundFor(x.place, all); const f = b?.images.find((i) => i.label === 'base') || b?.images[0]; return { ...x, background: b && f ? { id: b.id, name: b.name, image: f.file } : null }; }), need: minClips(l.shots.length), stale: !!s.savedAt && s.savedAt > l.madeAt } : null, shotState: shotState(s.id), voices: { ...DEFAULT_VOICES, ...(s.voices || {}) }, build: s.build || null, readiness: readiness(s, all, recordings) };
     })),
-    characters: chars.map((c) => ({ id: c.id, name: c.name, group: c.group, voice: c.voice, image: (c.images.find((i) => i.label === 'base') || c.images[0])?.file || null, pictures: c.images.length })),
+    characters: chars.map((c) => ({ id: c.id, name: c.name, group: c.group, voice: c.voice, role: c.role, look: c.look, image: (c.images.find((i) => i.label === 'base') || c.images[0])?.file || null, pictures: c.images.length })),
     imageAi: !!(await imageCreds()),
     voiceOptions: STORY_VOICES,
     clone: { ready: CLONE_READY, female: recordings.some((r) => r.voice === 'female' && r.use), male: recordings.some((r) => r.voice === 'male' && r.use) },
