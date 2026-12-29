@@ -76,7 +76,7 @@ function work(id: string, kind: Doing, fn: () => Promise<void>) {
   })().catch((e) => patch(id, { error: e instanceof Error ? e.message : String(e) }).catch(() => {})).finally(() => { doing().delete(id); });
 }
 
-type Plan = { title: string; concept: string; cast: { name: string; isNew: boolean; who: string }[] };
+type Plan = { title: string; concept: string; cast: { name: string; isNew: boolean; who: string; fits: boolean }[] };
 /** The idea becomes a short concept and a cast: people you already have, plus new ones only when the idea needs them. */
 async function plan(id: string, note = '') {
   const m = await get(id);
@@ -88,13 +88,13 @@ ${m.title && note ? `\nThe plan the creator saw:\nTitle: ${m.title}\nStory: ${m.
 The creator's idea: ${m.asked || '(nothing typed: invent a fresh one, in a place none of the others use)'}
 
 Characters who already exist (use these exact names; the ones marked READY have a picture, prefer them):
-${chars.map((c) => `- ${c.name}${c.images.length ? ' [READY]' : ''}: ${c.role}`).join('\n')}
+${chars.map((c) => `- ${c.name}${c.images.length ? ' [READY]' : ''}: ${c.role}${c.look ? ` (${c.look.slice(0, 110)})` : ''}`).join('\n')}
 ${before ? `\nOther episodes, do not repeat them:\n${before}\n` : ''}
 Return:
 - title: under 60 characters, scroll-stopping, about the surprise. Do not start with "They Laughed at".
 - concept: 3 short sentences: where it happens and how they treat Leo; how the truth comes out; how it ends.
-- cast: 3 or 4 people including Leo: him, one or two rude ones, and the one who reveals him. If the idea describes a person (their age, look, job or attitude), that person must be in the cast: use someone from the list ONLY when their description really is that person, otherwise isNew = true with a good new name (at most 2 new people). Never turn a described person into somebody different. who: for a new person, one line on who they are, their age and how they look; for the others one line on their part in this story.`,
-    { type: 'OBJECT', properties: { title: { type: 'STRING' }, concept: { type: 'STRING' }, cast: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, isNew: { type: 'BOOLEAN' }, who: { type: 'STRING' } }, required: ['name', 'isNew', 'who'] } } }, required: ['title', 'concept', 'cast'] },
+- cast: 3 or 4 people including Leo: him, one or two rude ones, and the one who reveals him. If the idea describes a person (their age, look, job or attitude), that person must be in the cast: use someone from the list ONLY when their description really is that person, otherwise isNew = true with a good new name (at most 2 new people). Never turn a described person into somebody different. who: for a new person, one line on who they are, their age and how they look; for the others one line on their part in this story. fits: compare the person in the list with what the idea says about this part. false when their age, money, job or attitude is different (a poor neighbour does not fit a rich old lady; a woman of 24 does not fit an old lady). true for Leo and for everybody new.`,
+    { type: 'OBJECT', properties: { title: { type: 'STRING' }, concept: { type: 'STRING' }, cast: { type: 'ARRAY', items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, isNew: { type: 'BOOLEAN' }, who: { type: 'STRING' }, fits: { type: 'BOOLEAN' } }, required: ['name', 'isNew', 'who', 'fits'] } } }, required: ['title', 'concept', 'cast'] },
     { timeoutMs: 30_000 });
   const title = text(data.title, 120), concept = text(data.concept, 700);
   if (!title || !concept) throw new Error('The AI did not finish the idea. Try again.');
@@ -104,10 +104,11 @@ Return:
   const made = [...m.made];
   for (const x of (data.cast || []).slice(0, 5)) {
     if (cast.length >= 4) break;
-    const has = find(text(x.name, 40));
+    const known = find(text(x.name, 40));
+    const has = known && (x.fits !== false || known.id === leo?.id) ? known : undefined; // somebody who does not fit the part is created new
     if (has) { if (!cast.includes(has.id)) cast.push(has.id); continue; }
-    if (!x.isNew || made.length - m.made.length >= 2) continue;
-    const c = await inventCharacter(`${text(x.name, 40)}: ${text(x.who, 300)}`, 'npc', concept);
+    if ((!x.isNew && !known) || made.length - m.made.length >= 2) continue;
+    const c = await inventCharacter(`${known ? '' : `${text(x.name, 40)}: `}${text(x.who, 300)}. The idea: ${m.asked || concept}${note ? `. Also: ${note}` : ''}`, 'npc', concept);
     made.push(c.id);
     cast.push(c.id);
   }
