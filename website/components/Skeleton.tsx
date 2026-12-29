@@ -6,11 +6,11 @@ export function Skel({ w, h = 14, r = 8, style }: { w?: number | string; h?: num
 /** Clip cards (Studio): a tall picture and two text lines each. */
 export function ClipGridSkeleton({ n = 6 }: { n?: number }) {
   return (
-    <div className="st-grid" role="status" aria-label="Loading clips">
+    <div className="picks" role="status" aria-label="Loading clips">
       {Array.from({ length: n }).map((_, i) => (
-        <div key={i} className="st-clip skel-card">
-          <Skel h={260} r={0} />
-          <div className="st-body"><Skel w="80%" h={16} /><Skel w="55%" h={12} /><Skel w="100%" h={36} r={10} /></div>
+        <div key={i} className="col" style={{ gap: 10 }}>
+          <Skel h="auto" r={18} style={{ aspectRatio: '9 / 16' }} />
+          <Skel w="80%" h={14} /><Skel w="50%" h={11} />
         </div>
       ))}
     </div>

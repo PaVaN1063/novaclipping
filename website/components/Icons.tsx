@@ -16,17 +16,12 @@ const base = (size: number) => ({
 
 export function NovaMark({ size = 26 }: P) {
   // The Nova Clipping mark: a play button on a violet badge, cut by a diagonal slash (the "clip").
+  // One flat colour, so it also draws right when another copy of it is hidden on the page.
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <defs>
-        <linearGradient id="nova-mark-g" x1="3" y1="2" x2="29" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#a99cff" />
-          <stop offset="1" stopColor="#5b45e8" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill="url(#nova-mark-g)" />
+      <rect width="32" height="32" rx="9" fill="#7a63f0" />
       <path d="M12 9.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 12 9.2Z" fill="#fff" />
-      <path d="M7.5 26 24.5 6" stroke="url(#nova-mark-g)" strokeWidth="2.6" strokeLinecap="round" />
+      <path d="M7.5 26 24.5 6" stroke="#7a63f0" strokeWidth="2.6" strokeLinecap="round" />
     </svg>
   );
 }
@@ -155,3 +150,6 @@ export const IconStop = ({ size = 14 }: P) => (
     <rect x="6" y="6" width="12" height="12" rx="2" />
   </svg>
 );
+
+export const IconHome = ({ size = 22 }: P) => (<S size={size}><path d="m3.5 11 8.5-7 8.5 7" /><path d="M5.5 9.5V20h13V9.5" /><path d="M10 20v-5.5h4V20" /></S>);
+export const IconSpark = ({ size = 22 }: P) => (<S size={size}><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" /></S>);
