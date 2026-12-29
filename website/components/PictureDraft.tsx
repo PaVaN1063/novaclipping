@@ -23,24 +23,24 @@ export default function PictureDraft({ id, name, draft, onDone, onError }: Props
   }
 
   return (
-    <article className="card" style={{ gap: 8, padding: 12 }}>
+    <article className="draft">
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-        <strong style={{ flex: 1 }}>{name}</strong>
-        <span className={`chip ${making ? 'chip-accent' : draft.state === 'ready' ? 'chip-warn' : 'chip-danger'}`}>{making ? 'Making…' : draft.state === 'ready' ? 'Your approval' : 'Failed'}</span>
+        <strong className="grow" style={{ fontWeight: 550 }}>{name}</strong>
+        <span className={`chip ${making ? 'chip-accent' : draft.state === 'ready' ? 'chip-warn' : 'chip-danger'}`}>{making ? 'Making…' : draft.state === 'ready' ? 'Your OK?' : 'Failed'}</span>
       </div>
       {draft.file
         // eslint-disable-next-line @next/next/no-img-element
-        ? <img src={`/api/characters/file?id=${encodeURIComponent(id)}&file=${encodeURIComponent(draft.file)}`} alt={`${name}, new picture`} style={{ width: '100%', maxHeight: 420, objectFit: 'contain', borderRadius: 8, background: 'var(--surface-2)', opacity: making ? 0.45 : 1 }} />
-        : <div style={{ height: 180, display: 'grid', placeItems: 'center', background: 'var(--surface-2)', borderRadius: 8 }} className="muted">{making ? '🎨 Drawing… about 20 seconds' : 'No picture'}</div>}
-      {draft.label !== 'base' ? <span className="hint">Expression: {draft.label}</span> : null}
+        ? <img src={`/api/characters/file?id=${encodeURIComponent(id)}&file=${encodeURIComponent(draft.file)}`} alt={`${name}, new picture`} style={{ width: '100%', maxHeight: 420, objectFit: 'contain', borderRadius: 14, background: 'var(--surface-2)', opacity: making ? 0.45 : 1 }} />
+        : <div style={{ height: 180, display: 'grid', placeItems: 'center', background: 'var(--surface-2)', borderRadius: 14 }} className="muted">{making ? 'Drawing it, about 20 seconds' : 'No picture'}</div>}
+      {draft.label !== 'base' ? <span className="hint">Mood: {draft.label}</span> : null}
       {draft.error && !making ? <span className="error" style={{ fontSize: 14 }}>{draft.error}</span> : null}
       <label className="field"><span>What should change?</span>
-        <textarea className="input" rows={2} value={note} maxLength={300} disabled={busy || making} placeholder="e.g. shorter hair, blue jacket" onChange={(e) => setNote(e.target.value)} />
+        <textarea className="input" rows={2} value={note} maxLength={300} disabled={busy || making} placeholder="Shorter hair, blue jacket" onChange={(e) => setNote(e.target.value)} />
       </label>
-      <div className="sg-actions" style={{ flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-primary" disabled={busy || making || draft.state !== 'ready'} onClick={() => act({ action: 'draft-approve' })}>✓ Approve</button>
-        <button type="button" className="btn btn-ghost" disabled={busy || making} onClick={() => act({ action: 'draw', label: draft.label, note })}>↻ Regenerate</button>
-        <button type="button" className="btn btn-ghost" disabled={busy || making} onClick={() => act({ action: 'draft-drop' })}>Discard</button>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button type="button" className="btn btn-primary" disabled={busy || making || draft.state !== 'ready'} onClick={() => act({ action: 'draft-approve' })}>Use it</button>
+        <button type="button" className="btn btn-ghost" disabled={busy || making} onClick={() => act({ action: 'draw', label: draft.label, note })}>Draw again</button>
+        <button type="button" className="btn btn-ghost" disabled={busy || making} onClick={() => act({ action: 'draft-drop' })}>Remove</button>
       </div>
     </article>
   );

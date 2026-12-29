@@ -3,10 +3,12 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JobDetails, { DetailsToggle } from './JobDetails';
-import { IconPause, IconPencil, IconPlay, IconStop } from './Icons';
+import { IconCheck, IconPause, IconPlay, IconStop, IconUpload, IconX } from './Icons';
 import { useAsk } from './Ask';
 import DriveStatus from './DriveStatus';
-import Accordion from './Accordion';
+import { Fold, Folds } from './Accordion';
+import ClipPic from './ClipPic';
+import { CreateTabs } from './PageTabs';
 import { ClipGridSkeleton } from './Skeleton';
 
 type Status = 'confirm' | 'approval' | 'ready' | 'scheduled' | 'posted' | 'on_hold' | 'deleted';
@@ -45,14 +47,16 @@ type Est = {
 type Toast = { id: number; text: string; tone?: 'ok' | 'warn' };
 
 const TABS: { key: string; label: string; statuses: Status[] }[] = [
-  { key: 'all', label: 'All on VM', statuses: ['confirm', 'approval', 'ready', 'scheduled', 'posted', 'on_hold'] },
   { key: 'needs', label: 'Needs you', statuses: ['confirm', 'approval'] },
-  { key: 'ready', label: 'Ready to post', statuses: ['ready'] },
+  { key: 'ready', label: 'Ready', statuses: ['ready'] },
   { key: 'scheduled', label: 'Scheduled', statuses: ['scheduled'] },
   { key: 'posted', label: 'Posted', statuses: ['posted'] },
   { key: 'hold', label: 'On hold', statuses: ['on_hold'] },
+  { key: 'all', label: 'All', statuses: ['confirm', 'approval', 'ready', 'scheduled', 'posted', 'on_hold'] },
   { key: 'deleted', label: 'Deleted', statuses: ['deleted'] },
 ];
+type Kind = 'all' | 'clips' | 'montages' | 'stories';
+const isKind = (c: Clip, k: Kind) => (k === 'all' ? true : k === 'montages' ? !!c.montage : k === 'stories' ? !!c.story : !c.montage && !c.story);
 
 const GB = 1024 ** 3;
 // India time, 12-hour clock: "Wed, 2 Dec, 5:22 pm"
@@ -88,7 +92,6 @@ function JobTimes({ j }: { j: Job }) {
     </div>
   );
 }
-const tone = (n: number) => (n >= 85 ? 'hi' : n >= 70 ? 'mid' : 'lo');
 const platformName = (p: string) => (p === 'youtube' ? 'YouTube' : p === 'instagram' ? 'Instagram' : p);
 
 async function api<T = { ok: boolean; error?: string }>(url: string, body?: unknown, method = 'POST'): Promise<T> {
@@ -117,14 +120,15 @@ export default function StudioApp() {
   const [s, setS] = useState<State | null>(null);
   const [err, setErr] = useState('');
   const [project, setProject] = useState<string>('all');
+  const [target, setTarget] = useState<string>(''); // the project new clips go into
   const [tab, setTab] = useState('needs');
-  const [kind, setKind] = useState<'all' | 'clips' | 'montages' | 'stories'>('montages');
+  const [kind, setKind] = useState<Kind>('montages');
+  const [cur, setCur] = useState<string | null>(null); // the clip open in the side panel
+  const [selecting, setSelecting] = useState(false);
   // /studio?kind=stories (from Scripts → "waiting for your approval in Studio") opens the stories
-  useEffect(() => { const k = new URLSearchParams(window.location.search).get('kind'); if (k === 'stories' || k === 'all') { setKind(k); setTab('needs' as typeof tab); tabTouched.current = true; } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const k = new URLSearchParams(window.location.search).get('kind'); if (k === 'stories' || k === 'all') { setKind(k); setTab('needs'); tabTouched.current = true; } const id = new URLSearchParams(window.location.search).get('clip'); if (id) { setKind('all'); setTab('all'); setCur(id); tabTouched.current = true; } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [jobTab, setJobTab] = useState<'success' | 'failed' | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [newName, setNewName] = useState('');
-  const [adding, setAdding] = useState(false);
   const [mode, setMode] = useState<'link' | 'file'>('link');
   const [link, setLink] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -182,12 +186,14 @@ export default function StudioApp() {
       const j = await api<State & { ok: boolean }>('/api/studio/state', undefined, 'GET');
       setS(j);
       setErr('');
-      if (j.reminder.length && remind === null) {
-        setRemind(j.reminder);
-        setPicked(new Set(j.reminder));
+      // Song clips are looked after on the Songs page, so only list the ones shown here.
+      const old = j.reminder.filter((id) => j.library.some((c) => c.id === id));
+      if (old.length && remind === null) {
+        setRemind(old);
+        setPicked(new Set(old));
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not load the Studio.');
+      setErr(e instanceof Error ? e.message : 'Could not load your clips.');
     }
   }, [remind]);
 
@@ -211,7 +217,8 @@ export default function StudioApp() {
   const failedJobs = listed.filter((j) => j.status === 'failed');
   const doneJobs = listed.filter((j) => j.status === 'done');
   const jt = jobTab ?? (doneJobs.length || !failedJobs.length ? 'success' : 'failed');
-  const counts = Object.fromEntries(TABS.map((t) => [t.key, lib.filter((c) => t.statuses.includes(c.status)).length]));
+  const ofKind = lib.filter((c) => isKind(c, kind));
+  const counts = Object.fromEntries(TABS.map((t) => [t.key, ofKind.filter((c) => t.statuses.includes(c.status)).length]));
 
   // Open the first tab that has something, until you pick one yourself.
   useEffect(() => {
@@ -220,32 +227,43 @@ export default function StudioApp() {
     if (first) setTab(first.key);
   }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const montageCount = lib.filter((c) => c.montage && c.status !== 'deleted').length;
-  const storyCount = lib.filter((c) => c.story && c.status !== 'deleted').length;
-  const shown = lib.filter((c) => TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
-    .filter((c) => (kind === 'all' ? true : kind === 'montages' ? !!c.montage : kind === 'stories' ? !!c.story : !c.montage && !c.story))
+  // New clips go into the project used last (or the first one).
+  useEffect(() => {
+    if (target || !s) return;
+    let last = '';
+    try { last = localStorage.getItem('nova-project') || ''; } catch { /* ignore */ }
+    setTarget(s.projects.some((p) => p.id === last) ? last : s.projects[0]?.id || '');
+  }, [s, target]);
+
+  const kindCount = (k: Kind) => lib.filter((c) => c.status !== 'deleted' && isKind(c, k)).length;
+  const shown = ofKind.filter((c) => TABS.find((t) => t.key === tab)!.statuses.includes(c.status))
     .sort((a, b) => (tab === 'all' ? b.createdAt.localeCompare(a.createdAt) : b.currentScore - a.currentScore));
   const shownBytes = shown.reduce((n, c) => n + (c.size || 0), 0);
   const deletable = (c: Clip) => ['posted', 'on_hold', 'ready', 'approval', 'confirm', 'scheduled'].includes(c.status);
   const pname = (id: string) => projects.find((p) => p.id === id)?.name || 'Project';
 
-  async function addProject() {
-    const name = newName.trim();
-    if (!name) return;
+  async function addProject(): Promise<string | null> {
+    const name = (await ask({ title: 'New project', input: { value: '', placeholder: 'For example: Gaming' }, ok: 'Create' })) as string | null;
+    if (!name?.trim()) return null;
     try {
-      const j = await api<{ ok: boolean; project: Project }>('/api/studio/projects', { name });
-      setNewName('');
-      setAdding(false);
-      setProject(j.project.id);
+      const j = await api<{ ok: boolean; project: Project }>('/api/studio/projects', { name: name.trim() });
+      pickTarget(j.project.id);
       await load();
-    } catch (e) { toast((e as Error).message, 'warn'); }
+      return j.project.id;
+    } catch (e) { toast((e as Error).message, 'warn'); return null; }
+  }
+  function pickTarget(id: string) {
+    setTarget(id);
+    try { localStorage.setItem('nova-project', id); } catch { /* ignore */ }
   }
 
   async function start() {
-    if (project === 'all') return toast('Pick or create a project first.', 'warn');
+    if (mode === 'link' ? !link.trim() : !file) return toast(mode === 'link' ? 'Paste a video link first.' : 'Choose a video file first.', 'warn');
+    const into = target || (await addProject());
+    if (!into) return;
     setBusy(true);
     try {
-      let body: Record<string, unknown> = { projectId: project, targetClips: clips === 'auto' ? null : Number(clips), sourceSeconds: mode === 'file' ? fileSecs : null, rights: rights || null };
+      let body: Record<string, unknown> = { projectId: into, targetClips: clips === 'auto' ? null : Number(clips), sourceSeconds: mode === 'file' ? fileSecs : null, rights: rights || null };
       if (mode === 'link') {
         if (!link.trim()) throw new Error('Paste a video link first.');
         body.url = link.trim();
@@ -261,9 +279,10 @@ export default function StudioApp() {
       const r = await api<{ ok: boolean; waitingFor: string | null; storageFull: boolean }>('/api/studio/jobs', body);
       setLink('');
       setFile(null);
+      setMode('link');
       if (r.storageFull) toast('Storage is full. This project waits until you delete old clips.', 'warn');
-      else if (r.waitingFor) toast(`Studio is busy with “${r.waitingFor}”. “${pname(project)}” starts as soon as it finishes.`, 'warn');
-      else toast(`Clipping started for “${pname(project)}”.`, 'ok');
+      else if (r.waitingFor) toast(`Nova is busy with “${r.waitingFor}”. “${pname(into)}” starts as soon as it finishes.`, 'warn');
+      else toast(`Clipping started in “${pname(into)}”.`, 'ok');
       await load();
     } catch (e) {
       toast((e as Error).message, 'warn');
@@ -287,12 +306,12 @@ export default function StudioApp() {
   }
 
   async function bulkDelete(ids: string[]) {
-    if (!ids.length || !(await ask({ title: `Delete ${ids.length} clip${ids.length > 1 ? 's' : ''} from the VM?`, text: 'Their video files are deleted, and scheduled ones won’t be posted. A record of each stays under “Deleted”.', ok: 'Delete', danger: true }))) return;
+    if (!ids.length || !(await ask({ title: `Delete ${ids.length} clip${ids.length > 1 ? 's' : ''} from the server?`, text: 'Their video files are deleted, and scheduled ones won’t be posted. A record of each stays under “Deleted”.', ok: 'Delete', danger: true }))) return;
     try {
       await api('/api/library/bulk', { action: 'delete', ids });
       setPicked(new Set());
       setSel(new Set());
-      toast('Deleted from the VM.', 'ok');
+      toast('Deleted from the server.', 'ok');
       await load();
     } catch (e) { toast((e as Error).message, 'warn'); }
   }
@@ -330,7 +349,7 @@ export default function StudioApp() {
                 <span><strong>{pname(j.projectId)}</strong> · <span className="muted">{j.source.kind === 'url' ? j.source.url : j.source.fileName}</span></span>
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span className={`chip ${j.status === 'failed' ? 'chip-danger' : j.status === 'waiting' ? (j.paused ? '' : 'chip-warn') : j.status === 'done' ? 'chip-ok' : 'chip-accent'}`}>
-                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}${j.montage?.made ? ` · 🎬 ${j.montage.made} montage${j.montage.made === 1 ? '' : 's'}` : ''}` : `${j.progress}%`}
+                    {j.status === 'failed' ? (stoppedError(j.error) ? 'Stopped' : 'Failed') : j.status === 'waiting' ? (j.paused ? 'Paused' : 'Waiting') : j.status === 'done' ? `Done · ${j.clipCount} clip${j.clipCount === 1 ? '' : 's'}${j.montage?.made ? `, ${j.montage.made} montage${j.montage.made === 1 ? '' : 's'}` : ''}` : `${j.progress}%`}
                   </span>
                   {j.status === 'waiting' ? (
                     <>
@@ -364,15 +383,15 @@ export default function StudioApp() {
                 {j.montage && ['pending', 'finding', 'rendering', 'retry'].includes(j.montage.state) ? (
                   <>
                     <span className="progress"><span style={{ width: `${j.montage.state === 'rendering' && j.montage.total ? Math.round((j.montage.made / j.montage.total) * 100) : j.montage.state === 'finding' ? 8 : 2}%` }} /></span>
-                    <span className="hint">🎬 {j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>
+                    <span className="hint">{j.montage.state === 'rendering' ? `Making montages ${Math.min(j.montage.made + 1, j.montage.total)}/${j.montage.total} · ${j.montage.moments} highlight moments found` : j.montage.state === 'finding' ? 'Finding the best moments for montages…' : 'Montages next'}</span>
                   </>
                 ) : j.montage?.state === 'skipped' || j.montage?.state === 'failed' ? (
                   <span className="hint">
-                    🎬 {j.montage.state === 'failed' ? 'Montages failed: ' : 'No montages: '}{j.montage.error}
+                    {j.montage.state === 'failed' ? 'Montages failed: ' : 'No montages: '}{j.montage.error}
                     {j.montage.state === 'failed' ? <> <button type="button" className="btn btn-ghost" style={{ minHeight: 30, padding: '2px 10px' }} onClick={async () => { try { await api(`/api/studio/jobs/${j.id}`, { action: 'montage-retry' }); toast('Montages will be made again in a minute.', 'ok'); await load(); } catch (e) { toast((e as Error).message, 'warn'); } }}>Retry montages</button></> : null}
                   </span>
                 ) : null}
-                <button type="button" className="btn btn-ghost" style={{ minHeight: 30, padding: '2px 10px', alignSelf: 'flex-start' }} onClick={async () => { if (!window.confirm('Delete this video\'s clips (posted and scheduled ones stay) and clip it again?')) return; try { await api(`/api/studio/jobs/${j.id}`, { action: 'reclip' }, 'POST'); toast('Clips removed. The video is clipping again.', 'ok'); await load(); } catch (e) { toast((e as Error).message, 'warn'); } }}>♻ Re-clip this video</button>
+                <button type="button" className="btn btn-ghost" style={{ minHeight: 30, padding: '2px 10px', alignSelf: 'flex-start' }} onClick={async () => { if (!(await ask({ title: 'Clip this video again?', text: 'Its clips are deleted (posted and scheduled ones stay) and new ones are made.', ok: 'Clip again', danger: true }))) return; try { await api(`/api/studio/jobs/${j.id}`, { action: 'reclip' }, 'POST'); toast('Clips removed. The video is clipping again.', 'ok'); await load(); } catch (e) { toast((e as Error).message, 'warn'); } }}>Clip this video again</button>
                 </>
               ) : (
                 <>
@@ -385,256 +404,165 @@ export default function StudioApp() {
             </div>
   );
 
+  const open = shown.find((c) => c.id === cur) || shown[0] || null;
+  const run = activeJobs.filter((j) => j.status !== 'waiting').length;
+  const wait = activeJobs.length - run;
+  const jobLine = [run ? `${run} running` : '', wait ? `${wait} waiting` : '', failedJobs.length ? `${failedJobs.length} failed` : ''].filter(Boolean).join(', ') || `Nothing running, ${doneJobs.length} finished in the last 2 days`;
+  const note = (c: Clip) => c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` : c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` : c.status === 'deleted' ? 'Deleted' : c.status === 'on_hold' ? 'On hold' : c.status === 'ready' ? 'Ready, waits for its turn' : c.status === 'confirm' ? 'Needs a yes' : 'Needs approval';
+  const tick = (id: string) => setSel((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
   return (
     <>
-      <div className="page-head">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h1 className="display">Nova Studio</h1>
-          <p className="muted">Give it a video or a link. Clipping runs on your VM; the best clips are scored, previewed and ready to post.</p>
-        </div>
-        {s?.storage ? (
-          <div className="st-meter" title="Space used on the VM by your clips">
-            <span>Storage · {(s.storage.usedBytes / GB).toFixed(1)} of {(s.storage.limitBytes / GB).toFixed(0)} GB</span>
-            <span className={`progress${used >= 0.9 ? ' full' : ''}`}><span style={{ width: `${Math.min(100, used * 100)}%` }} /></span>
-          </div>
-        ) : null}
-      </div>
+      <header className="page-head">
+        <h1>Turn a long video into clips</h1>
+        <CreateTabs at="/studio" />
+      </header>
 
       {err ? <div className="banner banner-warn" role="alert">{err}</div> : null}
-      {s && !s.gemini ? <div className="banner banner-warn">Add your Gemini key in <Link href="/settings#ai">Settings</Link> to start clipping.</div> : null}
-      {s?.settings.storageFull ? <div className="banner banner-warn">Storage is full. New projects wait until you delete old clips.</div> : null}
+      {s && !s.gemini ? <div className="banner banner-warn"><span>Add your Gemini key in <Link href="/settings#ai">Settings</Link> to start clipping.</span></div> : null}
+      {s?.settings.storageFull ? <div className="banner banner-warn"><span>The server is full, so new videos wait. Delete old clips in the <Link href="/library">Library</Link>.</span></div> : null}
 
-      <section className="card" style={{ gap: 14 }}>
-        <div className="st-bar">
-          <button type="button" className="st-proj" aria-pressed={project === 'all'} onClick={() => setProject('all')}>
-            All projects <span className="n">{s?.library.length ?? 0}</span>
-          </button>
-          {projects.map((p) => (
-            <button key={p.id} type="button" className="st-proj" aria-pressed={project === p.id} onClick={() => setProject(p.id)}>
-              {p.name} <span className="n">{s?.library.filter((c) => c.projectId === p.id).length ?? 0}</span>
-            </button>
-          ))}
-          {project !== 'all' && projects.some((p) => p.id === project) ? (
-            <button type="button" className="icon-btn" aria-label="Rename this project" data-tip="Rename" onClick={() => renameProject(project)}><IconPencil /></button>
-          ) : null}
-          {adding ? (
-            <span style={{ display: 'inline-flex', gap: 6 }}>
-              <input className="input" style={{ minHeight: 38, width: 180 }} autoFocus placeholder="Project name" value={newName}
-                onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addProject()} />
-              <button type="button" className="btn btn-primary" style={{ minHeight: 38 }} onClick={addProject}>Add</button>
-            </span>
+      <section className="card make">
+        <div className="make-row">
+          {mode === 'file' && file ? (
+            <span className="make-file"><span className="truncate grow">{file.name}</span><button type="button" className="icon-btn" aria-label="Remove this file" onClick={() => { setFile(null); setMode('link'); }}><IconX /></button></span>
           ) : (
-            <button type="button" className="st-proj" onClick={() => setAdding(true)}>+ New project</button>
+            <input className="input" placeholder="Paste a YouTube or Twitch link" aria-label="Video link" value={link} onChange={(e) => { setMode('link'); setLink(e.target.value); }} onKeyDown={(e) => e.key === 'Enter' && !busy && start()} />
           )}
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-          <div className="seg" role="radiogroup" style={{ flex: '0 0 auto' }}>
-            <button type="button" role="radio" aria-checked={mode === 'link'} onClick={() => setMode('link')} style={{ padding: '0 16px' }}>Video link</button>
-            <button type="button" role="radio" aria-checked={mode === 'file'} onClick={() => setMode('file')} style={{ padding: '0 16px' }}>Upload a video</button>
-          </div>
-          {mode === 'link' ? (
-            <input className="input" style={{ flex: '1 1 300px' }} placeholder="Paste a YouTube or Twitch link" value={link} onChange={(e) => setLink(e.target.value)} />
-          ) : (
-            <input className="input" style={{ flex: '1 1 300px', paddingTop: 10 }} type="file" accept="video/*" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          )}
-          <label className="st-clips" title="Who owns this footage? Your own recordings and campaign footage can auto-post.">
-            <span>Rights</span>
-            <select className="select" value={rights} onChange={(e) => setRights(e.target.value)}>
-              <option value="">Not sure</option>
-              <option value="own">My own recording</option>
-              {(s?.campaigns || []).map((c) => <option key={c.id} value={`campaign:${c.id}`}>Campaign: {c.name}</option>)}
-            </select>
+          <label className="btn btn-ghost">
+            <IconUpload /> Upload a file
+            <input type="file" accept="video/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0] || null; e.target.value = ''; if (f) { setFile(f); setMode('file'); } }} />
           </label>
-          <label className="st-clips" title="How many clips to make from this video">
-            <span>Clips</span>
-            <select className="select" value={clips || 'auto'} onChange={(e) => setClips(e.target.value)}>
-              <option value="auto">Auto (3–6)</option>
-              {[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-          <button type="button" className="btn btn-primary" disabled={busy || project === 'all'} onClick={start}>
-            {upPct !== null ? `Uploading ${upPct}%` : busy ? 'Starting…' : 'Start clipping'}
-          </button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={start}>{upPct !== null ? `Uploading ${upPct}%` : busy ? 'Starting…' : 'Make clips'}</button>
         </div>
-        <span className="hint">
-          {project === 'all' ? 'Pick a project (or create one) to start clipping into it. ' : `Clips go into “${pname(project)}”. `}
-          Up to {s?.settings.maxParallel ?? 2} projects clip at the same time; others wait in line.
-        </span>
-        {est ? (
-          <div className="st-est">
-            <div>
-              ⏱ <b>{est.now.label}</b> for {clips === 'auto' ? 'Auto (usually ~5 clips)' : `${est.now.clips} clip${est.now.clips > 1 ? 's' : ''}`}
-              {est.seconds ? <> from a {Math.round(est.seconds / 60)}-min video{est.title ? <> · <span className="muted">{est.title.slice(0, 60)}</span></> : null}</> : <> (assuming a ~30-min video — paste a YouTube link or pick a file for a better guess)</>}
-              {est.busy ? <span className="muted"> · {est.busy} other project{est.busy > 1 ? 's are' : ' is'} clipping now, so it can take longer</span> : null}
-              <button type="button" className="linkish" onClick={() => setShowTable((v) => !v)}>{showTable ? 'hide' : 'compare counts'}</button>
+        <Folds plain>
+          <Fold id="clips-options" title="Options" meta={`${target ? pname(target) : 'No project yet'}, ${!clips || clips === 'auto' ? 'Nova picks 3 to 6 clips' : `${clips} clips`}${est ? `, about ${est.now.label.replace(/^about |^~/i, '')}` : ''}`}>
+            <div className="form-grid">
+              <label className="field"><span>Project</span>
+                <select className="select" value={target} onChange={(e) => (e.target.value === '+' ? void addProject() : pickTarget(e.target.value))}>
+                  {!projects.length ? <option value="">No project yet</option> : null}
+                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  <option value="+">New project…</option>
+                </select>
+              </label>
+              <label className="field"><span>Whose video is it?</span>
+                <select className="select" value={rights} onChange={(e) => setRights(e.target.value)}>
+                  <option value="">Not sure</option>
+                  <option value="own">My own recording</option>
+                  {(s?.campaigns || []).map((c) => <option key={c.id} value={`campaign:${c.id}`}>Campaign: {c.name}</option>)}
+                </select>
+              </label>
+              <label className="field"><span>How many clips?</span>
+                <select className="select" value={clips || 'auto'} onChange={(e) => setClips(e.target.value)}>
+                  <option value="auto">Nova decides, 3 to 6</option>
+                  {[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              {est ? <div className="field"><span>Ready in</span><p style={{ minHeight: 50, display: 'flex', alignItems: 'center' }}>{est.now.label}{est.busy ? `, longer now because ${est.busy} other ${est.busy > 1 ? 'videos are' : 'video is'} running` : ''}</p></div> : null}
             </div>
-            {showTable ? (
-              <div className="st-est-table">
-                {est.table.map((r) => <span key={r.clips}><b>{r.clips}</b> clips · {r.label}</span>)}
-              </div>
-            ) : null}
-            <span className="hint">
-              {est.now.basis}. Nova makes up to this many — if the video doesn’t have enough good moments it makes fewer rather than weak clips.
-              {Number(clips) > 6 ? ' YouTube allows about 6 uploads a day on the free quota, so extra clips wait in the queue for the next days (Instagram allows more).' : ''}
-            </span>
-          </div>
-        ) : null}
+            {est ? <p className="hint">{est.seconds ? `For a ${Math.round(est.seconds / 60)} minute video${est.title ? `, “${est.title.slice(0, 60)}”` : ''}.` : 'For a 30 minute video. Paste a link or pick a file for a better guess.'} If there are not enough good moments, Nova makes fewer clips.{Number(clips) > 6 ? ' YouTube allows about 6 uploads a day for free, so extra clips wait for the next days.' : ''}</p> : null}
+            <div className="row wrap">
+              {target ? <button type="button" className="btn btn-ghost" onClick={() => renameProject(target)}>Rename project</button> : null}
+              {est ? <button type="button" className="btn btn-text" onClick={() => setShowTable((v) => !v)}>{showTable ? 'Hide the times' : 'Compare times'}</button> : null}
+            </div>
+            {est && showTable ? <div className="kv">{est.table.map((r) => <div key={r.clips}><p>{r.clips} clips</p><p>{r.label}</p></div>)}</div> : null}
+          </Fold>
+        </Folds>
       </section>
 
-      {s ? <DriveStatus jobs={s.jobs} /> : null}
+      <Folds label="Progress">
+        {listed.length ? (
+          <Fold id="clips-progress" title="In progress" meta={failedJobs.length ? <span style={{ color: 'var(--warn)' }}>{jobLine}</span> : jobLine}>
+            {activeJobs.map(jobCard)}
+            {doneJobs.length || failedJobs.length ? (
+              <div className="st-tabs" role="tablist" aria-label="Finished videos">
+                <button type="button" role="tab" aria-selected={jt === 'success'} onClick={() => setJobTab('success')}>Finished <span className="count">{doneJobs.length}</span></button>
+                <button type="button" role="tab" aria-selected={jt === 'failed'} onClick={() => setJobTab('failed')}>Failed <span className={`count${failedJobs.length ? ' hot' : ''}`}>{failedJobs.length}</span></button>
+              </div>
+            ) : null}
+            {(jt === 'success' ? doneJobs : failedJobs).map(jobCard)}
+          </Fold>
+        ) : null}
+        {s ? <DriveStatus jobs={s.jobs} /> : null}
+      </Folds>
 
-      {listed.length ? (
-        <Accordion id="studio-videos" title="Videos" badge={listed.length} meta={<>{activeJobs.length ? `${activeJobs.length} running` : 'Nothing running'}{failedJobs.length ? <> · <span className="error">{failedJobs.length} failed</span></> : null}</>}>
-          {activeJobs.map(jobCard)}
-          <div className="st-tabs" role="tablist" aria-label="Videos">
-            <button type="button" role="tab" aria-selected={jt === 'success'} onClick={() => setJobTab('success')}>✓ Success <span className="count">{doneJobs.length}</span></button>
-            <button type="button" role="tab" aria-selected={jt === 'failed'} onClick={() => setJobTab('failed')}>✕ Failed <span className={`count${failedJobs.length ? ' bad' : ''}`}>{failedJobs.length}</span></button>
-          </div>
-          {(jt === 'success' ? doneJobs : failedJobs).length ? (jt === 'success' ? doneJobs : failedJobs).map(jobCard) : (
-            <div className="empty"><p>{jt === 'success' ? 'No finished videos in the last 2 days.' : 'No failed videos. 🎉'}</p></div>
-          )}
-        </Accordion>
-      ) : null}
-
-      <section className="card" style={{ gap: 14 }}>
-        <div className="st-tabs" role="tablist">
-          {TABS.map((t) => (
-            <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => { tabTouched.current = true; setTab(t.key); }}>
-              {t.label} <span className={`count${t.key === 'needs' && counts[t.key] ? ' hot' : ''}`}>{counts[t.key]}</span>
-            </button>
-          ))}
-        </div>
-        {montageCount || storyCount ? (
-          <div className="st-kind" role="group" aria-label="Show">
-            {(['all', 'clips', 'montages', 'stories'] as const).filter((k) => k !== 'stories' || storyCount).map((k) => (
-              <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
-                {k === 'all' ? 'All' : k === 'clips' ? 'Clips' : k === 'stories' ? `🎭 Stories · ${storyCount}` : `🎬 Montages · ${montageCount}`}
+      <section className="split">
+        <div className="split-main">
+          <div className="tabs" role="tablist" aria-label="Clips by status">
+            {TABS.map((t) => (
+              <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => { tabTouched.current = true; setTab(t.key); setCur(null); setSel(new Set()); }}>
+                {t.label} <b className={t.key === 'needs' && counts[t.key] ? 'hot' : ''}>{counts[t.key]}</b>
               </button>
             ))}
           </div>
-        ) : null}
-
-        {shown.length ? (
-          <div className="st-allbar">
-            <span className="hint">{shown.length} clips on the VM · {(shownBytes / GB).toFixed(2)} GB · newest first. Watch, download or delete any of them. Source videos and every status: <Link href="/library">Library</Link>.</span>
-            {!sel.size ? <button type="button" className="btn btn-ghost" style={{ minHeight: 34 }} onClick={() => setSel(new Set(shown.filter(deletable).map((c) => c.id)))}>Select all</button> : null}
+          <div className="row wrap">
+            <select className="select sel-sm" aria-label="Kind of clip" value={kind} onChange={(e) => { setKind(e.target.value as Kind); setCur(null); setSel(new Set()); }}>
+              <option value="montages">Montages ({kindCount('montages')})</option>
+              <option value="stories">Stories ({kindCount('stories')})</option>
+              <option value="clips">Single clips ({kindCount('clips')})</option>
+              <option value="all">Every kind ({kindCount('all')})</option>
+            </select>
+            {projects.length > 1 ? (
+              <select className="select sel-sm" aria-label="Project" value={project} onChange={(e) => { setProject(e.target.value); setCur(null); setSel(new Set()); }}>
+                <option value="all">Every project</option>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            ) : null}
+            {shown.length ? <span className="hint">{shown.length} {shown.length === 1 ? 'clip' : 'clips'}, {(shownBytes / GB).toFixed(1)} GB</span> : null}
+            {shown.some(deletable) ? <button type="button" className="btn btn-text" style={{ marginLeft: 'auto' }} onClick={() => { setSelecting(!selecting); setSel(new Set()); }}>{selecting ? 'Done' : 'Select'}</button> : null}
           </div>
-        ) : null}
-        {sel.size ? (
-          <div className="st-selbar" role="region" aria-label="Selected clips">
-            <span className="st-selbar-count"><b>{sel.size}</b> selected</span>
-            <span className="st-selbar-acts">
-              <button type="button" className="btn btn-ghost" onClick={() => setSel(new Set())}>Clear selection</button>
-              <button type="button" className="btn btn-danger" onClick={() => bulkDelete(Array.from(sel))}>Delete selected ({sel.size})</button>
-            </span>
-          </div>
-        ) : null}
-        {shown.length === 0 ? (
-          s ? <div className="empty"><p>Nothing here yet.</p></div> : <ClipGridSkeleton />
-        ) : (
-          <div className="st-grid">
-            {shown.map((c) => (
-              <article key={c.id} className={`st-clip${sel.has(c.id) ? ' sel' : ''}`}>
-                {c.status !== 'deleted' ? (
-                  <div className="st-video">
-                    {c.preview ? <video src={c.preview} controls preload="metadata" playsInline /> : <span>Making preview…</span>}
-                    {c.montage ? <span className="st-montage" title={c.montage.labels.join(' → ')}>🎬 Montage · {c.montage.moments} moments</span> : null}
-                    <div className="st-score">
-                      <span>Viral score <b className={tone(c.viralScore)}>{c.viralScore}</b>/100</span>
-                      {c.status !== 'posted' && c.currentScore !== c.viralScore ? <span>Now <b className={tone(c.currentScore)}>{c.currentScore}</b>/100</span> : null}
-                    </div>
-                  </div>
-                ) : null}
-                <div className="st-body">
-                  {deletable(c) ? (
-                    <label className="hint" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <input type="checkbox" checked={sel.has(c.id)} onChange={(e) => setSel((p) => { const n = new Set(p); if (e.target.checked) n.add(c.id); else n.delete(c.id); return n; })} />
-                      Select · {c.status === 'posted' ? 'posted' : c.status.replace('_', ' ')} · {((c.size || 0) / 1024 ** 2).toFixed(1)} MB
-                    </label>
-                  ) : null}
-                  <span className="st-title">{c.title}</span>
-                  <span className="hint">
-                    {project === 'all' ? `${pname(c.projectId)} · ` : ''}
-                    {c.duration ? `${Math.round(c.duration)} s · ` : ''}
-                    {c.status === 'scheduled' ? `Goes out ${fmt(c.scheduledFor)}` :
-                      c.status === 'posted' ? `Posted ${fmt(c.postedAt)}` :
-                      c.status === 'deleted' ? `Deleted · viral ${c.viralScore}/100` : `Made ${fmt(c.createdAt)}`}
-                  </span>
-                  {(c.layoutText !== undefined ? c.layoutText : layoutText(c.layout)) ? <span className="hint" style={{ fontWeight: 600 }}>{c.layoutText !== undefined ? c.layoutText : layoutText(c.layout)}</span> : null}
-                  {c.layoutError && (c.layout === 'failed' || c.layout === 'pending') ? <span className="hint">Reason: {c.layoutError}</span> : null}
-                  {c.layout === 'done' && c.layoutPhoto ? <span className="hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{c.layoutPhoto.startsWith('v:') ? <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(c.layoutPhoto.slice(2))}`} muted playsInline preload="metadata" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} /> : <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="Character on this clip" width={36} height={36} style={{ borderRadius: 8, objectFit: 'cover' }} />}Character used</span> : null}
-                  {['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) && c.watermarked === true && ((c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working') || !['done', 'pending', 'working'].includes(String(c.narration || ''))) ? (
-                    <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => act(c.id, 'character')}>🎮 Add character</button>
-                  ) : null}
-                  {c.status !== 'deleted' && c.status !== 'posted' ? (
-                    <div className="st-actions">
-                      {c.watermarked === true ? <span className="chip chip-ok">Watermark ✓</span>
-                        : c.watermarked === false ? <span className="chip chip-danger" title="The watermark could not be added, so this clip is not posted automatically.">No watermark</span>
-                        : <span className="chip chip-warn">Adding watermark…</span>}
-                      {!c.safety || c.safety.status === 'pending' || c.safety.status === 'checking'
-                        ? <span className="chip chip-warn" title="Copyright and guidelines check before posting">Safety check…</span>
-                        : c.safety.status === 'failed' && c.safety.verdict === null
-                          ? <span className="chip chip-warn" title={c.safety.reasons.join('\n')}>Safety check retrying</span>
-                          : <span className={`chip ${c.safety.verdict === 'pass' ? 'chip-ok' : c.safety.verdict === 'warn' ? 'chip-warn' : 'chip-danger'}`}
-                              title={`Copyright ${c.safety.copyright ?? '–'}/100 · Guidelines ${c.safety.guidelines ?? '–'}/100${c.safety.by ? ` · checked by ${c.safety.by}` : ''}${c.safety.reasons.length ? '\n' + c.safety.reasons.join('\n') : ''}`}>
-                              Safety {c.safety.verdict === 'pass' ? '✓' : c.safety.verdict === 'warn' ? '⚠' : '✕'} {c.safety.score}/100{c.safety.override ? ' · override' : ''}
-                            </span>}
-                      {c.autoPending ? <span className="chip chip-accent">Auto-posts after the check</span> : null}
-                    </div>
-                  ) : null}
-                  {c.safety && c.safety.verdict && c.safety.verdict !== 'pass' && c.safety.reasons.length && c.status !== 'posted' && c.status !== 'deleted' ? (
-                    <span className="hint" style={{ color: c.safety.verdict === 'fail' ? 'var(--danger)' : 'var(--warn)' }}>⚠ {c.safety.reasons.slice(0, 2).join(' · ')}</span>
-                  ) : null}
-                  {c.postedTo.length || c.autoPosted ? (
-                    <div className="st-actions">
-                      {c.postedTo.map((p) => <span key={p} className={`chip ${p === 'youtube' ? 'chip-yt' : 'chip-ig'}`}>Posted · {platformName(p)}</span>)}
-                      {c.autoPosted ? <span className="chip chip-accent">Auto 85+</span> : null}
-                    </div>
-                  ) : null}
+          {!s ? <ClipGridSkeleton /> : !shown.length ? (
+            <div className="empty"><p>{tab === 'needs' ? 'Nothing needs you here. New clips that need a yes show up in this list.' : 'No clips here yet. Paste a video link above to make some.'}</p></div>
+          ) : (
+            <div className="picks">
+              {shown.map((c) => (
+                <button key={c.id} type="button" className={`pick${!selecting && !cur ? ' auto' : ''}`} aria-pressed={selecting ? sel.has(c.id) : open?.id === c.id} onClick={() => (selecting ? deletable(c) && tick(c.id) : setCur(c.id))}>
+                  <ClipPic src={c.preview} len={c.duration} score={c.currentScore}>{selecting && deletable(c) ? <span className={`pick-check${sel.has(c.id) ? ' on' : ''}`}><IconCheck size={16} /></span> : null}</ClipPic>
+                  <span className="pick-t">{c.title}</span>
+                  <span className="pick-n">{note(c)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {selecting ? (
+            <div className="bar-sel" role="region" aria-label="Selected clips">
+              <p><b className="num">{sel.size}</b> selected</p>
+              <span className="row wrap">
+                <button type="button" className="btn btn-text" onClick={() => setSel(new Set(shown.filter(deletable).map((c) => c.id)))}>Select all</button>
+                <button type="button" className="btn btn-ghost" style={{ color: 'var(--danger)' }} disabled={!sel.size} onClick={() => bulkDelete(Array.from(sel)).then(() => setSelecting(false))}>Delete</button>
+              </span>
+            </div>
+          ) : null}
+        </div>
 
-                  {c.story ? <span className="st-montage">🎭 Story · {c.story.episode}</span> : null}
-                  {!c.montage && !c.story && !c.postedTo.length ? <span className="hint">🧩 Montage material — single clips aren’t posted; the montages from this video are.</span> : null}
-                  {(c.montage || c.story) && ['confirm', 'approval', 'ready', 'on_hold'].includes(c.status) ? (
-                    <input className="input" type="datetime-local" style={{ minHeight: 36, fontSize: 13 }} value={when[c.id] || ''}
-                      onChange={(e) => setWhen((w) => ({ ...w, [c.id]: e.target.value }))} title="Leave empty to post within minutes (5 minutes after the previous post)" />
-                  ) : null}
-
-                  <div className="st-actions">
-                    {(c.montage || c.story) && c.status === 'ready' ? <span className="chip chip-ok">Ready — daily plan</span> : null}
-                    {(c.montage || c.story) && (c.status === 'confirm' || c.status === 'ready') ? (
-                      <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'post', { at: when[c.id] ? new Date(when[c.id]).toISOString() : null })}>
-                        {when[c.id] ? 'Schedule' : 'Post now'}
-                      </button>
-                    ) : null}
-                    {(c.montage || c.story) && (c.status === 'approval' || c.status === 'on_hold') ? (
-                      <button type="button" className="btn btn-primary" onClick={() => act(c.id, 'approve')}>Approve</button>
-                    ) : null}
-                    {(c.montage || c.story) && (c.status === 'approval' || c.status === 'confirm' || c.status === 'ready') ? (
-                      <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'hold')}>Hold</button>
-                    ) : null}
-                    {c.download ? <a className="btn btn-ghost" href={c.download}>Download</a> : null}
-                    {['posted', 'on_hold', 'ready', 'approval', 'confirm'].includes(c.status) ? (
-                      <button type="button" className="btn btn-ghost" onClick={async () => (await ask({ title: 'Delete this clip?', text: 'Its video files are deleted from the VM. A record stays.', ok: 'Delete', danger: true })) && act(c.id, 'delete')}>Delete</button>
-                    ) : null}
-                    {c.status === 'deleted' ? <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'remove')}>Remove record</button> : null}
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-        <span className="hint">
-          Viral score 85+ {s?.settings.autoPost ? 'posts by itself' : 'asks you first'} · 70–84 asks you to confirm (or reply “Confirm” to the email) · 50–69 waits for your approval · under 50 goes on hold. Every clip passes a copyright &amp; guidelines check first; posts go out 5 minutes apart.
-          Clips not posted in 7 days go on hold; posted clips are deleted 7 days after posting (a record stays). <Link href="/settings#automation">Change</Link>
-        </span>
+        {open && !selecting ? (
+          <>
+            {cur ? <button type="button" className="side-scrim" aria-label="Close" onClick={() => setCur(null)} /> : null}
+            <aside className={`card side${cur ? ' open' : ''}`} aria-label="Chosen clip">
+              <ClipPanel key={open.id} c={open} project={pname(open.projectId)} note={note(open)} when={when[open.id] || ''} setWhen={(v) => setWhen((w) => ({ ...w, [open.id]: v }))} act={act} onClose={() => setCur(null)}
+                onDelete={async () => { if (await ask({ title: 'Delete this clip?', text: 'Its video files are deleted from the server. A record stays.', ok: 'Delete', danger: true })) await act(open.id, 'delete'); }} />
+            </aside>
+          </>
+        ) : null}
       </section>
+
+      <Folds>
+        <Fold id="clips-rules" title="How posting works" meta={`85 or more ${s?.settings.autoPost ? 'posts by itself' : 'asks you first'}, lower scores ask you`}>
+          <div className="kv">
+            <div><p>85 and up</p><p>{s?.settings.autoPost ? 'Posts by itself' : 'Asks you first'}</p></div>
+            <div><p>70 to 84</p><p>Asks you to confirm, here or by email</p></div>
+            <div><p>50 to 69</p><p>Waits for your approval</p></div>
+            <div><p>Under 50</p><p>Goes on hold</p></div>
+          </div>
+          <p className="hint">Every clip passes a copyright and guidelines check first, and posts go out 5 minutes apart. Clips you don’t post in 7 days go on hold. Posted clips are deleted from the server after 7 days; a record stays. <Link href="/settings#automation">Change</Link></p>
+        </Fold>
+      </Folds>
 
       {remind && remind.length ? (
         <div className="modal-back" role="dialog" aria-modal="true" aria-label="Delete old posted clips?">
           <div className="card modal">
             <h2 style={{ fontSize: 20 }}>Delete old posted clips?</h2>
-            <p className="muted" style={{ fontSize: 14 }}>These are already on YouTube or Instagram. Deleting frees space on the VM; a record of each stays.</p>
+            <p className="muted" style={{ fontSize: 14 }}>These are already on YouTube or Instagram. Deleting frees space on the server; a record of each stays.</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {remind.map((id) => {
                 const c = s?.library.find((x) => x.id === id);
@@ -642,8 +570,7 @@ export default function StudioApp() {
                 return (
                   <label key={id} className="check-row">
                     <input type="checkbox" checked={picked.has(id)} onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(id); else n.delete(id); return n; })} />
-                    <span style={{ flex: 1 }}>{c.title}</span>
-                    <span className="hint">{c.postedTo.map(platformName).join(' + ')} · {fmt(c.postedAt)}</span>
+                    <span className="grow">{c.title}<br /><span className="hint">{c.postedTo.map(platformName).join(' and ')}, {fmt(c.postedAt)}</span></span>
                   </label>
                 );
               })}
@@ -659,6 +586,93 @@ export default function StudioApp() {
       <div className="toast-wrap" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.tone || ''}`}>{t.text}</div>)}
       </div>
+    </>
+  );
+}
+
+/** The clip you picked: watch it, say yes or no; everything else folds away. */
+function ClipPanel({ c, project, note, when, setWhen, act, onClose, onDelete }: {
+  c: Clip; project: string; note: string; when: string; setWhen: (v: string) => void;
+  act: (id: string, action: string, extra?: Record<string, unknown>) => Promise<void>; onClose: () => void; onDelete: () => void;
+}) {
+  const [title, setTitle] = useState(c.title);
+  const [tags, setTags] = useState(c.hashtags.join(' '));
+  const postable = !!(c.montage || c.story);
+  const waiting = ['confirm', 'approval', 'ready', 'on_hold'].includes(c.status);
+  const sf = c.safety;
+  const checking = !sf || sf.status === 'pending' || sf.status === 'checking';
+  const safe = checking ? 'Checking now' : sf.verdict === null ? 'Tries again soon' : `${sf.verdict === 'pass' ? 'Safe' : sf.verdict === 'warn' ? 'Warning' : 'Not safe'}, ${sf.score} of 100`;
+  const layout = c.layoutText !== undefined ? c.layoutText : layoutText(c.layout);
+  const canFace = waiting && c.watermarked === true && ((c.layout !== 'done' && c.layout !== 'pending' && c.layout !== 'working') || !['done', 'pending', 'working'].includes(String(c.narration || '')));
+  const edited = title.trim() !== c.title || tags.trim() !== c.hashtags.join(' ');
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 12, alignItems: 'flex-start' }}>
+        <div className="grow">
+          <h2 style={{ fontSize: 20 }}>{c.title}</h2>
+          <p className="hint" style={{ marginTop: 6 }}>{note}{c.autoPending ? '. Posts by itself after the check' : ''}</p>
+        </div>
+        <button type="button" className="icon-btn side-close" aria-label="Close" onClick={onClose}><IconX /></button>
+      </div>
+      {c.status !== 'deleted' ? c.preview ? <video className="side-video" src={`${c.preview}#t=0.6`} controls playsInline preload="metadata" /> : <div className="empty"><p>The preview is being made.</p></div> : null}
+
+      <div className="row wrap" style={{ margin: '16px 0 8px' }}>
+        {postable && (c.status === 'confirm' || c.status === 'ready') ? <button type="button" className="btn btn-primary grow" onClick={() => act(c.id, 'post', { at: when ? new Date(when).toISOString() : null })}>{when ? 'Post at that time' : 'Post it'}</button> : null}
+        {postable && (c.status === 'approval' || c.status === 'on_hold') ? <button type="button" className="btn btn-primary grow" onClick={() => act(c.id, 'approve')}>Approve</button> : null}
+        {postable && ['approval', 'confirm', 'ready'].includes(c.status) ? <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'hold')}>Skip</button> : null}
+        {!postable && waiting ? <p className="hint">Single clips are material for montages. They are not posted alone.</p> : null}
+        {c.status === 'deleted' ? <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'remove')}>Remove from the list</button> : null}
+      </div>
+
+      <Folds plain>
+        <Fold id="clip-score" title="Viral score" meta={`${c.currentScore} of 100`}>
+          <div className="kv">
+            <div><p>When it was made</p><p className="big-num">{c.viralScore}</p></div>
+            {c.currentScore !== c.viralScore ? <div><p>Now, it drops with age</p><p className="big-num">{c.currentScore}</p></div> : null}
+          </div>
+          {c.montage ? <p className="hint">{c.montage.moments} moments: {c.montage.labels.join(', ')}</p> : null}
+        </Fold>
+        {c.status !== 'deleted' ? (
+          <Fold id="clip-safety" title="Safety check" meta={<span style={sf?.verdict && sf.verdict !== 'pass' ? { color: 'var(--warn)' } : undefined}>{safe}</span>}>
+            <div className="kv">
+              <div><p>Copyright</p><p>{sf?.copyright != null ? `${sf.copyright} of 100` : 'Not checked yet'}</p></div>
+              <div><p>Platform rules</p><p>{sf?.guidelines != null ? `${sf.guidelines} of 100` : 'Not checked yet'}</p></div>
+              <div><p>Watermark</p><p>{c.watermarked === true ? 'Added' : c.watermarked === false ? 'Could not be added, so it is not posted by itself' : 'Being added'}</p></div>
+            </div>
+            {sf?.reasons.length ? <ul className="plain-list">{sf.reasons.map((r) => <li key={r}>{r}</li>)}</ul> : null}
+            {sf?.override ? <p className="hint">You chose to post it anyway.</p> : null}
+          </Fold>
+        ) : null}
+        {c.status !== 'deleted' && c.status !== 'posted' ? (
+          <Fold id="clip-text" title="Title and hashtags" meta="Written by Nova">
+            <label className="field"><span>Title</span><input className="input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} /></label>
+            <label className="field"><span>Hashtags</span><input className="input" value={tags} onChange={(e) => setTags(e.target.value)} /></label>
+            {edited ? <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={!title.trim()} onClick={() => act(c.id, 'edit', { title, hashtags: tags })}>Save</button> : null}
+          </Fold>
+        ) : null}
+        {postable && (c.status === 'confirm' || c.status === 'ready') ? (
+          <Fold id="clip-time" title="Post at another time" meta={when ? fmt(new Date(when).toISOString()) : 'As soon as possible'}>
+            <label className="field"><span>Day and time</span><input className="input" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
+            {when ? <button type="button" className="btn btn-text" style={{ alignSelf: 'flex-start' }} onClick={() => setWhen('')}>Clear the time</button> : null}
+          </Fold>
+        ) : null}
+        <Fold id="clip-more" title="More" meta="Details, download, delete">
+          <div className="kv">
+            <div><p>Project</p><p>{project}</p></div>
+            <div><p>Made</p><p>{fmt(c.createdAt)}</p></div>
+            {c.size ? <div><p>Size</p><p>{(c.size / 1024 ** 2).toFixed(1)} MB</p></div> : null}
+            {c.postedTo.length ? <div><p>Posted to</p><p>{c.postedTo.map(platformName).join(' and ')}{c.autoPosted ? ', by itself' : ''}</p></div> : null}
+            {layout ? <div><p>Face cam</p><p>{layout.replace(/^🎮\s*/, '')}</p></div> : null}
+          </div>
+          {c.layoutError && (c.layout === 'failed' || c.layout === 'pending') ? <p className="hint">Reason: {c.layoutError}</p> : null}
+          {c.layout === 'done' && c.layoutPhoto ? <span className="row hint">{c.layoutPhoto.startsWith('v:') ? <video src={`/api/gallery/file?kind=videos&id=${encodeURIComponent(c.layoutPhoto.slice(2))}`} muted playsInline preload="metadata" width={44} height={44} style={{ borderRadius: 10, objectFit: 'cover' }} /> : <img src={`/api/gallery/file?kind=photos&id=${encodeURIComponent(c.layoutPhoto)}`} alt="" width={44} height={44} style={{ borderRadius: 10, objectFit: 'cover' }} />}Used on this clip</span> : null}
+          <div className="row wrap">
+            {c.download ? <a className="btn btn-ghost" href={c.download}>Download</a> : null}
+            {canFace ? <button type="button" className="btn btn-ghost" onClick={() => act(c.id, 'character')}>Add face cam</button> : null}
+            {['posted', 'on_hold', 'ready', 'approval', 'confirm'].includes(c.status) ? <button type="button" className="btn btn-text" style={{ color: 'var(--danger)' }} onClick={onDelete}>Delete</button> : null}
+          </div>
+        </Fold>
+      </Folds>
     </>
   );
 }

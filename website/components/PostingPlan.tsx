@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { Fold } from './Accordion';
 import { useAsk } from './Ask';
 
 type Kind = 'story' | 'montage' | 'song';
@@ -19,7 +20,7 @@ type View = {
 };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const KIND: Record<Kind, string> = { story: '📖 Story', montage: '🎬 Montage', song: '🎵 Song' };
+const KIND: Record<Kind, string> = { story: 'Story', montage: 'Montage', song: 'Song' };
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 function slotChip(s: Slot | null, at: string) {
@@ -62,35 +63,30 @@ export default function PostingPlan() {
     post({ action: 'hold', id: it.id });
   }
 
-  if (!v) return <section className="card plan"><p className="muted">Loading the posting plan…</p></section>;
+  if (!v) return <Fold id="sch-plan" title="Posting plan" meta="Loading…"><p className="muted">Loading the posting plan…</p></Fold>;
   const s = v.settings;
   const noPlatform = !s.platforms.some((p) => v.connected[p as 'youtube' | 'instagram']);
   const where = s.platforms.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' + ');
 
   return (
-    <section className="card plan">
-      <div className="plan-head">
-        <div style={{ flex: 1, minWidth: 220 }}>
-          <h2 style={{ fontSize: 20 }}>Daily posting plan</h2>
-          <span className="muted" style={{ fontSize: 14 }}>
-            {s.enabled
-              ? `${s.postsPerDay} post${s.postsPerDay === 1 ? '' : 's'} a day on ${where} at the best times for Indian viewers (${v.times.slice(0, s.postsPerDay).join(' · ')}). Stories on ${s.storyDays.map((d) => DAYS[d]).join(', ') || 'no days'}; montages and songs take turns on the other days.`
-              : 'Off — nothing is posted by the plan.'}
-          </span>
-        </div>
-        {s.enabled ? <span className="chip chip-ok">On</span> : <span className="chip">Off</span>}
-        <button type="button" className="btn btn-ghost" onClick={() => setEdit(edit ? null : { ...s })}>{edit ? 'Close settings' : 'Settings'}</button>
+    <Fold id="sch-plan" title="Posting plan" meta={!s.enabled ? 'Off, nothing goes out by itself' : noPlatform ? <span style={{ color: 'var(--warn)' }}>On, but no account is connected</span> : `${s.postsPerDay} a day at the best times, ${v.next ? `next ${when(v.next.at)}` : 'nothing ready yet'}`}>
+      <div className="kv">
+        <div><p>Posting by itself</p><p>{s.enabled ? 'On' : 'Off'}</p></div>
+        <div><p>Best times</p><p>{v.times.slice(0, s.postsPerDay).join(', ')}</p></div>
+        <div><p>Goes to</p><p>{where}</p></div>
+        <div><p>Story days</p><p>{s.storyDays.length === 7 ? 'Every day' : s.storyDays.map((d) => DAYS[d]).join(', ') || 'None'}</p></div>
       </div>
+      <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setEdit(edit ? null : { ...s })}>{edit ? 'Close' : 'Change the plan'}</button>
 
       {noPlatform && s.enabled ? <p className="error">Connect {s.platforms.map((p) => (p === 'youtube' ? 'YouTube' : 'Instagram')).join(' or ')} in Settings, or nothing can be posted.</p> : null}
       {msg ? <p className={msg.ok ? 'hint' : 'error'}>{msg.text}</p> : null}
-      {v.next && s.enabled ? <p className="hint">🕒 Next post: <b>{when(v.next.at)}</b> — {KIND[v.next.kinds[0]]} first, otherwise whatever is ready.</p> : null}
+      {v.next && s.enabled ? <p className="hint">Next: {when(v.next.at)}. {KIND[v.next.kinds[0]]} first, otherwise whatever is ready.</p> : null}
 
       {edit ? (
         <div className="plan-settings">
           <label className="field"><span>Posting plan</span>
             <select className="select" value={edit.enabled ? 'on' : 'off'} onChange={(e) => setEdit({ ...edit, enabled: e.target.value === 'on' })}>
-              <option value="on">On — post by itself</option><option value="off">Off</option>
+              <option value="on">On, post by itself</option><option value="off">Off</option>
             </select>
           </label>
           <label className="field"><span>Post to</span>
@@ -100,7 +96,7 @@ export default function PostingPlan() {
           </label>
           <label className="field"><span>Posts a day</span>
             <select className="select" value={edit.postsPerDay} onChange={(e) => setEdit({ ...edit, postsPerDay: Number(e.target.value) })}>
-              {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n} — {v.times.slice(0, n).join(', ')}</option>)}
+              {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}, at {v.times.slice(0, n).join(', ')}</option>)}
             </select>
           </label>
           <div className="field"><span>Story days</span>
@@ -139,7 +135,7 @@ export default function PostingPlan() {
       <div className="plan-lists">
         {(['story', 'montage', 'song'] as Kind[]).map((k) => (
           <div key={k}>
-            <h3 className="plan-h">{KIND[k]} · ready {v.ready[k].length}</h3>
+            <h3 className="plan-h">{KIND[k]}: {v.ready[k].length} ready</h3>
             {v.ready[k].length ? (
               <ol className="plan-list">
                 {v.ready[k].map((c) => (
@@ -150,7 +146,7 @@ export default function PostingPlan() {
                   </li>
                 ))}
               </ol>
-            ) : <p className="hint">{k === 'story' ? 'No story episodes yet (Stories studio comes next).' : k === 'montage' ? 'No approved montages — approve them in the Library.' : 'No approved song clips — approve them on the Songs page.'}</p>}
+            ) : <p className="hint">{k === 'story' ? 'No approved stories. Approve one in Clips.' : k === 'montage' ? 'No approved montages. Approve one in Clips.' : 'No approved song clips. Approve one in Songs.'}</p>}
           </div>
         ))}
       </div>
@@ -158,6 +154,6 @@ export default function PostingPlan() {
       {v.recent.length ? (
         <p className="hint">Recent: {v.recent.slice(0, 6).map((x) => `${x.key} ${x.title || x.note || ''} (${x.result})`).join(' · ')}</p>
       ) : null}
-    </section>
+    </Fold>
   );
 }

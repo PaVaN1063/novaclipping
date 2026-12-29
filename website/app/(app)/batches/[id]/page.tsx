@@ -1,13 +1,13 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import path from 'path';
 import { AutoRefresh, CopyButton, RetryButton } from '@/components/BatchActions';
-import { IconChevron, IconPlay } from '@/components/Icons';
+import ClipPic, { ClipPics } from '@/components/ClipPic';
+import { IconChevron } from '@/components/Icons';
 import { fmtWhen, mb } from '@/lib/format';
 import { finalText } from '@/lib/publishing';
 import { chipClass, platformMeta } from '@/lib/platforms';
 import { batchSummary, platformName, postLabel } from '@/lib/status';
-import { STORAGE_DIR, readDb } from '@/lib/store';
+import { readDb } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +16,7 @@ const aiLabel: Record<string, { text: string; tone: string }> = {
   pending: { text: 'AI waiting', tone: 'warn' },
   working: { text: 'AI is watching the clip…', tone: 'warn' },
   done: { text: 'Title & description ready', tone: 'accent' },
-  failed: { text: 'AI failed — used your title', tone: 'danger' },
+  failed: { text: 'AI failed, used your title', tone: 'danger' },
 };
 
 export default async function BatchPage({ params }: { params: Promise<{ id: string }> }) {
@@ -34,17 +34,17 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   const hasFailed = posts.some((p) => p.status === 'failed') || clips.some((c) => c.ai?.status === 'failed') || (!!db.secrets.gemini.apiKey && clips.some((c) => !c.ai));
 
   return (
-    <>
+    <ClipPics ids={clips.map((c) => c.libraryId).filter((v): v is string => !!v)}>
       <AutoRefresh active={busy} />
       <Link href="/dashboard" className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 14, textDecoration: 'none' }}>
-        <IconChevron dir="left" size={16} /> Dashboard
+        <IconChevron dir="left" size={16} /> Home
       </Link>
 
       <div className="page-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <h1 className="display" style={{ fontSize: 30 }}>{batch.name}</h1>
           <p className="muted">
-            {clips.length} {clips.length === 1 ? 'clip' : 'clips'} · {batch.mode === 'draft' ? 'Drafts' : `Scheduled from ${batch.startAt ? fmtWhen(batch.startAt) : '—'}`} ·{' '}
+            {clips.length} {clips.length === 1 ? 'clip' : 'clips'}. {batch.mode === 'draft' ? 'Drafts' : `Scheduled from ${batch.startAt ? fmtWhen(batch.startAt) : 'no date yet'}`}, {' '}
             {batch.platforms.map((p) => platformName[p]).join(', ')}
           </p>
         </div>
@@ -61,7 +61,7 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
         return (
           <section className="card" key={c.id} style={{ gap: 16 }}>
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-              <div className="thumb" style={{ width: 54, height: 96 }}><IconPlay /></div>
+              <ClipPic id={c.libraryId} className="small" />
               <div style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {ai ? <span className={`chip${ai.tone ? ' chip-' + ai.tone : ''}`}>{ai.text}</span> : null}
@@ -73,8 +73,8 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
                 </div>
                 <h2 style={{ fontSize: 19 }}>{t.title}</h2>
                 <span className="hint">
-                  {c.fileName} · {mb(c.size)}
-                  {c.storedAs ? <> · saved at <code style={{ fontSize: 12 }}>{path.join(STORAGE_DIR, c.storedAs)}</code></> : ' · file not uploaded'}
+                  {c.fileName}, {mb(c.size)}
+                  {c.storedAs || c.libraryId || c.filePath ? '' : ', file not uploaded'}
                 </span>
                 {c.ai?.status === 'failed' && c.ai.error ? <span className="error" style={{ fontSize: 13 }}>AI: {c.ai.error}</span> : null}
               </div>
@@ -142,6 +142,6 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
           </section>
         );
       })}
-    </>
+    </ClipPics>
   );
 }
