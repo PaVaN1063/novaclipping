@@ -220,12 +220,20 @@ export default function StudioApp() {
   const ofKind = lib.filter((c) => isKind(c, kind));
   const counts = Object.fromEntries(TABS.map((t) => [t.key, ofKind.filter((c) => t.statuses.includes(c.status)).length]));
 
+  // No montages but other clips: show every kind instead of an empty list.
+  const kindTouched = useRef(false);
+  useEffect(() => {
+    if (kindTouched.current || tabTouched.current || !s?.library.length) return;
+    kindTouched.current = true;
+    if (kind === 'montages' && !s.library.some((c) => isKind(c, 'montages'))) setKind('all');
+  }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Open the first tab that has something, until you pick one yourself.
   useEffect(() => {
     if (tabTouched.current || !s) return;
     const first = TABS.find((t) => counts[t.key] > 0);
     if (first) setTab(first.key);
-  }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s, kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // New clips go into the project used last (or the first one).
   useEffect(() => {
@@ -496,7 +504,7 @@ export default function StudioApp() {
             ))}
           </div>
           <div className="row wrap">
-            <select className="select sel-sm" aria-label="Kind of clip" value={kind} onChange={(e) => { setKind(e.target.value as Kind); setCur(null); setSel(new Set()); }}>
+            <select className="select sel-sm" aria-label="Kind of clip" value={kind} onChange={(e) => { kindTouched.current = true; setKind(e.target.value as Kind); setCur(null); setSel(new Set()); }}>
               <option value="montages">Montages ({kindCount('montages')})</option>
               <option value="stories">Stories ({kindCount('stories')})</option>
               <option value="clips">Single clips ({kindCount('clips')})</option>
