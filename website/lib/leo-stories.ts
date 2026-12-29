@@ -9,6 +9,7 @@ const say = (speaker: string, emotion: string, text: string) => ({ speaker, emot
 const GRANDVIEW = { placeName: 'Grandview Residences', place: 'Outside a tall luxury glass apartment building at golden sunset, wide stone steps, big glass doors with warm light inside, small trees on both sides.' };
 const AIRPORT = { placeName: 'Airport terminal', place: 'Airport terminal, daytime, bright fluorescent lights' };
 const BAKERY = { placeName: 'Cozy bakery', place: 'Cozy bakery interior, morning sunlight' };
+const MARINA = { placeName: 'Marina dock', place: 'Luxury marina at golden sunset, a wide wooden pier with white yachts on both sides, a round helicopter landing pad at the end of the pier, calm sea behind.' };
 const BOUTIQUE = { placeName: 'Corner boutique', place: 'Corner boutique shop, morning, soft natural light' };
 
 export const DIRECTED: DirectedStory[] = [
@@ -106,6 +107,30 @@ export const DIRECTED: DirectedStory[] = [
       { ...BOUTIQUE, title: 'It was for her', characters: ['Leo', 'Grandma Rose', 'Chloe'], camera: 'Medium shot on Leo and Grandma Rose',
         action: 'Leo takes the golden coat and puts it gently around the shoulders of Grandma Rose, who was shivering by the door. She smiles with tears in her eyes. Chloe looks down, ashamed, while the shoppers clap.',
         dialogue: [say('Leo', 'kind', 'It was for her. She was cold.')] },
+    ],
+  },
+  {
+    id: 'bf2b218da2dd43f9', title: 'They Laughed at His Sneakers. Then His Helicopter Landed.',
+    logline: 'On a luxury pier, Brad and Victoria laugh at Leo’s plain sneakers and send him to the bus stop. Then a helicopter lands, and the crew runs past them and bows to Leo.',
+    shots: [
+      { ...MARINA, title: 'Nice sneakers', characters: ['Leo', 'Brad Sterling', 'Victoria Hale'], camera: 'Wide shot, slow push in',
+        action: 'Leo stands alone on the pier in his plain black t-shirt and white sneakers with his hands in his pockets. Brad and Victoria walk up arm in arm. Brad points down at the sneakers and laughs, holding his stomach.',
+        dialogue: [say('Brad Sterling', 'mocking', 'Nice sneakers! Did you swim here?')] },
+      { ...MARINA, title: 'Billionaires only', characters: ['Victoria Hale', 'Leo'], camera: 'Medium shot on Victoria',
+        action: 'Victoria waves her hand at Leo as if she is chasing a fly away. People on the yachts behind her lean over the rail and laugh too.',
+        dialogue: [say('Victoria Hale', 'smug', 'This pier is for billionaires, not delivery boys.')] },
+      { ...MARINA, title: 'Waiting for his ride', characters: ['Leo', 'Brad Sterling'], camera: 'Close-up of Leo over Brad’s shoulder',
+        action: 'Leo is not hurt at all: he gives a small calm smile and looks up at the sky. Brad laughs and points back toward the road with his thumb.',
+        dialogue: [say('Leo', 'calm', 'I’m just waiting for my ride.'), say('Brad Sterling', 'mocking', 'The bus stop is that way!')] },
+      { ...MARINA, title: 'The helicopter lands', characters: ['Mr. Hayes', 'Leo'], camera: 'Wide shot from behind Leo',
+        action: 'A shiny white helicopter touches down on the landing pad and its wind blows everybody’s hair. Mr. Hayes and two pilots in uniform hurry down the pier, stop in front of Leo and all bow their heads at the same time.',
+        dialogue: [say('Mr. Hayes', 'respectful', 'Mr. Leo! Your helicopter is ready, sir.')] },
+      { ...MARINA, title: 'His helicopter?!', characters: ['Victoria Hale', 'Brad Sterling', 'Mr. Hayes'], camera: 'Close-up on Victoria and Brad’s shocked faces',
+        action: 'Victoria’s mouth falls open and her black bag slips off her arm and drops on the pier. Brad turns pale and stops laughing. The people on the yachts gasp.',
+        dialogue: [say('Brad Sterling', 'shocked', 'His helicopter?!'), say('Mr. Hayes', 'proud', 'Sir, he owns this whole marina.')] },
+      { ...MARINA, title: 'Good shoes for flying', characters: ['Leo', 'Victoria Hale', 'Brad Sterling'], camera: 'Medium shot on Leo, then he walks away from the camera',
+        action: 'Leo picks up the black bag, hands it back to Victoria with a kind smile and walks down the pier to the helicopter in his white sneakers. The people on the yachts clap while Brad and Victoria stand frozen.',
+        dialogue: [say('Leo', 'kind', 'Good shoes for flying.')] },
     ],
   },
 ];

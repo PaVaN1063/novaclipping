@@ -314,7 +314,7 @@ The episode is filmed as 6 shots of up to 8 seconds: 1 hook and insult, 2 everyo
 
 Write ONE episode (45–70 words spoken in total):
 - plan: first think it through in 4–6 sentences: where we are and why everyone is there; the ONE insult (about what exactly); how the reveal happens step by step and who already knows Leo; what the rude person says in shock; how Leo's last line turns that same insult around. Every line must follow logically from the line before.
-- title: a scroll-stopping Short title about the surprise (under 60 characters), e.g. "They Laughed at Him. Then His Jet Arrived."
+- title: a scroll-stopping Short title about the surprise (under 60 characters). Never start with the same words as an episode listed above, and do not use "They Laughed at": name the place, the object or the mistake instead, e.g. "She Threw Him Out of His Own Hotel" or "The Janitor's Name Was on the Building"
 - logline: two sentences on what we SEE happen from start to end, with the place, the insult, the reveal and the shock
 - lines: 7–9 lines in order, at most 12 words each. speaker = a cast name. emotion = one word for how it is said (mocking, smug, calm, shocked, angry, proud, respectful…). text = the spoken words only, short natural sentences, no stage directions in the text.
 The first line is the insult and must hook in 2 seconds.`;

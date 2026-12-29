@@ -71,6 +71,15 @@ function promptFor(s: Omit<Shot, 'prompt' | 'clip' | 'id'>, chars: Character[]):
   ].filter(Boolean).join('\n');
 }
 
+/** The AI likes to copy the text of a place we have a picture of into a story that happens somewhere else. */
+const placeWords = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2 && !['the', 'and', 'luxury', 'glass', 'big', 'grand', 'main', 'entrance', 'building'].includes(w));
+function wrongPlace(x: { placeName?: string; place: string }, all: Character[]): boolean {
+  const bg = all.find((c) => c.group === 'background' && c.look.trim().toLowerCase() === x.place.trim().toLowerCase());
+  if (!bg || !x.placeName) return false;
+  const name = placeWords(bg.name);
+  return !placeWords(x.placeName).some((w) => name.includes(w));
+}
+
 const schema = {
   type: 'OBJECT',
   properties: {
@@ -95,7 +104,7 @@ export async function makeShots(scriptId: string, directed?: AiShot[]): Promise<
   if (!s) throw new Error('That script is gone.');
   const everything = await listCharacters();
   const chars = everything.filter((c) => c.group !== 'background');
-  const places = everything.filter((c) => c.group === 'background' && c.look).map((c) => `- ${c.look}`).join('\n');
+  const places = everything.filter((c) => c.group === 'background' && c.look).map((c) => `- ${c.name}: ${c.look}`).join('\n');
   const db = await readDb();
   const prompt = `You are the director of a 3D animated short film for YouTube Shorts. Turn this script into exactly ${SHOT_COUNT} shots. Each shot becomes ONE AI video clip of at most 8 seconds.
 
@@ -113,14 +122,21 @@ Rules:
 - Story order: 1 = the hook, showing the place and the hero; 2–3 = the conflict; 4 = THE REVEAL, big and visible (the staff bows, a private jet or black car arrives, a card, a photo or a magazine cover shows who he is); 5 = a close-up of the shocked faces of the people who laughed at him (mouths open, something drops from their hands) while someone says who he is; 6 = the hero's calm, kind exit while everybody stares or claps.
 - The hero NEVER says himself that he is rich or the owner: another person or a thing shows it. In shots 2 and 3 other people in the place laugh or stare too, so the reveal happens in front of everyone.
 - title: 2–5 words.
-- place: the full setting with time of day and light. The clips are made separately, so when shots happen in the same place write the place with EXACTLY the same words every time.${places ? ` If the story happens in one of these places (we already have their pictures), copy its text exactly:\n${places}` : ''}
+- place: the full setting with time of day and light. The clips are made separately, so when shots happen in the same place write the place with EXACTLY the same words every time.${places ? ` The place must be where the TITLE and STORY say it happens. We already have pictures of the places below: only if the story really happens in one of them, copy its text (after the name) exactly. Otherwise write the story's own place and ignore this list:\n${places}` : ''}
 - placeName: 2–4 words for that place, the same for the same place. Use at most 2 different places in the story.
 - characters: the 1–3 people visible in the shot.
+- Everybody who does something in the action must be in characters. No writing, signs, screens with text or logos: AI video can't draw letters.
 - action: what we SEE, one or two clear physical actions that fit in 8 seconds (walks up, dangles keys, drops them, hurries past, signs a tablet), with facial expressions and where people stand. No thoughts, no backstory.
 - camera: one simple shot (wide shot, medium shot, close-up) and at most one movement.
 - dialogue: 0–2 short lines, at most 16 words in total per shot. Shorten the script's lines. Only visible characters speak. There is NO narrator: show it instead of telling it.
 - Mix shot sizes and use at least two close-ups of faces. Family friendly, no real brands.`;
-  const data = directed ? { shots: directed } : (await askJson<{ shots: AiShot[] }>(db, prompt, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
+  const plan = async (note = '') => (await askJson<{ shots: AiShot[] }>(db, prompt + note, schema, { prefer: 'groq', timeoutMs: 90_000 })).data;
+  let data = directed ? { shots: directed } : await plan();
+  if (!directed && data.shots?.some((x) => wrongPlace({ placeName: x.placeName, place: text(x.place, 300) }, everything))) {
+    data = await plan(`\n\nYour last answer used the text of a place from the list although this story happens somewhere else. Describe the real place of this story (${s.logline}) in your own words.`);
+    // still wrong: name the place plainly rather than draw the wrong building
+    for (const x of data.shots || []) if (wrongPlace({ placeName: x.placeName, place: text(x.place, 300) }, everything)) x.place = `${text(x.placeName, 36)}, the real setting of this story, daytime, warm cinematic light`;
+  }
   const shots: Shot[] = (data.shots || []).slice(0, 8).map((x) => {
     const lines: ShotLine[] = (x.dialogue || []).slice(0, 3).map((l) => {
       const who = match(text(l.speaker, 40), chars);
@@ -259,6 +275,18 @@ export async function runShotsIfDue() {
     tried.set(s.id, now);
     startShots(s.id);
     break;
+  }
+  // Stories planned with the wrong place (before this was checked): plan them again, one at a time, if no clip was added.
+  if (!busy().size) {
+    const all = await listCharacters();
+    for (const s of scripts) {
+      if (now - (tried.get(s.id) || 0) < 3 * 3600_000 || DIRECTED.some((d) => d.id === s.id)) continue;
+      const l = await readShots(s.id);
+      if (!l || l.shots.some((x) => x.clip) || !l.shots.some((x) => wrongPlace(x, all))) continue;
+      tried.set(s.id, now);
+      startShots(s.id);
+      break;
+    }
   }
   const ist = new Date(now + 5.5 * 3600_000);
   if (ist.getUTCHours() < 18) return;
