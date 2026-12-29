@@ -8,7 +8,7 @@ import path from 'path';
 import { deleteCharacter, listCharacters } from './characters';
 import { imageCreds } from './image-ai';
 import { askJson } from './llm';
-import { drawMissing, inventCharacter, listDrafts } from './picture-drafts';
+import { drawMissing, dropPicture, inventCharacter, listDrafts } from './picture-drafts';
 import { deleteScript, getScript, recompose, setHold, swapVersion, whileWriting, writeScript } from './scripts';
 import { deleteShots, readShots, startShots } from './shots';
 import { newId, readDb, STORAGE_DIR } from './store';
@@ -120,7 +120,7 @@ async function tidy(id: string, was: string[]) {
   const m = await get(id);
   const chars = await listCharacters();
   const gone = was.filter((c) => !m.cast.includes(c) && m.made.includes(c) && !chars.find((x) => x.id === c)?.images.length);
-  for (const c of gone) await deleteCharacter(c);
+  for (const c of gone) { await dropPicture(c).catch(() => {}); await deleteCharacter(c); }
   if (gone.length) await patch(id, { made: m.made.filter((c) => !gone.includes(c)) });
 }
 
@@ -255,6 +255,11 @@ export async function removeMaker(id: string) {
   if (doing().has(id)) throw new Error('Nova is still working on this story. Give it a minute.');
   await patch(id, { cast: [] });
   await tidy(id, m.cast);
-  if (m.scriptId && !m.scenesOk) { await deleteScript(m.scriptId); await deleteShots(m.scriptId); }
+  if (m.scriptId && !m.scenesOk) {
+    // places drawn only for this story and never approved go too
+    const places = new Set((await readShots(m.scriptId))?.shots.map((x) => x.place) || []);
+    for (const c of await listCharacters()) if (c.group === 'background' && !c.images.length && places.has(c.look)) { await dropPicture(c.id).catch(() => {}); await deleteCharacter(c.id); }
+    await deleteScript(m.scriptId); await deleteShots(m.scriptId);
+  }
   await locked(async () => write((await listMakers()).filter((x) => x.id !== id)));
 }
