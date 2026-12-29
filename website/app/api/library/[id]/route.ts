@@ -5,7 +5,8 @@ import { NARRATION_STYLES, updateDb, type NarrationStyle } from '@/lib/store';
 import { deleteClipFiles, postNow } from '@/lib/studio-engine';
 
 type Body = {
-  action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit' | 'narrate' | 'character';
+  action?: 'post' | 'approve' | 'hold' | 'delete' | 'remove' | 'edit' | 'narrate' | 'character' | 'undo';
+  to?: string; // undo: the status it had before your answer
   style?: string; // narrate: storyteller, making fun, love…
   platforms?: string[];
   at?: string | null; // ISO time; empty = as soon as possible (5-minute queue)
@@ -51,6 +52,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         c.status = 'ready';
         c.statusAt = now;
         return null;
+      case 'undo': {
+        // Take back a "Post it", "Approve" or "Skip" given a moment ago.
+        const to = body?.to;
+        if (to !== 'confirm' && to !== 'approval' && to !== 'ready' && to !== 'on_hold') return 'Nothing to undo.';
+        if (!c.file || !['ready', 'on_hold', 'scheduled'].includes(c.status)) return 'Too late to undo, it is already out.';
+        if (c.status === 'scheduled') {
+          const posts = d.posts.filter((p) => p.clipId === c.postClipId);
+          if (posts.some((p) => p.status === 'working' || p.status === 'done')) return 'Too late to undo, it is already going out.';
+          d.posts = d.posts.filter((p) => p.clipId !== c.postClipId);
+          c.postClipId = null;
+          c.scheduledFor = null;
+          c.line = null;
+        }
+        // The question is open again, so a safety warning counts again too.
+        if (c.safety && c.safety.verdict !== 'pass' && (to === 'confirm' || to === 'approval')) c.safety.override = false;
+        c.status = to;
+        c.statusAt = now;
+        return null;
+      }
       case 'narrate': {
         // Add (or redo) the AI narrator in a style; the clip waits until it is done.
         if (['scheduled', 'posted', 'deleted'].includes(c.status) || !c.file) return 'This clip can’t be narrated now.';

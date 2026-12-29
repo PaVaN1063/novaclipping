@@ -2,7 +2,7 @@ import { istDayKey } from './format';
 import type { Db, Post } from './store';
 
 /** One video on one day: its posts on each platform grouped together. */
-export type DayItem = { key: string; at: string; title: string; libraryId: string | null; href: string | null; duration: number | null; posts: Post[] };
+export type DayItem = { key: string; at: string; title: string; libraryId: string | null; href: string | null; duration: number | null; hasFile: boolean; posts: Post[] };
 
 /** The posts that have a time on the given days ("2026-12-29", India time), grouped by day and video, in time order. */
 export function itemsByDay(db: Db, days: string[]): Map<string, DayItem[]> {
@@ -18,7 +18,7 @@ export function itemsByDay(db: Db, days: string[]): Map<string, DayItem[]> {
     let item = list.find((x) => x.key === p.clipId);
     if (!item) {
       const c = lib.get(p.clipId);
-      item = { key: p.clipId, at: p.publishAt, title: clipById.get(p.clipId)?.title ?? 'Clip', libraryId: c?.id ?? null, href: c ? `${c.song ? '/songs' : '/studio'}?clip=${c.id}` : null, duration: c?.duration ?? null, posts: [] };
+      item = { key: p.clipId, at: p.publishAt, title: clipById.get(p.clipId)?.title ?? 'Clip', libraryId: c?.id ?? null, href: c ? `${c.song ? '/songs' : '/studio'}?clip=${c.id}` : null, duration: c?.duration ?? null, hasFile: !!c?.file, posts: [] };
       list.push(item);
     }
     item.posts.push(p);

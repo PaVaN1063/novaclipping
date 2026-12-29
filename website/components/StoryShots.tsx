@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Fold, Folds } from './Accordion';
 import { useAsk } from './Ask';
 import { IconX } from './Icons';
@@ -14,6 +14,16 @@ type Props = { scriptId: string; title: string; list: ShotList | null; state: { 
 const PIECE = 2 * 1024 * 1024;
 const read = (f: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(f); });
 
+type Pick = { file: File; url: string; shot: string };
+/** Which shot is each file for? A number in its name (shot-3.mp4) wins, else the order they were downloaded in. */
+function guess(files: File[], shots: Shot[]): Pick[] {
+  const nums = files.map((f) => Number(f.name.match(/^(?:shot|clip)?[\s_-]*(\d{1,2})(?!\d)/i)?.[1] || f.name.match(/shot[\s_-]*(\d{1,2})(?!\d)/i)?.[1] || 0));
+  const numbered = nums.every((n) => n >= 1 && n <= shots.length) && new Set(nums).size === nums.length;
+  if (numbered) return files.map((file, i) => ({ file, url: URL.createObjectURL(file), shot: shots[nums[i] - 1].id })).sort((a, b) => shots.findIndex((s) => s.id === a.shot) - shots.findIndex((s) => s.id === b.shot));
+  const free = [...shots.filter((s) => !s.clip), ...shots.filter((s) => s.clip)];
+  return [...files].sort((a, b) => a.lastModified - b.lastModified).map((file, i) => ({ file, url: URL.createObjectURL(file), shot: free[i]?.id || '' }));
+}
+
 // The shots of one story: what we see, the prompt for Google Flow, and the finished clip.
 export default function StoryShots({ scriptId, title, list, state, characters, dirty, act, onError }: Props) {
   const ask = useAsk();
@@ -21,6 +31,9 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
   const [copied, setCopied] = useState('');
   const [over, setOver] = useState('');
   const [cur, setCur] = useState<string | null>(null);
+  const [picks, setPicks] = useState<Pick[]>([]); // several clips chosen at once, before they are sent
+  const [sending, setSending] = useState(false);
+  useEffect(() => { setPicks((p) => { p.forEach((x) => URL.revokeObjectURL(x.url)); return []; }); }, [scriptId]);
   const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
 
   async function run(body: object) { onError(''); try { await act(body); } catch (e) { fail(e); } }
@@ -31,8 +44,8 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
     await run({ action: 'shots', id: scriptId });
   }
 
-  async function upload(shot: Shot, f: File | undefined) {
-    if (!f || up[shot.id] !== undefined) return;
+  async function upload(shot: Shot, f: File | undefined): Promise<boolean> {
+    if (!f || up[shot.id] !== undefined) return false;
     onError('');
     const uid = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
     const total = Math.max(1, Math.ceil(f.size / PIECE));
@@ -41,7 +54,28 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
         setUp((u) => ({ ...u, [shot.id]: Math.round((i / total) * 100) }));
         await act({ action: 'clip', id: scriptId, shot: shot.id, uid, index: i, data: await read(f.slice(i * PIECE, (i + 1) * PIECE)), last: i === total - 1 });
       }
-    } catch (e) { fail(e); } finally { setUp((u) => { const n = { ...u }; delete n[shot.id]; return n; }); }
+      return true;
+    } catch (e) { fail(e); return false; } finally { setUp((u) => { const n = { ...u }; delete n[shot.id]; return n; }); }
+  }
+
+  function choose(files: FileList | null | undefined) {
+    const l = Array.from(files || []).filter((f) => f.type.startsWith('video/')).slice(0, list?.shots.length || 0);
+    if (!l.length || !list) return;
+    picks.forEach((x) => URL.revokeObjectURL(x.url));
+    setPicks(guess(l, list.shots));
+  }
+
+  // One after another; a clip that fails stays in the list with its reason shown on top.
+  async function sendAll() {
+    if (!list) return;
+    setSending(true);
+    for (const p of picks) {
+      const shot = list.shots.find((s) => s.id === p.shot);
+      if (!shot || !(await upload(shot, p.file))) break;
+      URL.revokeObjectURL(p.url);
+      setPicks((x) => x.filter((y) => y !== p));
+    }
+    setSending(false);
   }
 
   async function copy(shot: Shot) {
@@ -85,18 +119,44 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
         <div className="split-main">
           <div className="shots">
             {list.shots.map((s, i) => (
-              <button key={s.id} type="button" className={`pick${!cur ? ' auto' : ''}${over === s.id ? ' over' : ''}`} aria-pressed={shot.id === s.id} onClick={() => setCur(s.id)}
-                onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); void upload(s, e.dataTransfer.files?.[0]); }}>
+              <div key={s.id} className="shot-card">
+              <button type="button" className={`pick${!cur ? ' auto' : ''}${over === s.id ? ' over' : ''}`} aria-pressed={shot.id === s.id} onClick={() => setCur(s.id)}
+                onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver('')} onDrop={(e) => { e.preventDefault(); setOver(''); if (e.dataTransfer.files.length > 1) choose(e.dataTransfer.files); else void upload(s, e.dataTransfer.files?.[0]); }}>
                 <span className="pic">
                   {s.clip ? <video src={`${clipUrl(s)}#t=0.6`} muted playsInline preload="metadata" tabIndex={-1} /> : still(s) ? <img src={still(s)!} alt="" loading="lazy" style={{ objectPosition: '50% 0' }} /> : null}
                   <span className="pic-len">{up[s.id] !== undefined ? `Uploading ${up[s.id]}%` : s.clip ? `Clip added, ${Math.round(s.clip.seconds)} s` : 'Needs a clip'}</span>
                 </span>
                 <span className="pick-t"><span className="muted num">{i + 1}</span> {s.title}</span>
               </button>
+              <button type="button" className="btn btn-ghost shot-copy" onClick={() => copy(s)} aria-label={`Copy the prompt of shot ${i + 1}`}>{copied === s.id ? 'Copied' : 'Copy prompt'}</button>
+              </div>
             ))}
           </div>
+          {picks.length ? (
+            <section className="card add-picks" aria-label="Clips to add">
+              <h3 style={{ fontSize: 18 }}>Is each clip on the right shot?</h3>
+              {picks.map((p) => (
+                <div key={p.url} className="line">
+                  <video src={`${p.url}#t=0.6`} muted playsInline preload="metadata" />
+                  <span className="grow truncate" title={p.file.name}>{p.file.name}</span>
+                  {up[p.shot] !== undefined ? <span className="hint num">{up[p.shot]}%</span> : (
+                    <select className="select sel-sm" aria-label={`Shot for ${p.file.name}`} disabled={sending} value={p.shot} onChange={(e) => { const to = e.target.value; setPicks((x) => x.map((y) => (y === p ? { ...y, shot: to } : y.shot === to ? { ...y, shot: p.shot } : y))); }}>
+                      {list.shots.map((s, i) => <option key={s.id} value={s.id}>{i + 1}. {s.title}{s.clip ? ' (replaces its clip)' : ''}</option>)}
+                    </select>
+                  )}
+                </div>
+              ))}
+              <div className="row wrap">
+                <button type="button" className="btn btn-primary" disabled={sending} onClick={sendAll}>{sending ? 'Adding…' : `Add ${picks.length} ${picks.length === 1 ? 'clip' : 'clips'}`}</button>
+                <button type="button" className="btn btn-text" disabled={sending} onClick={() => { picks.forEach((x) => URL.revokeObjectURL(x.url)); setPicks([]); }}>Cancel</button>
+              </div>
+            </section>
+          ) : null}
           <div className="row wrap">
             <button type="button" className="btn btn-primary" disabled={have < list.need} onClick={() => build(have, total)}>Make the video</button>
+            <label className="btn btn-ghost" style={sending ? { opacity: 0.6 } : undefined}>Add all clips at once
+              <input type="file" multiple className="sr-only" disabled={sending} accept="video/mp4,video/quicktime,video/webm" onChange={(e) => { choose(e.target.files); e.target.value = ''; }} />
+            </label>
             <span className="hint">{have < list.need ? `Add at least ${list.need} clips first. When all ${total} are in, it starts by itself.` : have < total ? `${total - have} ${total - have === 1 ? 'shot' : 'shots'} without a clip will show a still picture with a voice.` : 'All clips are in.'}</span>
           </div>
         </div>
@@ -149,7 +209,8 @@ export default function StoryShots({ scriptId, title, list, state, characters, d
             <li>Open Google Flow and choose Video, then Ingredients.</li>
             <li>Pick Veo 3.1 Lite, 9:16, 8 seconds, 1 output.</li>
             <li>Add the pictures of the characters and the place shown on the shot.</li>
-            <li>Paste the prompt, make the clip, download it and add it to the shot here.</li>
+            <li>Press Copy prompt on the shot, paste it in Flow and make the clip.</li>
+            <li>Download all the clips, then press Add all clips at once and check the order.</li>
           </ol>
           <p className="hint">After 6 PM the video is made with what is there, if at least {list.need} clips are in.</p>
           <div className="row wrap"><a className="btn btn-ghost" href="https://labs.google/fx/tools/flow" target="_blank" rel="noreferrer">Open Google Flow</a><button type="button" className="btn btn-text" disabled={dirty} onClick={make}>Plan new shots</button></div>

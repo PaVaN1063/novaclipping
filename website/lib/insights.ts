@@ -6,9 +6,11 @@ import { freshToken, hostOf, IG_V } from './instagram';
 import { storage } from './studio-engine';
 import { readDb, type Db } from './store';
 
-type PostStat = { title: string; url: string | null; at: string | null; views: number | null; likes: number | null; comments: number | null; shares?: number | null; saves?: number | null };
+type PostStat = { title: string; url: string | null; at: string | null; views: number | null; likes: number | null; comments: number | null; shares?: number | null; saves?: number | null; kind?: string };
+export type KindStat = { kind: string; posts: number; youtube: { posts: number; avg: number } | null; instagram: { posts: number; avg: number } | null; best: { title: string; url: string | null; views: number } | null };
 export type Insights = {
   at: string;
+  kinds: KindStat[]; // views of each type of video, best first
   nova: {
     clipsMade: number; postedYoutube: number; postedInstagram: number; waiting: number; onHold: number;
     avgViral: number | null; bestClip: { title: string; viral: number } | null;
@@ -24,11 +26,26 @@ type G = { __novaInsights?: Insights };
 const g = globalThis as unknown as G;
 const num = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
 
+const SHOWN = 12; // posts in the tables; the views per type use more
+const kindOf = (db: Db, libraryId?: string | null) => {
+  const c = libraryId ? db.library.find((x) => x.id === libraryId) : null;
+  return !c ? 'Other' : c.story ? 'Stories' : c.montage ? 'Montages' : c.song ? 'Songs' : 'Single clips';
+};
+function byKind(yt: PostStat[], ig: PostStat[]): KindStat[] {
+  const avg = (l: PostStat[]) => (l.length ? { posts: l.length, avg: Math.round(l.reduce((n, x) => n + (x.views || 0), 0) / l.length) } : null);
+  const seen = (l: PostStat[], k: string) => l.filter((x) => x.kind === k && x.views !== null);
+  return Array.from(new Set([...yt, ...ig].map((x) => x.kind || 'Other'))).map((kind) => {
+    const y = seen(yt, kind), i = seen(ig, kind);
+    const top = [...y, ...i].sort((a, b) => (b.views || 0) - (a.views || 0))[0];
+    return { kind, posts: y.length + i.length, youtube: avg(y), instagram: avg(i), best: top ? { title: top.title, url: top.url, views: top.views || 0 } : null };
+  }).filter((k) => k.posts).sort((a, b) => Math.max(b.youtube?.avg || 0, b.instagram?.avg || 0) - Math.max(a.youtube?.avg || 0, a.instagram?.avg || 0));
+}
+
 function postsFor(db: Db, platform: 'youtube' | 'instagram') {
   return db.posts
     .filter((p) => p.platform === platform && p.status === 'done' && p.externalId)
     .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-    .slice(0, 12)
+    .slice(0, platform === 'youtube' ? 50 : 36)
     .map((p) => ({ p, clip: db.clips.find((c) => c.id === p.clipId) }));
 }
 
@@ -49,6 +66,7 @@ async function youtube(db: Db): Promise<Insights['youtube']> {
         const v = items.find((i) => i.id === p.externalId);
         return {
           title: v?.snippet?.title || clip?.title || 'Video',
+          kind: kindOf(db, clip?.libraryId),
           url: p.externalUrl || `https://youtube.com/shorts/${p.externalId}`,
           at: v?.snippet?.publishedAt || p.publishAt,
           views: num(v?.statistics?.viewCount), likes: num(v?.statistics?.likeCount), comments: num(v?.statistics?.commentCount),
@@ -80,7 +98,7 @@ async function instagram(db: Db): Promise<Insights['instagram']> {
     if (!me.ok) throw new Error(`Instagram ${me.status}`);
     const a = (await me.json()) as { username?: string; followers_count?: number; media_count?: number };
     const recent: PostStat[] = [];
-    for (const { p, clip } of postsFor(db, 'instagram')) {
+    const one = async ({ p, clip }: ReturnType<typeof postsFor>[number]): Promise<PostStat> => {
       let likes: number | null = null, comments: number | null = null, views: number | null = null, shares: number | null = null, saves: number | null = null;
       let url: string | null = p.externalUrl || null;
       let at: string | null = p.publishAt;
@@ -97,8 +115,10 @@ async function instagram(db: Db): Promise<Insights['instagram']> {
           views = val('views'); shares = val('shares'); saves = val('saved');
         }
       } catch {}
-      recent.push({ title: clip?.title || 'Reel', url, at, views, likes, comments, shares, saves });
-    }
+      return { title: clip?.title || 'Reel', kind: kindOf(db, clip?.libraryId), url, at, views, likes, comments, shares, saves };
+    };
+    const mine = postsFor(db, 'instagram');
+    for (let i = 0; i < mine.length; i += 6) recent.push(...(await Promise.all(mine.slice(i, i + 6).map(one))));
     const sum = (k: 'views' | 'likes' | 'comments') => recent.reduce((n, x) => n + (x[k] || 0), 0);
     return { ok: true, account: a.username ? `@${a.username}` : undefined, followers: num(a.followers_count), posts: num(a.media_count), recent, totals: { views: sum('views'), likes: sum('likes'), comments: sum('comments') } };
   } catch (e) {
@@ -115,8 +135,12 @@ export async function getInsights(force = false): Promise<Insights> {
   const st = await storage().catch(() => null);
   const weekAgo = Date.now() - 7 * 86_400_000;
   const [yt, ig] = await Promise.all([youtube(db), instagram(db)]);
+  const kinds = byKind(yt.recent, ig.recent);
+  yt.recent = yt.recent.slice(0, SHOWN);
+  ig.recent = ig.recent.slice(0, SHOWN);
   const out: Insights = {
     at: new Date().toISOString(),
+    kinds,
     nova: {
       clipsMade: lib.length,
       postedYoutube: lib.filter((c) => c.postedTo.includes('youtube')).length,

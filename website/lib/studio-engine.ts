@@ -534,6 +534,10 @@ export async function runStudio() {
           c.postedTo = Array.from(new Set(ok.map((p) => p.platform)));
         }
       }
+      // A post that failed at first went out later: say so.
+      if (c.status === 'posted' && c.postClipId) {
+        for (const p of d.posts) if (p.clipId === c.postClipId && p.status === 'done' && !c.postedTo.includes(p.platform)) c.postedTo.push(p.platform);
+      }
       // Not posted within 7 days: on hold (kept, never auto-deleted).
       // (Clips in the posting plan's line follow its own rules: backups are kept 30 days.)
       if ((c.status === 'confirm' || c.status === 'approval' || c.status === 'ready') && !c.line && !c.episode && now - Date.parse(c.createdAt) > 7 * DAY) {
