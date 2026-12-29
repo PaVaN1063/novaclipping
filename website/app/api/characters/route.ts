@@ -3,7 +3,7 @@ import { badRequest, currentUser, unauthorized } from '@/lib/auth';
 import { addImage, createCharacter, deleteCharacter, deleteImage, EXPRESSIONS, listCharacters, updateCharacter, updateImage } from '@/lib/characters';
 
 import { imageCreds } from '@/lib/image-ai';
-import { approvePicture, drawPicture, dropPicture, listDrafts } from '@/lib/picture-drafts';
+import { approvePicture, drawPicture, inventCharacter, dropPicture, listDrafts } from '@/lib/picture-drafts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,7 +18,7 @@ export async function GET() {
 }
 
 type Body = {
-  action?: 'create' | 'update' | 'delete' | 'image' | 'image-label' | 'image-delete' | 'draw' | 'draft-approve' | 'draft-drop'; note?: string;
+  action?: 'create' | 'invent' | 'update' | 'delete' | 'image' | 'image-label' | 'image-delete' | 'draw' | 'draft-approve' | 'draft-drop'; note?: string; idea?: string;
   id?: string; name?: string; group?: string; role?: string; look?: string; voice?: string;
   data?: string; label?: string; file?: string;
 };
@@ -31,6 +31,7 @@ export async function POST(req: Request) {
   try {
     switch (b.action) {
       case 'create': return ok({ created: await createCharacter(b) });
+      case 'invent': return ok({ created: await inventCharacter(b.idea || '', b.group === 'background' || b.group === 'main' ? b.group : 'npc') });
       case 'update': await updateCharacter(String(b.id || ''), b); return ok();
       case 'delete': await deleteCharacter(String(b.id || '')); return ok();
       case 'image': await addImage(String(b.id || ''), b.data || '', b.label || ''); return ok();

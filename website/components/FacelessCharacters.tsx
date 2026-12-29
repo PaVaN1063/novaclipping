@@ -49,6 +49,8 @@ export default function FacelessCharacters() {
   const [d, setD] = useState<Data | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [idea, setIdea] = useState(''); // one line for "Create with AI"
+  const [note, setNote] = useState(''); // what to change on an approved picture
   const [label, setLabel] = useState('base');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -93,10 +95,28 @@ export default function FacelessCharacters() {
   const cur = open ? d?.characters.find((c) => c.id === open) || null : null;
   const newOne = (group: Group) => { setOpen(null); setDraft({ name: '', group, role: '', look: '', voice: group === 'background' ? 'none' : 'female' }); };
 
+  async function invent(group: Group) {
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      const j = await call<Data & { created: Character }>({ action: 'invent', idea, group });
+      setD(j); setIdea(''); setDraft(null); setOpen(j.created.id);
+      setMsg(`${j.created.name} is in the Library.${j.imageAi ? ' The picture is being drawn, say yes to it when it is ready.' : ''}`);
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  }
+
   const editor = draft ? (
     <div className="col">
       <h2 style={{ fontSize: 20 }}>{draft.id ? `Edit ${draft.name}` : draft.group === 'background' ? 'New place' : 'New character'}</h2>
-      <label className="field"><span>Name</span><input className="input" value={draft.name} maxLength={40} autoFocus onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+      {!draft.id ? (
+        <div className="col" style={{ gap: 12, paddingBottom: 18, borderBottom: '1px solid var(--border)' }}>
+          <label className="field"><span>{draft.group === 'background' ? 'Describe the place in one line' : 'Describe them in one line'}</span>
+            <textarea className="textarea" rows={3} autoFocus value={idea} maxLength={400} placeholder={draft.group === 'background' ? 'A rooftop pool party at night' : 'A rude rich old lady with a tiny dog'} onChange={(e) => setIdea(e.target.value)} />
+          </label>
+          <button type="button" className="btn btn-primary" style={{ alignSelf: 'flex-start' }} disabled={busy || idea.trim().length < 3} onClick={() => invent(draft.group)}>{busy ? 'Creating…' : 'Create with AI'}</button>
+          <p className="hint">Nova gives them a name, a look{draft.group === 'background' ? '' : ', a role and a voice'}, and draws the picture. Or fill it in yourself:</p>
+        </div>
+      ) : null}
+      <label className="field"><span>Name</span><input className="input" value={draft.name} maxLength={40} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
       <label className="field"><span>Kind</span>
         <select className="select" value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value as Group })}>{GROUPS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select>
       </label>
@@ -134,6 +154,13 @@ export default function FacelessCharacters() {
         </div>
       )}
       <Folds plain>
+        {cur.images.length && !d?.drafts[cur.id] ? (
+          <Fold id="char-change" title="Change the picture" meta="Type it, AI draws it again">
+            <label className="field"><span>What should change?</span><textarea className="textarea" rows={2} value={note} maxLength={300} placeholder={cur.group === 'background' ? 'Night time, a red carpet' : 'Shorter hair, blue jacket'} onChange={(e) => setNote(e.target.value)} /></label>
+            <button type="button" className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={busy || !d?.imageAi || note.trim().length < 3} onClick={async () => { await run({ action: 'draw', id: cur.id, label: 'base', note }); setNote(''); }}>Draw again</button>
+            <p className="hint">The picture you have stays until you say yes to the new one.</p>
+          </Fold>
+        ) : null}
         <Fold id="char-add" title="Add a picture" defaultOpen={!cur.images.length} meta="Upload it, or draw it with AI">
           {cur.group !== 'background' ? <label className="field"><span>Mood</span><select className="select" value={label} onChange={(e) => setLabel(e.target.value)}>{(d?.expressions || []).map((x) => <option key={x} value={x}>{x}</option>)}</select></label> : null}
           <div className="row wrap">

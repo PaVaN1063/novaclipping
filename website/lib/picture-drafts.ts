@@ -3,7 +3,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { addImage, createCharacter, EXT_MIME, imagePath, listCharacters, updateCharacter, updateImage, type Character } from './characters';
-import { makeImage } from './image-ai';
+import { imageCreds, makeImage } from './image-ai';
 import { askJson } from './llm';
 import { NARRATOR, type Script } from './scripts';
 import type { ShotList } from './shots';
@@ -135,6 +135,26 @@ export function needsOf(s: Script, l: ShotList | null, chars: Character[]): Need
     if (!bg?.images.length) add({ key: `p:${norm(x.place)}`, kind: 'background', name: bg?.name || x.placeName || x.place.split(/\s+/).slice(0, 5).join(' '), look: x.place, id: bg?.id || null });
   }
   return out;
+}
+
+/** A new character from one line: the AI gives them a name, a role, a look and a voice. You approve the picture after. */
+export async function inventCharacter(idea: string, group: 'main' | 'npc' | 'background' = 'npc', story = ''): Promise<Character> {
+  const want = text(idea, 400);
+  if (want.length < 3) throw new Error('Describe them in a few words first.');
+  const all = await listCharacters();
+  const taken = new Set(all.map((c) => c.name.toLowerCase()));
+  const place = group === 'background';
+  const { data } = await askJson<{ name: string; role: string; look: string; voice: string }>(await readDb(),
+    place
+      ? `Design a place for a family-friendly 3D animated story.\nThe creator wants: ${want}\nname: 2–3 words. role: one short line on what happens there. look: the full setting with time of day, light and 3–5 clear details, under 280 characters, no people, no signs or text. voice: "none".\nNames already used: ${all.filter((c) => c.group === 'background').map((c) => c.name).join(', ') || 'none'}`
+      : `Design an original character for a family-friendly 3D animated story series (Pixar-like style, Western setting, English names).\nThe creator wants: ${want}\n${story ? `The story: ${story}\n` : ''}name: a good, easy to remember name that fits (first name, or a title like "Mrs. Vale"). role: one short line on who they are in the stories. look: age, face, hair, clothes, shoes, one memorable detail and their usual expression, under 320 characters. voice: female or male.\nNever a real person, a brand or a known cartoon character.\nNames already used: ${all.filter((c) => c.group !== 'background').map((c) => c.name).join(', ')}`,
+    { type: 'OBJECT', properties: { name: { type: 'STRING' }, role: { type: 'STRING' }, look: { type: 'STRING' }, voice: { type: 'STRING' } }, required: ['name', 'role', 'look', 'voice'] }, { timeoutMs: 60_000 });
+  const base = text(data.name, 34) || (place ? 'New place' : 'New character');
+  let name = base;
+  for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${base} ${k}`;
+  const c = await createCharacter({ name, group, role: text(data.role, 200), look: text(data.look, 400), voice: place ? 'none' : data.voice === 'male' ? 'male' : 'female' });
+  if (await imageCreds()) await drawPicture(c.id);
+  return c;
 }
 
 /** "Generate missing" (after you confirm): makes the entries and a draft picture for each. Returns how many. */
